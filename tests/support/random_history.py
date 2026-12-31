@@ -121,7 +121,7 @@ def some_change(chance: random.Random, there: Tree, others: Mapping[CommitId, Tr
     return Copy(some_name(chance, others[of] if of else there), chance.choice([name, name, name, "."]), of)
 
 
-def some_act(chance: random.Random, there: Tree, own_system: bool) -> tuple[str, str | None]:
+def some_act(chance: random.Random, there: Tree) -> tuple[str, str | None]:
     """One thing that an agent does, in bash. The second value is the file that a process then goes on writing."""
     name, other = some_name(chance, there), some_name(chance, there)
     one, two, text = quoted(name), quoted(other), f"{_seed(chance)}"
@@ -129,7 +129,7 @@ def some_act(chance: random.Random, there: Tree, own_system: bool) -> tuple[str,
     # Links that lead away lead to what nobody has, because without a system of its own a view could reach it.
     targets = [other, f"../{other}", f"../../{other}", name.rpartition("/")[2], "/nowhere/x", "none/none"]
     # Nothing can be written through the last one.
-    targets += [f"{KEY}/x", *(["/workspace/a", "/tmp", "..", "."] if own_system else [])]
+    targets += [f"{KEY}/x", "/workspace/a", "/tmp", "..", "."]
     target = quoted(chance.choice(targets), "")
     link = quoted(chance.choice([what.to for what in there.values() if isinstance(what, Link)] or targets), "")
     write = f"[ -p {one} ] || echo {text}"  # To write into a pipe would wait for a reader.
@@ -152,7 +152,8 @@ def some_act(chance: random.Random, there: Tree, own_system: bool) -> tuple[str,
         f"ln -f {one} {two} && [ -f {two} ] && echo {text} >> {two}",
         f"[ -f {one} ] && echo -n {text} | dd of={one} bs=1 seek={chance.randrange(9)} conv=notrunc status=none",
         f"[ -f {one} ] && truncate -s {chance.randrange(9)} {one}",
-        f"chmod {chance.choice(['+x', '-x', '600', '755', '444'])} {one}",
+        # Only root can still look into a folder after this. In a real sandbox commands are root, here maybe not.
+        f"[ $UID != 0 ] && [ -d {one} ] || chmod {chance.choice(['+x', '-x', '600', '755', '444'])} {one}",
         f"[ -f {one} ] && cp -p {one} t && echo {text} > {one}; touch -r t {one}; rm -f t",
         f"touch -h {one}",
         f"{room}; mkfifo {one}",
@@ -218,7 +219,7 @@ class Work:
             await asyncio.gather(working, crashing, return_exceptions=True)
 
     async def _crash(self, delays: list[float]) -> None:
-        for delay in delays if self.maker.crash else []:
+        for delay in delays:
             await asyncio.sleep(delay)
             await self.maker.crash(self.item.history.whole)
             self.count["helpers killed"] += 1
@@ -314,7 +315,7 @@ class Work:
         self.count["replies"] += 1
         commands = []
         for seed in reply["acts"]:
-            act, file = some_act(random.Random(seed), view.model.shown(), self.maker.own_system)
+            act, file = some_act(random.Random(seed), view.model.shown())
             commands.append(f"{act}\n")
             if file:
                 view.writers[file] = f"{file} ".encode()
@@ -467,11 +468,12 @@ class InsistentView:
 
 async def work_at_random(maker: Maker, folder: Path, seed: int, seconds: float) -> Counter[str]:
     """Random steps for some time. After a failure, the error names the seed and tells what was done last."""
-    until = time.monotonic() + seconds
     work = Work(maker, folder / "record")
     await work.begin()
+    await (await work.item.open(work.main)).close()
+    until = time.monotonic() + seconds  # The start of the machine, for that first view, does not count.
     for number in itertools.count():
-        if time.monotonic() > until:
+        if number and time.monotonic() > until:
             break
         try:
             await work.step(random_step(random.Random(f"{seed}/{number}")))

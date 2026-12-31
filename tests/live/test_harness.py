@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from minicomb import Agent, step
+from minicomb.engine.inputs import Entry
 from minicomb.engine.plugins import setup_of
 from minicomb.engine.runner import run_pipeline
 from minicomb.engine.secrets import Secrets
@@ -133,7 +134,7 @@ async def test_nothing_in_the_workspace_configures_the_program(agent):
     assert (await agent.sandbox.exec("ls /tmp/heron")).exit_code
 
 
-async def test_a_reply_that_failed_is_forgotten_and_one_that_was_stopped_is_not(agent):
+async def test_a_reply_that_failed_or_was_stopped_is_remembered(agent):
     await agent.reply("Remember the robin.", says("I do."))
     with pytest.raises(MinicombError, match="400") as refused:
         await agent.reply("Remember the wren.", runs("echo begun"), *[refuses(400)] * 5)
@@ -144,10 +145,10 @@ async def test_a_reply_that_failed_is_forgotten_and_one_that_was_stopped_is_not(
 
     await agent.reply("Which birds?", says("Two."))
     last = json.dumps((await agent.requests())[-1])
-    assert [bird for bird in ("robin", "wren", "finch") if bird in last] == ["robin", "finch"]
+    assert [bird for bird in ("robin", "wren", "finch") if bird in last] == ["robin", "wren", "finch"]
     session = json.dumps(await agent.session.entries())
-    assert [word for word in ("robin", "wren", "sleep 1000", "Two.", KEY) if word in session] == [
-        *("robin", "sleep 1000", "Two.")
+    assert [word for word in ("robin", "wren", "begun", "sleep 1000", "Two.", KEY) if word in session] == [
+        *("robin", "wren", "begun", "sleep 1000", "Two.")
     ]
 
 
@@ -189,7 +190,7 @@ async def test_an_agent_reaches_a_real_model_and_nothing_else(name, service: Ser
     if name == "claude-code" and service is BEDROCK and "anthropic" not in service.model:
         pytest.skip("on Bedrock, Claude Code can use only Claude models")
 
-    @step
+    @step(input="./")
     async def pipeline(ws):
         session = Agent("writer").session(ws)
         await session.say(
@@ -205,9 +206,9 @@ async def test_an_agent_reaches_a_real_model_and_nothing_else(name, service: Ser
         providers={service.provider.name: service.provider},
         sandboxes={"default": SandboxSettings(use=cloud, image="python:3.12", network=False)},
     )
-    state = await run_pipeline(pipeline, tmp_path / "items", tmp_path / "record", settings)
+    state = await run_pipeline(pipeline, [Entry(folder=tmp_path / "items/door")], tmp_path / "records", settings)
 
-    made = tmp_path / "record/results/door"
+    [made] = tmp_path.glob("records/runs/*/*/output")
     assert (made / "note.txt").read_text().strip() == "The door is blue."
     assert (made / "word.txt").read_text().strip().lower() == "heron"
     assert "curl: (" in (made / "page.txt").read_text(), "the sandbox has no other network"

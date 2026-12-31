@@ -108,9 +108,16 @@ async def test_output_arrives_while_the_command_runs(sandbox):
     assert "".join(pieces) == result.stdout == "first\nsecond\n"
 
 
-async def test_an_output_arrives_whole_while_the_sandbox_is_saved(provider, sandbox):
-    if not provider.saves:
-        pytest.skip("it does not save")
+async def test_an_output_arrives_whole_while_the_sandbox_is_saved(provider):
+    sandbox = await provider.create(SandboxSpec(image=IMAGE, lifetime_s=600, kept="/tmp"))
+    try:
+        saved = await check_an_output_while_it_is_saved(provider, sandbox)
+    finally:
+        await sandbox.stop()
+    await provider.forget(saved)  # Docker keeps a volume as long as a container has it.
+
+
+async def check_an_output_while_it_is_saved(provider, sandbox) -> str:
     pieces: list[str] = []
     running = asyncio.create_task(
         sandbox.exec("for _ in {1..100}; do seq 1 30000; sleep 0.1; done", on_output=pieces.append)
@@ -118,7 +125,7 @@ async def test_an_output_arrives_whole_while_the_sandbox_is_saved(provider, sand
     while not pieces:
         await asyncio.sleep(0.1)
     for _ in range(5):
-        await provider.forget(await sandbox.save("/tmp", keep_s=600))
+        await provider.forget(saved := await sandbox.save("/tmp", keep_s=600))
     assert not running.done()
 
     whole = "".join(f"{n}\n" for n in range(1, 30_001)) * 100
@@ -126,6 +133,7 @@ async def test_an_output_arrives_whole_while_the_sandbox_is_saved(provider, sand
     assert result.exit_code == 0
     assert result.stdout == whole
     assert "".join(pieces) == whole
+    return saved
 
 
 def listing(folder: Path) -> dict[str, tuple[str, object]]:
@@ -283,7 +291,8 @@ async def test_a_sandbox_is_built_from_a_dockerfile(provider, tmp_path):
 async def existing(use: str) -> set[str]:
     """The IDs of the sandboxes that the platform has now."""
     if use == "docker":
-        shown = subprocess.run(["docker", "ps", "--all", "--quiet", "--no-trunc"], capture_output=True, text=True)
+        listing = ["docker", "ps", "--all", "--quiet", "--no-trunc"]
+        shown = subprocess.run(listing, capture_output=True, text=True, check=True)
         return set(shown.stdout.split())
     if use == "modal":
         import modal
@@ -298,10 +307,11 @@ async def existing(use: str) -> set[str]:
     pytest.skip(f"this test cannot list the sandboxes of {use}")
 
 
+@pytest.mark.alone
 async def test_no_sandbox_is_left_behind_even_if_nobody_stops_it(use, provider):
     before = await existing(use)
     stopped = await provider.create(SandboxSpec(image=IMAGE, lifetime_s=300))
-    await provider.create(SandboxSpec(image=IMAGE, lifetime_s=20))
+    await provider.create(SandboxSpec(image=IMAGE, lifetime_s=10))
     # Use an account in which nothing else starts sandboxes meanwhile, because these would count as ours.
     created = await existing(use) - before
     assert len(created) >= 2

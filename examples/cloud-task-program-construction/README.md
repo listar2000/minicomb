@@ -32,11 +32,12 @@ You need a Bedrock key, and Docker with at least 4 CPUs, 8 GB of memory and 30 G
 
 ```sh
 export AWS_BEARER_TOKEN_BEDROCK=...
-minicomb run pipeline.py:program_construction inputs/ --out runs/first --only ssmsh
-minicomb show runs/first
+minicomb run pipeline.py:program_construction inputs/ssmsh/
+minicomb show
+minicomb export --to tasks
 ```
 
-The result is in `runs/first/results/ssmsh/export/`: the task in `task/`, and how it ended in `record.json`. Our last run took 22 minutes and $3, and the curator needed two attempts. In it, only the judge was the default model. The preparer and the curator were a cheaper one, GPT-6.2 Sol, so expect to pay more with the defaults.
+The result is in the folder `export/` of the item, in `tasks/`: the task in `task/`, and how it ended in `record.json`. Our last run took 22 minutes and $3, and the curator needed two attempts. In it, only the judge was the default model. The preparer and the curator were a cheaper one, GPT-6.2 Sol, so expect to pay more with the defaults.
 
 ## Source
 

@@ -1,4 +1,4 @@
-"""Tests against real services, which spend money. Run them only when asked, with the keys in the environment:
+"""Tests against real services, which spend money. Run them within an approved budget, with the keys set:
 
 uv run --env-file .env --all-extras pytest tests/live
 """

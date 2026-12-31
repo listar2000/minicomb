@@ -47,3 +47,5 @@ def test_patterns_mean_what_the_rules_say():
             plain = {name for name in patterns.names_in(one) if model.covers(other, name)}
             beyond = {name for name in ours - theirs if not plain & {*model.around(name)}}
             assert not beyond, f"{one} is not within {other}, because of {beyond}"
+    # The first `!` leaves out the folders whose names begin with the second one, and `x` is none of them.
+    assert patterns.overlap(("x",), ("!!*/",)), "P6"

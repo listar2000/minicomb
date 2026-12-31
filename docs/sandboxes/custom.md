@@ -8,16 +8,13 @@ from minicomb.shell import ShellSandbox
 
 
 class Machines:
-    mounts = False  # Whether root in a sandbox may do all that root may do on a Linux machine.
-    saves = False  # Whether a sandbox has `save`.
-
     def __init__(self, size="small"): ...
 
     async def create(self, spec): ...  # Start a machine from `spec.image` or `spec.build`, and return a `Machine`.
 
     async def stop(self, id): ...  # Remove a machine that an earlier run left.
 
-    async def forget(self, saved): ...  # Delete a save. Only called if it `saves`.
+    async def forget(self, saved): ...  # Delete a save.
 
 
 class Machine(ShellSandbox):
@@ -25,12 +22,12 @@ class Machine(ShellSandbox):
 
     async def run(self, script, given, receive, *, argument="", cwd=None, env=None, timeout_s=None): ...
 
-    async def restart(self): ...  # End everything that runs, and keep the files. Only called without `mounts`.
+    async def save(self, folder, keep_s): ...  # Keep a copy of a folder, and return what `spec.saved` takes.
 
     async def stop(self): ...
 ```
 
-`run` runs a script in `bash`, and [`ShellSandbox`](../../src/minicomb/shell.py) makes the rest from it: commands, uploads and downloads. The built-in `sail` and `modal` work like this. If your platform has a better way, write `exec`, `upload` and `download` yourself, as `docker` does. The docstrings of `SandboxProvider` and `Sandbox` in [`protocols.py`](../../src/minicomb/protocols.py) are the specification.
+`run` runs a script in `bash`, and [`ShellSandbox`](../../src/minicomb/shell.py) makes the rest from it: commands, uploads and downloads. The built-in `sail` and `modal` work like this. If your platform has a better way, write `exec`, `upload` and `download` yourself, as `docker` does. The reference of [`SandboxProvider`](../api/plugins.md#class-sandboxprovider), [`SandboxSpec`](../api/plugins.md#class-sandboxspec) and [`Sandbox`](../api/plugins.md#class-sandbox) has every rule.
 
 ```toml
 [sandbox.default]
@@ -41,17 +38,18 @@ options = { size = "large" }
 
 [Plug-ins](../plugins.md#use-your-own) says where minicomb looks for the file. `options` are the arguments of the class, and the rest of the table arrives in `spec`.
 
-Start with both `False`. Then each agent and each command has a sandbox of its own, and [the files are in the record](../record.md#every-version-of-the-files). With `mounts`, an item has one sandbox for all of them, which is faster, above all with many files. That needs `saves` too, because otherwise an item starts again from nothing when its sandbox is lost.
+An item has one sandbox for all its agents, its [machine](../glossary.md#machine). It is the one with a `spec.kept`. Your platform has to give two things for it:
+
+- **All that root may do on a Linux machine**, 6.8 or newer: mount file systems, and make networks and control groups. A virtual machine has that, and an ordinary container does not.
+- **Saves.** `save` keeps a copy of a folder on the platform while the commands go on, and `create` starts a sandbox from it. When a machine is lost, the item goes on from its last save, and `minicomb export` gets the files of a version from there.
 
 ## What takes the most care
 
-- **Stopping a command.** After its time limit, or when the call is cancelled, the command has to end with all that it started, also a process that hides. Whatever else runs in the sandbox may end with it, so the simplest way is to start the sandbox again with its files.
-- **Processes in the background.** `run` returns when the command itself has ended, even if a server that it started still holds the output open.
-- **A sandbox that has ended.** Every method but `stop` then raises `SandboxEnded`. A platform may report this as an ordinary exit code, such as 137, so look.
-- **Copying, if you write it yourself.** Remove files that the source lacks, and keep modes and links. An agent chose what is in the sandbox, so a link in there must not make `download` write outside its target. For tar files, `unpack` in [`archive.py`](../../src/minicomb/archive.py) sees to that.
-- **Running `spec.setup` once.** It is a script that prepares the image. Keep its result for the next sandbox with the same image and script, because hundreds may start at once.
-- **A closed network with a few open hosts.** Agents have to reach their models, so `spec.reachable` names the hosts that stay open when `spec.network` is off. Raise `SettingsError` if your platform cannot do that.
-- **Leaving nothing behind.** The platform has to end a sandbox after `spec.lifetime_s`, even if minicomb has died.
+- **Stopping a command.** After its time limit, or when the call is cancelled, the command has to end with all that it started, also a process that hides. Whatever else runs in the sandbox [may end with it](../api/plugins.md#sandboxexec), unless it has a `spec.kept`: there, other agents are at work.
+- **A sandbox that has ended.** A platform may report this as an ordinary exit code. [Look, and raise `SandboxEnded`](../api/plugins.md#class-sandbox).
+- **Copying, if you write it yourself.** An agent chose what is in the sandbox, so a link in there must not make `download` write outside its target. For tar files, `unpack` in [`archive.py`](../../src/minicomb/archive.py) sees to that.
+- **Many at once.** Hundreds of sandboxes may start together, so run [`setup`](../api/plugins.md#class-sandboxspec) once for each combination of image and script, and keep what comes of it.
+- **A closed network with a few open hosts.** Agents have to reach their models, also when `network` is off.
 
 ## Test it
 

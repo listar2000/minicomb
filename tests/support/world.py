@@ -19,9 +19,8 @@ A test says what each agent, LLM and trial does, runs a pipeline, and looks at h
         assert item.files["plan.md"] == "Swim."
         assert len(world.replies("writer")) == 1
 
-`world.run` does the same for several items. Calling either again resumes the run. `world.in_step` is for a test that
-needs only a workspace. The `world` fixture is in `tests/conftest.py`, and the core suite has one for each kind of
-history, in `tests/core/conftest.py`.
+`world.run` does the same for several items. Calling either again resumes the run, without the folders of the items.
+`world.in_step` is for a test that needs only a workspace. The `world` fixture is in `tests/conftest.py`.
 """
 
 from __future__ import annotations
@@ -30,7 +29,7 @@ import asyncio
 import json
 import shutil
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -38,8 +37,11 @@ from typing import Any
 import pytest
 
 from minicomb import step
-from minicomb.engine.events import RunState
-from minicomb.engine.runner import run_pipeline
+from minicomb.engine.events import Event, RunState
+from minicomb.engine.inputs import Entry
+from minicomb.engine.names import RECORDS, draw, find
+from minicomb.engine.record import Record
+from minicomb.engine.runner import How, resume, run_pipeline
 from minicomb.engine.step import Step
 from minicomb.protocols import CompletionRequest
 from minicomb.providers import ProviderSettings
@@ -49,16 +51,9 @@ from minicomb.settings import (
     RunSettings,
     SandboxSettings,
     Settings,
-    TrialSettings,
 )
-from tests.support import fakes, this_machine
+from tests.support import fakes
 from tests.support.fakes import AgentReply, FakeEndpoint, FakeSandbox, Script, TrialRun, play
-
-on_fakes = pytest.mark.parametrize("world", ["copies"], indirect=True)
-"""For a test that is not about the history and needs something that only the fake sandbox has."""
-
-only_layers = pytest.mark.parametrize("world", ["layers"] if this_machine.is_ready() else [], indirect=True)
-"""For a test about a machine that can get lost while a save is on its way."""
 
 KEY_ENV = "MINICOMB_TEST_KEY"
 """The variable that holds the fake providers' key. The `world` fixture sets it to `KEY`."""
@@ -82,10 +77,28 @@ class Outcome:
     """The text of every file that the loop which ended the item had."""
 
 
-def add_event(out: Path, kind: str, **data: object) -> None:
-    """As a run writes it for the item `item`."""
-    with (out / "events.jsonl").open("a") as events:
-        events.write(json.dumps({"kind": kind, "at": time.time(), "item": "item", "data": data}) + "\n")
+def add_event(out: Path, kind: str, item: str = "item", **data: object) -> None:
+    """As a run writes it for an item."""
+    with (out / item / "events.jsonl").open("a") as events:
+        events.write(json.dumps({"kind": kind, "at": time.time(), "item": item, "data": data}) + "\n")
+
+
+def queued(*ids: str, at: float = 0, pipeline: str = "pipe", **data: Any) -> list[Event]:
+    """What a command writes before it runs these items."""
+    data = {"by": "", "pipeline": pipeline, "rejected": False, "redo": [], **data}
+    return [Event("item_queued", at, id, data=data) for id in ids]
+
+
+def last_run(records: Path = RECORDS) -> Record:
+    """The run that a command without a name takes."""
+    return Record(find(records)[0])
+
+
+def name_of(input: str) -> str:
+    """The name that an item of the last run got, by that of its file or folder."""
+    record = last_run()
+    [name] = [id for id in record.ids() if (path := record.entry(id).path) and path.name == input]
+    return name
 
 
 class World:
@@ -93,10 +106,8 @@ class World:
 
     def __init__(self, folder: Path) -> None:
         self.folder = folder
-        self.out = folder / "record"
+        self.records = folder / "records"
         self.items = folder / "items"
-        self.history = "copies"
-        """`layers` if its items are to have real machines, which only a computer that nobody needs afterwards has."""
         self.limits: dict[str, Any] = {}
         """Fields of `RunSettings`, such as `attempts`. Retries never wait unless this says so."""
         self.arguments: dict[str, Any] = {}
@@ -122,9 +133,13 @@ class World:
         self._replies: list[AgentReply] = []
         self._requests: list[CompletionRequest] = []
         self._sessions: dict[str, list[Path]] = {}
-        self._written: Mapping[str, Files] | None = None
         self._interruption: tuple[str, int, asyncio.Event] | None = None
         fakes.current = self
+
+    @property
+    def out(self) -> Path:
+        """The folder of its run."""
+        return self.records / "runs/the-only-run"
 
     # What a test sets up
 
@@ -132,6 +147,8 @@ class World:
         """Say what an agent does. `settings` are fields of its `AgentSettings`. A harness knows only the model, so
         `<name>/` has to stay in front of it."""
         self._scripts[name] = script or []
+        if name in ("solver", "attacker") and script is None:  # Harbor runs it, so it has no script here.
+            settings = {"service": "harbor", **settings}
         table = {"harness": "", "model": f"{name}/1", "provider": "fake", **settings}
         self._agents[name] = AgentSettings(name=name, **table)
 
@@ -145,14 +162,9 @@ class World:
         self._trials = script
 
     @property
-    def harness(self) -> str:
-        """What the settings of its agents name."""
-        return f"tests.support.{'this_machine:Harness' if self.history == 'layers' else 'fakes:FakeHarness'}"
-
-    @property
     def settings(self) -> Settings:
         fake = "tests.support.fakes:Fake"
-        sandbox = "tests.support.this_machine:WorldMachines" if self.history == "layers" else f"{fake}SandboxProvider"
+        harness = f"{fake}Harness"
         providers = [
             ProviderSettings(alias, use=f"{fake}Endpoint", url="http://fake.invalid", key_env=KEY_ENV)
             for alias in ("fake", "elsewhere")
@@ -160,29 +172,52 @@ class World:
         return Settings(
             run=RunSettings(**{"retry_wait_s": 0, **self.limits}),
             agents={
-                "default": AgentSettings(harness=self.harness, model="default/1", provider="fake"),
-                **{name: replace(agent, harness=agent.harness or self.harness) for name, agent in self._agents.items()},
+                "default": AgentSettings(harness=harness, model="default/1", provider="fake"),
+                **{name: replace(agent, harness=agent.harness or harness) for name, agent in self._agents.items()},
             },
             llms=self._llms,
             providers={provider.name: provider for provider in providers},
-            sandboxes={"default": SandboxSettings(use=sandbox, cpus=1, lifetime_s=600)},
-            trials=TrialSettings(use=f"{fake}TrialRunner"),
+            sandboxes={"default": SandboxSettings(use=f"{fake}SandboxProvider", cpus=1, lifetime_s=600)},
             pipeline=self.arguments,
         )
 
     # Running
 
     async def run(self, pipeline: Step, items: Mapping[str, Files] | None, **options: Any) -> dict[str, Outcome]:
-        """Run a pipeline and return how each item ended. `options` are those of `run_pipeline`."""
-        if items is not None and items != self._written:
-            shutil.rmtree(self.items, ignore_errors=True)
-            self.items.mkdir()
-            for name, files in items.items():
-                write_files(self.items / name, files)
-            self._written = items
-        folder = self.items if items is not None else None
-        self.state = await run_pipeline(pipeline, folder, self.out, self.settings, **options)
+        """Run a pipeline and return how each item ended. `options` are those of `run_pipeline`, or those of `resume` if
+        there is a run already. Then the `items` are those that the record has.
+
+        Their files are at the top of the workspace, unless the pipeline has an `input` of its own. If that is a file,
+        each item gets only its file of that name."""
+        shutil.rmtree(self.items, ignore_errors=True)
+        if items:
+            pipeline.input = pipeline.input or "./"
+        if self.out.exists():
+            hows = dict.fromkeys(Record(self.out).ids(), How(pipeline, self.settings))
+            self.state = await resume(self.out, hows, **options)
+            return self.outcomes()
+        for name, files in (items or {}).items():
+            write_files(self.items / name, files)
+        entries = [Entry(folder=self.items / name) for name in sorted(items or {})]
+        if items and pipeline.input and not pipeline.input.endswith("/"):
+            write_files(self.items, {f"{name}.given": files[pipeline.input] for name, files in items.items()})
+            entries = [Entry(file=self.items / f"{name}.given") for name in sorted(items)]
+        self.state = await self.start_run(pipeline, entries or [Entry()], sorted(items or ["item"]), **options)
         return self.outcomes()
+
+    async def start_run(
+        self,
+        pipeline: Step,
+        entries: Sequence[Entry] = (Entry(),),
+        names: Sequence[str] = ("item",),
+        settings: Settings | None = None,
+        **options: Any,
+    ) -> RunState:
+        """Call `run_pipeline`, so that the items get these names, and the run the one that `out` ends with."""
+        drawn = iter([self.out.name, *names])
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr("minicomb.engine.names.draw", lambda: next(drawn, None) or draw())
+            return await run_pipeline(pipeline, entries, self.records, settings or self.settings, **options)
 
     async def run_one(self, pipeline: Step, files: Files | None = None, **options: Any) -> Outcome:
         """Run a pipeline for one item, whose ID is `item`."""
@@ -240,11 +275,13 @@ class World:
     def outcomes(self) -> dict[str, Outcome]:
         """How each item that ended did so."""
         outcomes = {}
-        for path in sorted(self.out.glob("items/*/outcome.json")):
+        for path in sorted(self.out.glob("*/item.json")):
             told = json.loads(path.read_text())
+            if "status" not in told:  # It has not ended yet.
+                continue
             fields = {name: told[name] for name in ("status", "reason", "problems", "value")}
             item = path.parent
-            files = self.out / "results" / item.name if told["status"] == "done" else item / "workspace"
+            files = item / ("output" if told["status"] == "done" else "workspace")
             outcomes[item.name] = Outcome(
                 **fields, files=read_files(files), last_attempt=read_files(item / "last-attempt")
             )

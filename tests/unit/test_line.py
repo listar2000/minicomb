@@ -8,7 +8,6 @@ from unittest.mock import Mock
 import pytest
 
 from minicomb.engine import line
-from minicomb.engine.copies import Copies
 from minicomb.engine.trees import new_id
 from minicomb.errors import FileProblem, MinicombError, TransientError, WorkspaceBusy
 from minicomb.protocols import SandboxSpec
@@ -32,7 +31,7 @@ async def start(world, tmp_path):
             return ran
 
     async def start(files):
-        maker = Machines(Copies, FakeSandboxProvider(), SandboxSpec(), own_system=False)
+        maker = Machines(FakeSandboxProvider(), SandboxSpec())
         history = await maker.make(tmp_path / f"record-{len(histories)}")
         histories.append(history)
         given = tmp_path / f"files-{len(histories)}"
@@ -272,9 +271,9 @@ async def test_a_branch_that_has_ended_takes_no_change_and_loses_none(start, tmp
 async def test_what_a_reply_did_that_nobody_ended_is_dropped(start):
     ws = await start({"a": "1"})
     view = await line.open_view(ws, writes=("a",))
-    await view.update()
+    await view.begin(1, "")
     await view.exec("echo -n lost > a")
-    await view.update()
+    await view.begin(2, "")
     assert (await view.exec("cat a")).stdout == "1"
     assert not (await view.keep()).changed.count
     await view.close()

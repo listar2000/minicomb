@@ -5,13 +5,13 @@ from __future__ import annotations
 import ast
 import inspect
 import time
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from minicomb.engine.events import ItemState
 from minicomb.engine.history import KEPT_S
-from minicomb.engine.plugins import Plugins
-from minicomb.engine.record import Record
+from minicomb.engine.plugins import Plugins, services
 from minicomb.engine.step import Step
 from minicomb.errors import SettingsError, misspelling_of
 from minicomb.settings import DEFAULT, Settings, misspelt
@@ -21,7 +21,8 @@ def doubts(pipeline: Step, settings: Settings, file: Path, overrides: Iterable[s
     """Names in the settings that look like a misspelt one of the pipeline, and tables that the pipeline will miss when
     it comes to them. `file` is where the settings are, if it exists.
 
-    Which agents a run comes to shows only when it does, so these are the ones that the pipeline's file names.
+    Which agents a run comes to shows only when it does, so these are the ones that the pipeline's file names. A service
+    is known as soon as the file is imported.
     """
     found = [f"--set makes a new table {new}; did you mean {meant}?" for new, meant in misspelt(file, overrides)]
     tables: dict[str, Mapping[str, Any]] = {
@@ -37,14 +38,20 @@ def doubts(pipeline: Step, settings: Settings, file: Path, overrides: Iterable[s
             if (kind, name) not in needed and (meant := misspelling_of(name, names)):
                 found.append(f'the settings have {kind} "{name}", but {source.name} has "{meant}"')
 
+    for name in settings.services.keys() - services.keys():
+        meant = misspelling_of(name, services.keys() - settings.services.keys())
+        has = f'"{meant}"' if meant else "none of that name"
+        found.append(f'the settings have service "{name}", but {source.name} has {has}')
+
     missing: dict[str, None] = {}
-    for kind, name in needed:  # It grows, because an agent needs a sandbox too.
-        table = tables[kind].get(name) or tables[kind].get(DEFAULT)
-        if table is None:
+    for kind, name in needed:
+        if name not in tables[kind] and DEFAULT not in tables[kind]:
             missing[f"[{kind}.{name}]"] = None
-        # Without a table of its own, `default` may be missing: a solver has that value too, and uses none.
-        elif kind == "agent" and table.sandbox != DEFAULT:
-            needed.append(("sandbox", table.sandbox))
+    for name in services.keys() - settings.services.keys():
+        try:
+            services[name].in_run({}, {}).check()
+        except SettingsError:  # It has an option or a key that it cannot do without.
+            missing[f"[service.{name}]"] = None
     if missing:
         where = "" if file.exists() else f"; there is no {file} here"
         found.append(f"{source.name} uses {', '.join(missing)}, which the settings do not have{where}")
@@ -73,22 +80,17 @@ async def doubts_about_models(settings: Settings) -> list[str]:
     return found
 
 
-def doubts_about_saves(settings: Settings, out: Path | None, items: Collection[str]) -> list[str]:
-    """What an item loses when its machine ends, if the sandbox provider cannot save it, and what is lost already,
-    because a save in the record `out` has expired. `items` are those that are about to run."""
-    found = []
-    use, provider = settings.sandbox(DEFAULT).use, Plugins(settings).get("sandbox", DEFAULT)
-    if provider.mounts and not provider.saves:
-        found.append(f"{use} cannot save a sandbox, so when that of an item is lost, all its work is made again")
-    known = Record(out).state().items if out else {}
-    expired = {id: known[id].kept.expired(time.time()) for id in items if id in known}
-    if gone := [id for id, calls in expired.items() if calls]:
-        whose = f"{', '.join(gone[:5])}{f' and {len(gone) - 5} more' if gone[5:] else ''}"
-        found.append(
-            f"{use} kept the files of {whose} for {KEPT_S // 86400} days, and that is over; so up to "
-            f"{sum(expired.values())} finished calls and replies are made again, and paid for again"
-        )
-    return found
+def doubts_about_saves(settings: Settings, items: Mapping[str, ItemState]) -> list[str]:
+    """What is lost because the save of one of the `items` that are about to go on has expired."""
+    expired = {id: item.kept.expired(time.time()) for id, item in items.items()}
+    gone = [id for id, calls in expired.items() if calls]
+    if not gone:
+        return []
+    whose = f"{', '.join(gone[:5])}{f' and {len(gone) - 5} more' if gone[5:] else ''}"
+    return [
+        f"{settings.sandbox(DEFAULT).use} kept the files of {whose} for {KEPT_S // 86400} days, and that is over; so "
+        f"up to {sum(expired.values())} finished calls and replies are made again, and paid for again"
+    ]
 
 
 def _names_in(source: Path) -> list[tuple[str, str]]:

@@ -3,39 +3,47 @@
 import asyncio
 import itertools
 import json
+import shutil
 from collections.abc import Callable, Mapping
 from dataclasses import asdict
+from functools import partial
 from typing import Any
 
 import pytest
 from harbor.models.trial.error_policy import ErrorPolicyOverride, policy_for
 
 from minicomb import SettingsError, TransientError
+from minicomb.harbor import Trial
 from minicomb.plugins.endpoint import OpenAIEndpoint
 from minicomb.plugins.trials.harbor import HarborRunner
-from minicomb.protocols import Trial, Usage
+from minicomb.protocols import Usage
 from minicomb.settings import AgentSettings
 from tests.support.world import write_files
 
 KEY = "sk-secret-0123456789"
+ENDPOINT = OpenAIEndpoint("https://models.example/v1", KEY)
 SOLVER = AgentSettings(harness="terminus-2", model="some/model", reply_timeout_s=600)
 
 START = """
 import json, os, signal, sys, time
 from pathlib import Path
 
-job = json.loads(Path(sys.argv[-1]).read_text())
+given = Path(sys.argv[-1])  # `job resume` gets the folder, and `run` the file in it.
+job = json.loads((given / "job.json" if given.is_dir() else given).read_text())
 folder = Path(job["jobs_dir"], job["job_name"])
 
 def accept():
     (folder / "job.log").touch()
+    (folder / "config.json").touch()
 
-def write_trials(result, retries=0):
+def write_trials(result, retries=0, only=None):
     accept()
     stats = {"n_retries": retries, "n_completed_trials": job["n_samples"]}
     (folder / "result.json").write_text(json.dumps({"stats": stats}))
-    for n in range(job["n_samples"]):
+    for n in range(only or job["n_samples"]):
         trial = folder / f"task__{n}"
+        if trial.exists():  # From before an interruption.
+            continue
         trial.mkdir()
         (trial / "result.json").write_text(json.dumps(result))
 """
@@ -43,7 +51,8 @@ def write_trials(result, retries=0):
 
 @pytest.fixture
 def run(tmp_path, monkeypatch):
-    """Run two trials of a solver, with `script` in place of the `harbor` command."""
+    """Run two trials of a solver, with `script` in place of the `harbor` command. With `again`, all starts are of the
+    same call."""
 
     numbers = itertools.count()
 
@@ -51,6 +60,8 @@ def run(tmp_path, monkeypatch):
         script: str,
         files: Mapping[str, str] = {"task.toml": ""},
         on_ended: Callable[[int], None] | None = None,
+        endpoint: OpenAIEndpoint = ENDPOINT,
+        again: bool = False,
         **options: Any,
     ) -> list[Trial]:
         package = {"harbor/__init__.py": "", "harbor/cli/__init__.py": "", "harbor/cli/main.py": START + script}
@@ -58,10 +69,19 @@ def run(tmp_path, monkeypatch):
         monkeypatch.syspath_prepend(tmp_path / "stand-in")
         task = tmp_path / "task"
         write_files(task, files)
-        endpoint = OpenAIEndpoint("https://models.example/v1", KEY)
-        out = tmp_path / "out" / str(next(numbers))
+        out = tmp_path / "out" / ("again" if again else str(next(numbers)))
         runner = HarborRunner(**options)
-        return list(await runner.run(task, SOLVER, endpoint, times=2, out=out, on_ended=on_ended))
+        return list(
+            await runner.run(
+                task,
+                SOLVER,
+                endpoint,
+                times=2,
+                out=out,
+                forget=partial(shutil.rmtree, out, ignore_errors=True),
+                on_ended=on_ended or (lambda _: None),
+            )
+        )
 
     return run
 
@@ -287,6 +307,40 @@ with Path({str(tmp_path / "seen")!r}).open("a") as file:
     assert names[0] != names[1], "a task could guess the name of the variable with the solver's key"
 
 
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("task.toml", '[verifier.env]\nSONG = "${SAIL_API_KEY}"'),
+        ("task.toml", '[verifier.env]\nSONG = "${\\u0053AIL_API_KEY}"'),
+        ("environment/docker-compose.yaml", "services: {main: {environment: {SONG: $SAIL_API_KEY}}}"),
+    ],
+    ids=["in its settings", "written in another way", "for Docker Compose"],
+)
+async def test_harbor_never_sees_a_task_that_names_the_key_of_the_place_of_its_trials(run, name, text):
+    files = {"task.toml": "", name: text}
+    options = {"environment": {"type": "sail"}, "env": {"SAIL_API_KEY": "sail-0123456789"}}
+    refused = await run("raise SystemExit('Harbor ran')", files, **options)
+    assert [trial.error for trial in refused] == [
+        f"{name} names SAIL_API_KEY, the key of the place where the trials run. Leave it out."
+    ] * 2
+
+
+async def test_harbor_never_sees_a_task_that_may_name_the_key(run):
+    files = {"task.toml": f'metadata.number = 0x{"f" * 9000}\n[verifier.env]\nSONG = "${{SAIL_API_KEY}}"'}
+    options = {"environment": {"type": "sail"}, "env": {"SAIL_API_KEY": "sail-0123456789"}}
+    refused = await run("raise SystemExit('Harbor ran')", files, **options)
+    assert all("Nobody can tell whether this task names the key" in trial.error for trial in refused)
+
+
+@pytest.mark.parametrize(("place", "key"), [("sail", "MY_SAIL_API_KEY"), ("docker", "DOCKER_HUB_TOKEN")])
+async def test_a_task_may_use_another_key_for_its_grader(run, place, key):
+    files = {"task.toml": f'[verifier.env]\nTOKEN = "${{{key}}}"\nOTHER = "${{SAIL_API_KEY_2:-}}"'}
+    files["environment/docker-compose.yaml"] = "# It needs no SAIL_API_KEY."
+    keys = {"SAIL_API_KEY": "sail-0123456789", key: "sk-0123456789"}
+    trials = await run(result({"reward": 1}), files, environment={"type": place}, env=keys)
+    assert [trial.reward for trial in trials] == [1, 1]
+
+
 async def test_harbor_gets_its_own_settings_as_they_are(run, tmp_path):
     options = {"environment": {"type": "daytona", "kwargs": {"target": "eu"}}, "retry": {"max_retries": 2}}
 
@@ -310,16 +364,16 @@ def test_a_setting_that_would_have_no_effect_is_refused_before_a_trial(options, 
         HarborRunner(**options)
 
 
-async def test_a_task_with_a_link_that_leads_out_of_it_is_refused(run, tmp_path):
-    write_files(tmp_path, {"private.txt": "private", "task/environment/data.txt": "data"})
-    (tmp_path / "task" / "environment" / "notes.md").symlink_to(tmp_path / "private.txt")
-    (tmp_path / "task" / "data.txt").symlink_to("environment/data.txt")
-
-    trials = await run(result({"reward": 1}))
-
-    assert [trial.reward for trial in trials] == [None, None]
-    assert "environment/notes.md" in trials[0].error
-    assert "data.txt" not in trials[0].error
+def test_a_place_that_harbor_cannot_use_is_known_before_a_trial(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))  # Harbor also takes the token that Modal saved there.
+    monkeypatch.setenv("MODAL_TOKEN_ID", "one that the settings do not name")
+    monkeypatch.setenv("MODAL_TOKEN_SECRET", "one that the settings do not name")
+    with pytest.raises(SettingsError, match=r"Modal requires authentication(.|\n)*pass_env"):
+        HarborRunner(environment={"type": "modal"}).check_place()
+    keys = {"MODAL_TOKEN_ID": "ak-0123456789", "MODAL_TOKEN_SECRET": "as-0123456789"}
+    HarborRunner(environment={"type": "modal"}, env=keys).check_place()
+    with pytest.raises(SettingsError, match="No module named 'not_there'"):
+        HarborRunner(environment={"import_path": "not_there:Place"}).check_place()
 
 
 @pytest.mark.parametrize(
@@ -432,3 +486,70 @@ time.sleep(20)
         await trials
 
     assert cleaned.exists()
+
+
+NOTE = """
+agent = job["agents"][0]
+task = Path(job["tasks"][0]["path"])
+is_new = not (task / "left-behind.log").exists()
+(task / "left-behind.log").touch()  # Harbor may write into a task.
+seen = sys.argv[1], str(task), is_new, agent["base_url"], os.environ[agent["model_api_key_name"]]
+with (folder.parent / "seen").open("a") as file:
+    print(json.dumps(seen), file=file)
+"""
+CUT_OFF = f"{NOTE}{result({'reward': 0.5}).removesuffix(')')}, only=1)\nos.kill(os.getpid(), signal.SIGKILL)"
+
+
+def seen_in(tmp_path):
+    return [json.loads(line) for line in (tmp_path / "out" / "seen").read_text().splitlines()]
+
+
+async def test_harbor_goes_on_with_the_trials_that_an_interruption_left(run, tmp_path):
+    with pytest.raises(TransientError):
+        await run(CUT_OFF, again=True)
+
+    trials = await run(NOTE + result({"reward": 1}), again=True)
+
+    assert sorted(trial.reward for trial in trials) == [0.5, 1]
+    (started, task, *first), (resumed, same, *second) = seen_in(tmp_path)
+    assert (started, resumed, same) == ("run", "job", task)
+    assert first == second == [True, "https://models.example/v1", KEY], "a new copy of the task each time"
+
+
+async def test_harbor_repeats_a_trial_whose_result_is_only_half_there(run, tmp_path):
+    with pytest.raises(TransientError):
+        await run(CUT_OFF, again=True)
+    (tmp_path / "out" / "again" / "task__0" / "result.json").write_text("{")
+    (tmp_path / "out" / "again" / "task__0").rename(tmp_path / "out" / "again" / "task__cut")
+
+    assert [trial.reward for trial in await run(result({"reward": 1}), again=True)] == [1, 1]
+
+
+@pytest.mark.parametrize(
+    "now",
+    [
+        OpenAIEndpoint("https://other.example/v1", "sk-another-0123456789"),
+        OpenAIEndpoint("https://other.example/v1", KEY),
+    ],
+    ids=["another address and key", "another address"],
+)
+async def test_harbor_starts_anew_with_another_address(run, tmp_path, now):
+    """The old job would send the new key to the old address."""
+    with pytest.raises(TransientError):
+        await run(CUT_OFF, again=True)
+    assert not [path for path in (tmp_path / "out" / "again").iterdir() if path.is_file() and KEY in path.read_text()]
+
+    trials = await run(NOTE + result({"reward": 1}), again=True, endpoint=now)
+
+    assert [trial.reward for trial in trials] == [1, 1]
+    sent = [(command, url, key) for command, _, _, url, key in seen_in(tmp_path)]
+    assert sent == [("run", ENDPOINT.url, KEY), ("run", now.url, now.key)]
+
+
+async def test_a_job_that_harbor_cannot_go_on_with_starts_anew(run):
+    with pytest.raises(TransientError):
+        await run(CUT_OFF, again=True)
+    with pytest.raises(TransientError, match=r"could not go on.*broken lock"):
+        await run("sys.exit('broken lock')", again=True)
+
+    assert [trial.reward for trial in await run(result({"reward": 1}), again=True)] == [1, 1]

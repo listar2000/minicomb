@@ -8,21 +8,19 @@ from pathlib import Path
 from checks import fits_the_database, loads, packaged, scripts_run, serves_its_interface, verifier_runs
 
 from minicomb import Agent, Reject, json_matches, step
-from minicomb.harbor import noop_fails, oracle_passes, solution_fails, solve, valid
+from minicomb.components import prompts
+from minicomb.components.harbor import proven
+from minicomb.harbor import solve
 
 HERE = Path(__file__).parent
 
 author = Agent("author")  # It has no table in the settings, so it uses [agent.default].
 solver = Agent("solver")
 
-proven = [
-    packaged,
-    valid.at("task"),
-    (oracle_passes.at("task"), noop_fails.at("task"), solution_fails("near-miss.sh", task="task")),
-]
+prompt = prompts(HERE / "prompts")
 
 
-@step(writes=["tasks/", "report.json"])
+@step(input="./", writes=["tasks/", "report.json"])
 async def build_app(ws, requests: int = 10, max_failed: float = 0.1, trials: int = 2, at_once: int = 5) -> dict:
     await draw_day_and_names(ws)
     await write_requests(ws, requests)
@@ -91,7 +89,7 @@ async def write_requests(ws, count: int):
     }
     await author.work(
         ws,
-        prompt("requests").replace("{count}", str(count)),
+        prompt("requests", count=count),
         writes="requests.json",
         until=[json_matches("requests.json", wanted)],
     )
@@ -130,7 +128,7 @@ async def make_task(ws, name: str, request: dict, trials: int) -> dict:
         ws,
         prompt("repair"),
         writes=["request.md", "tests/verify.py", *scripts],
-        until=[verifier_runs, scripts_run, *proven],
+        until=[verifier_runs, scripts_run, packaged, *proven("task", wrong="near-miss.sh")],
         attempts=1,
         check_first=True,
     )
@@ -143,7 +141,3 @@ def answer_wanted(report: dict | None) -> list[str]:
         return []
     fields = [f"- `{field}`: {meaning}" for field, meaning in report.items()]
     return ["", "Write the answer to `/work/answer.json`, as a JSON object with these fields:", "", *fields]
-
-
-def prompt(name: str) -> str:
-    return (HERE / f"prompts/{name}.md").read_text()

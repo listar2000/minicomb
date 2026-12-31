@@ -15,7 +15,7 @@ from rich.live import Live
 from rich.text import Text
 
 from minicomb.cli.graph_page import graph_page
-from minicomb.cli.item_page import live_item_page
+from minicomb.cli.item_page import live_item_page, version_line
 from minicomb.cli.run_page import (
     at_work,
     doing,
@@ -24,12 +24,10 @@ from minicomb.cli.run_page import (
     no_more,
     quiet_for,
     quiet_s,
-    retry_or_trials,
+    retry_or_told,
     starts_a_sandbox,
-    to_follow,
 )
-from minicomb.cli.text import ENDLESS, clean, cost, cut, duration, flow, in_short, pad, reason_of
-from minicomb.cli.version_page import version_line
+from minicomb.cli.text import ENDLESS, clean, cost, cut, duration, in_short, pad, reason_of
 from minicomb.engine.events import Event, ItemState, RunState, fold
 from minicomb.engine.parts import Parts
 from minicomb.engine.stages import Stages
@@ -38,36 +36,40 @@ from minicomb.engine.stages import Stages
 def display(
     earlier: Sequence[Event] = (),
     *,
+    name: Callable[[], str] = str,
     item: str | None = None,
     graph: bool = False,
-    note: Callable[[], str] = str,
-    watch: str = "",
 ) -> AbstractContextManager[Callable[[Event], None]]:
     """Follow a run, or one `item` of it: `with display() as show`, and then `show(event)` for each event, from one
     thread.
 
-    In a terminal it keeps drawing the page of the run or the item, with the `note` below it, and takes it away when the
-    block ends. With `watch`, the command that watches this run, the page of the run also says how to follow one item.
-    Elsewhere it prints a line for each change and when an item goes quiet, and with an `item` also one for each tool
-    that an agent uses and each new version of its files. What happened `earlier` in the same record counts in the
-    state, but no line is printed for it, except to say what is running already.
+    In a terminal it keeps drawing the page of the run or the item, and takes it away when the block ends. The page of
+    the run begins with its `name`, which is asked for only after the first event.
+    Elsewhere it prints that name, and then a line for each change and when an item goes quiet. With an `item`, it
+    prints no name, but also a line for each tool that an agent uses and each new version of its files. What happened
+    `earlier` in the same record counts in the state, but no line is printed for it, except to say what is running
+    already.
     """
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(errors="replace")  # Not every encoding has our marks, or what an agent writes.
     console = Console()
     # With FORCE_COLOR, as many CI systems set it, rich takes any output for a terminal.
     in_terminal = sys.stdout.isatty() and console.is_interactive
-    return _draw(console, earlier, item, graph, note, watch) if in_terminal else _print_changes(earlier, item)
+    return (
+        _draw(console, earlier, name=name, item=item, graph=graph)
+        if in_terminal
+        else _print_changes(earlier, item, name)
+    )
 
 
 @contextmanager
 def _draw(
     console: Console,
     earlier: Sequence[Event] = (),
+    *,
+    name: Callable[[], str] = str,
     item: str | None = None,
     graph: bool = False,
-    note: Callable[[], str] = str,
-    watch: str = "",
 ) -> Iterator[Callable[[Event], None]]:
     state = fold(earlier)
     history = Parts(item, earlier) if item else None
@@ -83,18 +85,17 @@ def _draw(
         last_width = width
         with lock:
             now = time.time()
-            hints = to_follow(state, watch, now, graph=bool(stages)) if watch and not item else []
-            notes = [hint for hint in flow(hints, width) if hint.cell_len < width]  # One that is cut helps nobody.
-            notes += [Text(note(), "dim")] if note() else []
-            below = [Text(), *notes] if notes and height > 12 else []
-            room = height - 1 - len(below)
-            if history:
+            room = height - 2  # Above it is an empty line, and below it the cursor.
+            # `Live` draws before the first event too, when a new run has no name yet. Or another command took the item.
+            if not state.items or (history and history.id not in state.items):
+                lines = []
+            elif history:
                 lines = live_item_page(state.items[history.id], history.parts, now, width, room)
             elif stages:
-                lines = graph_page(state, stages.read(state.items), now, width, room)
+                lines = graph_page(state, stages.read(state.items), name(), now, width, room)
             else:
-                lines = live_page(state, now, width, room)
-        return Group(Text(), *(cut(line, width) for line in [*lines, *below]))
+                lines = live_page(state, name(), now, width, room)
+        return Group(Text(), *(cut(line, width) for line in lines))
 
     # `Live` shows what is printed above the drawing. When standard error goes to a file, it has to get there.
     in_terminal = sys.stderr.isatty()
@@ -104,12 +105,12 @@ def _draw(
 
     def show(event: Event) -> None:
         with lock:
-            resumed = event.kind == "run_started" and bool(state.items)
             state.apply(event)
-            if resumed:
-                console.print(*goes_on(state), sep="\n", soft_wrap=True)
+            lines = goes_on(state) if earlier and event.kind == "items_chosen" else []
             for reader in filter(None, (history, stages)):
                 reader.apply(event)
+        if lines:  # Without the lock, because `Live` has its own while it waits for this one.
+            console.print(*lines, sep="\n", soft_wrap=True)
         live.start()
 
     try:
@@ -118,7 +119,16 @@ def _draw(
         live.stop()
 
 
-_ENDS = ("step_started", "call_reused", "checks_ended", "committed", "call_saved", "call_stopped", "step_ended")
+_ENDS = (
+    "item_queued",
+    "step_started",
+    "call_reused",
+    "checks_ended",
+    "committed",
+    "call_saved",
+    "call_stopped",
+    "step_ended",
+)
 """Events after which no line says at once where the item is, because what comes next does. A step may only find again
 what is saved."""
 
@@ -131,12 +141,15 @@ _SLOW_S = 10
 
 
 @contextmanager
-def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterator[Callable[[Event], None]]:
+def _print_changes(
+    earlier: Sequence[Event], only: str | None = None, name: Callable[[], str] = str
+) -> Iterator[Callable[[Event], None]]:
     state = fold(earlier)
     history = Parts(only, earlier) if only else None
     printed: dict[str, tuple[object, ...]] = {}
     told: dict[tuple[str, float | None], float] = {}
     """How long nothing had happened in an item when a line said so, by its ID and when something last did."""
+    named = bool(only)
     lock = threading.Lock()
     over = threading.Event()
 
@@ -146,7 +159,7 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
         print("  ".join(parts).rstrip(), flush=True)
 
     def tell(item: ItemState, now: float, *, is_news: bool = True) -> None:
-        change = item.status, tuple(item.steps), item.attempt, item.retries, item.trials, item.trials_ended
+        change = item.status, tuple(item.steps), item.attempt, item.retries, item.told
         if printed.get(item.id) != change:
             what = _what(state, item, now)
             if (what and is_news) or item.id not in printed:
@@ -178,13 +191,16 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
             tell_all_about(event)
 
     def tell_all_about(event: Event) -> None:
+        nonlocal named
+        if not named:  # At once, because nothing else tells it if this command is killed.
+            print(f"run {name()}", flush=True)
+            named = True
         if not printed:
             for item in state.items.values():
                 if item.status == "running" and only in (None, item.id):
                     tell(item, event.at)
-        resumed = event.kind == "run_started" and bool(state.items)
         state.apply(event)
-        if resumed:
+        if earlier and event.kind == "items_chosen":
             print(*(line.plain for line in goes_on(state)), sep="\n", flush=True)
         if event.kind == "no_more_items":
             print(f"{duration(state.seconds(event.at)):>7}  {no_more(state)}", flush=True)
@@ -195,10 +211,10 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
             for version in history.versions[seen:]:
                 write(state.items[history.id], event.at, f"new version {version_line(version)}")
         if item and only in (None, item.id) and event.kind not in _ENDS:
-            tell(item, event.at, is_news=event.kind != "trials_ended" or event.data["trials"] > 0)
+            tell(item, event.at)
             if event.kind == "machine_lost":
                 why = cut(clean(event.data["error"]), ENDLESS).plain
-                write(item, event.at, f"it lost its machine, so it starts again on another one: {why}")
+                write(item, event.at, f"it lost its machine, so it goes on from what was saved, on another one: {why}")
             if event.kind == "save_failed":
                 write(item, event.at, f"its machine is not saved: {cut(clean(event.data['error']), ENDLESS).plain}")
             if event.kind == "calls_gone":
@@ -219,9 +235,11 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
 def _what(state: RunState, item: ItemState, now: float) -> str:
     """What the line of a change says after the status."""
     if item.status == "running":
-        parts = [at_work(item), retry_or_trials(item)]
+        parts = [at_work(item), retry_or_told(item)]
     else:
         ended = sum(each.ended_at is not None for each in state.items.values())
         parts = [duration(item.seconds(now)), cost(item), f"{ended}/{len(state.items)} ended"]
         parts.append(clean(reason_of(item)))
-    return "  ".join(part for part in [*parts, in_short(item.problems) if item.problems else ""] if part)
+    if found := in_short(item):
+        parts.append(f"problems: {found}")
+    return "  ".join(filter(None, parts))

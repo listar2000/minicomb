@@ -93,14 +93,14 @@ async def test_on_bedrock_a_program_gets_the_region_and_the_key_where_it_looks_f
 
 
 class Remembers(Program):
-    """It keeps each message. One with "break" fails the first time, and "wait" and "hang" never end."""
+    """It keeps the last line of each message. "break" fails the first time, and "wait" and "hang" never end."""
 
     run = """
         note() { echo "{\\"note\\": \\"$1\\"}" >> "$MEMORY/log-1.jsonl"; }
-        message=$(cat)
+        message=$(tail -n 1)
         note "$message"
         case $message in
-            break*)
+            break)
                 if [[ ! -e ../broken ]]; then
                     touch ../broken
                     echo '{"kind": "failed", "text": "the service is busy", "may_pass": true}'
@@ -118,9 +118,7 @@ class Remembers(Program):
 
 
 @pytest.mark.parametrize(("message", "noted"), [("wait", ["wait", "interrupted"]), ("hang", ["hang"])])
-async def test_a_session_forgets_a_reply_that_failed_and_remembers_one_that_was_stopped(
-    world, monkeypatch, message, noted
-):
+async def test_a_session_remembers_a_reply_that_failed_and_one_that_was_stopped(world, monkeypatch, message, noted):
     monkeypatch.setattr("minicomb.pipeline.harness.STOP_LIMIT_S", 0.5)
 
     @step
@@ -135,9 +133,34 @@ async def test_a_session_forgets_a_reply_that_failed_and_remembers_one_that_was_
     world.agent("helper", harness=f"{__name__}:Remembers", reply_timeout_s=2)
     await world.run_one(pipeline)
 
-    [session] = world.out.glob("items/item/calls/*/sessions/*")
+    [session] = world.out.glob("item/calls/*/sessions/*")
     notes = [json.loads(line)["note"] for line in session.read_text().splitlines()]
-    assert notes == ["start", "break", *noted, "end"]
+    assert notes == ["start", "break", "break", *noted, "end"]
+
+
+class Overloaded(Program):
+    """It is killed in its first reply, a service fails in the second, and it answers the third with its message."""
+
+    run = """
+        message=$(cat)
+        echo >> ../replies
+        case $(wc -l < ../replies) in
+            1) kill -KILL $$ ;;
+            2) echo '{"kind": "failed", "text": "overloaded", "may_pass": true}' ;;
+            *) python3 -c 'import json, sys; print(json.dumps({"kind": "done", "text": sys.argv[1]}))' "$message" ;;
+        esac
+    """
+
+
+async def test_an_agent_hears_that_it_was_killed_also_when_the_next_try_fails(world):
+    @step
+    async def pipeline(ws):
+        return await Agent("helper").session(ws).say("Hello.")
+
+    world.agent("helper", harness=f"{__name__}:Overloaded")
+    item = await world.run_one(pipeline)
+
+    assert "was killed" in item.value, item.reason
 
 
 class BreaksOff(Program):

@@ -14,16 +14,22 @@ from typing import Any
 from dotenv import dotenv_values, load_dotenv, set_key
 from rich.text import Text
 
-from minicomb.cli.text import READABLE, in_columns, path_here, typed
+from minicomb.cli.text import READABLE, in_columns, path_here, typed, wrap
 from minicomb.errors import SettingsError
 from minicomb.providers import BUILT_IN, ProviderSettings, home, is_alias
 from minicomb.settings import load_plugin, registered_providers
 
 
+def key_files(folder: Path) -> list[Path]:
+    """The files in which minicomb looks for keys, in this order: that of `folder`, which has the settings, and that of
+    this machine. They need not be there."""
+    return [folder / ".env", home() / ".env"]
+
+
 def load_keys(folder: Path) -> None:
-    """Read the `.env` in `folder`, and then that of this machine. A variable that is set already stays as it is."""
-    load_dotenv(folder / ".env")
-    load_dotenv(home() / ".env")
+    """Read the `key_files`. A variable that is set already stays as it is."""
+    for file in key_files(folder):
+        load_dotenv(file)
 
 
 def describe_providers(width: int) -> list[Text]:
@@ -35,7 +41,9 @@ def describe_providers(width: int) -> list[Text]:
     use = 'To use one, write its name in front of a model in minicomb.toml, such as "vercel:company/model".'
     return [
         *in_columns(*rows, width=width),
-        *in_columns((), (use,), (), width=min(width, READABLE)),
+        Text(),
+        *map(Text, wrap(use, min(width, READABLE))),
+        Text(),
         Text("To add a provider, or to give one another key:"),
         typed("  minicomb providers add NAME --url URL"),
         typed("  minicomb providers add NAME"),
@@ -45,14 +53,13 @@ def describe_providers(width: int) -> list[Text]:
 
 
 def _key_state(variable: str | None) -> Text:
-    """Whether the key is there, and where a run in this folder would find it. It looks in the order of `load_keys`."""
+    """Whether the key is there, and where a run in this folder would find it. It looks in the order of `key_files`."""
     if variable is None:
         return Text("no key needed")
     if variable in os.environ:
         there, where = os.environ[variable], "the environment"
     else:
-        files = [Path(".env"), home() / ".env"]
-        file = next((file for file in files if variable in dotenv_values(file)), None)
+        file = next((file for file in key_files(Path()) if variable in dotenv_values(file)), None)
         there, where = (dotenv_values(file)[variable], path_here(file)) if file else (None, "")
     if not (there or "").strip():
         return Text(f"{variable} is {'empty in ' + where if where else 'missing'}", "yellow")

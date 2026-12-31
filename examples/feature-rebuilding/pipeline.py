@@ -25,17 +25,16 @@ from checks import (
 )
 
 from minicomb import Agent, Reject, Version, json_matches, step
+from minicomb.components import prompts
 from minicomb.harbor import Trials, solve
 
 designer, tester, reviewer, cleaner = Agent("designer"), Agent("tester"), Agent("reviewer"), Agent("cleaner")
 attacker, solver, judge = Agent("attacker"), Agent("solver"), Agent("judge")
 
-
-def prompt(name: str) -> str:
-    return (Path(__file__).parent / f"prompts/{name}.md").read_text()
+prompt = prompts(Path(__file__).parent / "prompts")
 
 
-@step(writes=["task/", "audit.json", "measured.json"])
+@step(input="./", writes=["task/", "audit.json", "measured.json"])
 async def rebuild_feature(ws) -> dict:
     await fetch(ws)
     await design(ws)

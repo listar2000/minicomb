@@ -31,15 +31,17 @@ class SavedCall:
     agent whose harness gives its session. No other call of the item has the same."""
     name: str
     step: str
-    place: str
-    """Where it was in the item, such as `field_guide/draft#2/writer.work`."""
     key: str
-    """A hash of its name, its arguments and the files that it could see."""
+    """A hash of its name, its arguments, the files that it could see and `Call.scope` of the step around it, and its
+    number among equal calls there."""
+    scope: str
+    """`Call.scope` of a step that has saved commands, or empty. Only that step may reuse it, as another one could have
+    the results of the same commands already."""
     uses: Mapping[str, str | None]
     """What it used in the settings, such as `agent.writer`, and a hash of the values that count."""
     outcome: Literal["done", "rejected", "cut off"]
     until_again: bool = False
-    """Whether `--again rejected` makes it again."""
+    """Whether `--rejected` makes it again."""
     base: CommitId | None = None
     end: CommitId | None = None
     """What it changed lies between these two. Both are None if it changed nothing. Of what a call left that raised a
@@ -71,7 +73,7 @@ class SavedCall:
         """What can be reused of it if only the commits in `there` are left: all of it, or a loop that goes on after an
         earlier reply, or None."""
         replies = [reply for reply in self.replies if reply.base in there and reply.commit in there]
-        if self.outcome != "cut off" and self._needed() <= {*there}:
+        if (self.outcome != "cut off" or not self.replies) and self._needed() <= {*there}:
             return replace(self, replies=replies)
         return self.cut_off(replies) if replies else None
 
@@ -117,6 +119,10 @@ class Kept:
     machines: dict[str, Machine] = field(default_factory=dict)
     """The sandboxes that nobody has stopped, as far as minicomb knows, by their ID."""
     save: Save | None = None
+    service_folders: set[str] = field(default_factory=set)
+    """Where services wrote, in the item's folder. No other call may write there, also when a folder is gone."""
+    redone: int = 0
+    """How often a run made again what had ended. No agent goes on in a session from before that."""
 
     def apply(self, kind: str, step: str | None, data: Mapping[str, Any]) -> None:
         match kind:
@@ -128,6 +134,8 @@ class Kept:
                 self.calls[data["folder"]] = SavedCall(**call)
             case "calls_gone":
                 self.calls = self.without(data["commits"])
+            case "service_files":
+                self.service_folders.add(data["folder"])
             case "machine_runs":
                 self.machines[data["id"]] = Machine(data["use"], data["options"])
             case "machine_stopped":
@@ -138,6 +146,7 @@ class Kept:
     def restart(self, forgive: bool, redo: Collection[str]) -> None:
         left = {folder: call.after_restart(forgive, redo) for folder, call in self.calls.items()}
         self.calls = {folder: call for folder, call in left.items() if call}
+        self.redone += bool(forgive or redo)
 
     def not_saved(self) -> set[str]:
         """The names of the steps that it called and that have no saved call left."""

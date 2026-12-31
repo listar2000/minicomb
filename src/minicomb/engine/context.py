@@ -37,7 +37,6 @@ from minicomb.protocols import (
     Harness,
     Message,
     SandboxProvider,
-    TrialRunner,
     Usage,
 )
 from minicomb.settings import AgentSettings, LLMSettings, Settings
@@ -55,6 +54,11 @@ def agent_settings(name: str) -> AgentSettings:
     options, so they are made again when one of these changes."""
     current_call().uses.add(f"agent.{name}")
     return settings().agent(name)
+
+
+def uses_service(name: str) -> None:
+    """The current call and those around it then depend on its options and on the source of its classes."""
+    current_call().uses.add(f"service.{name}")
 
 
 def variables_for(agent: AgentSettings) -> dict[str, str]:
@@ -87,13 +91,13 @@ def plugin(kind: Literal["provider"], name: str) -> Endpoint: ...
 @overload
 def plugin(kind: Literal["harness"], name: str) -> Harness: ...
 @overload
-def plugin(kind: Literal["trials"]) -> TrialRunner: ...
-def plugin(kind, name="default"):
+def plugin(kind: Literal["service"], name: str) -> Any: ...
+def plugin(kind, name):
     """A plug-in, made once and then used for the whole run.
 
     `name` is the settings table of a sandbox, what `AgentSettings.harness` says for a harness, and what `provider` says
     in the settings of an agent or an LLM.
-    There is only one trial runner. Raise `SettingsError` when it cannot be made.
+    Raise `SettingsError` when it cannot be made.
 
     The completions of a provider are retried already. Nothing else is, so call it through `retrying`.
     """
@@ -157,10 +161,37 @@ async def saved_command(ws: Workspace, command: Command) -> Ran:
     )
 
 
+def name_of_session(agent: AgentSettings, about: Any) -> str:
+    """What `Call.name_session` gives in the current call."""
+    return current_call().name_session(agent, about)
+
+
+def found_reply() -> None:
+    """Count a reply that a save had, so that the item is known to get further."""
+    current_call().life.replies_found += 1
+
+
+def may_go_on() -> bool:
+    """Whether the agents of the current call, which has ended, may go on in their sessions later, because what ended it
+    was a stop or an error that may pass."""
+    return current_call().may_go_on
+
+
 async def save_reply(mine: Workspace, attempts: int, text: str) -> None:
     """Save where the current loop goes on if it is cut off after this: with the files of `mine`, that many attempts
     used up, and the last message of its agent."""
     await current_call().save_reply(mine, attempts, text)
+
+
+async def save_start(value: Any) -> None:
+    """Save what `started` gives when the current call is cut off after this and starts again, in this run or a later
+    one. As for a finished call, that has to be the same call, with the same files, arguments and settings."""
+    await current_call().save_start(value)
+
+
+def started() -> Any:
+    """What `save_start` saved last in the current call, or None."""
+    return current_call().started()
 
 
 def emit_commit(made: Committed) -> None:
@@ -184,15 +215,16 @@ def outlives_machine() -> None:
 
 
 @asynccontextmanager
-async def kept_folder(group: str, name: str) -> AsyncIterator[Path]:
-    """A new folder in the record, such as `harbor/<item>-<name>-1`, for what another program writes in this block.
+async def kept_folder(group: str, name: str, again: Path | None = None) -> AsyncIterator[Path]:
+    """A new folder in that of the item, such as `services/<service>/<name>-1`, for what another program writes in
+    this block, or the one that it had before.
 
     So a person can look at it while the program runs, and also when the call is not saved. Nothing deletes it. Keys
     in it are replaced at the end of the block, so a crash can leave them there. Raise `MinicombError` when that is not
     allowed, as for files of root, which Docker leaves when the program was killed.
     """
     call = current_call()
-    folder = await in_thread(call.item.new_shared_folder, group, name)
+    folder = again or await in_thread(call.item.new_folder_in, group, name)
     try:
         yield folder
     finally:

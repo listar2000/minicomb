@@ -24,7 +24,7 @@ Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set l
 
 - **Inputs.** An input is one `company.json`, and two are here. Copy one and name another of the 43 companies in [`companies.json`](companies.json), or change its `seed` to get another task. [The notes](NOTES.md#add-a-company) say how to add a company.
 - **Tries of the solver.** `--set pipeline.trials=8`.
-- **Where it runs.** On Sail by default. For Docker or Modal, change `[sandbox.default]` and `[trials.options]`, and take `SAIL_API_KEY` out of `pass_env`. We have not tried them here.
+- **Where it runs.** On Sail by default. For Docker or Modal, change `[sandbox.default]` and `[service.harbor.options]`, and take `SAIL_API_KEY` out of `pass_env`. We have not tried them here.
 
 ## Run it
 
@@ -33,11 +33,11 @@ You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and o
 ```sh
 uv run index.py        # once, about six minutes: downloads the reports
 export AI_GATEWAY_API_KEY=... SAIL_API_KEY=...
-minicomb run pipeline.py:research items/ --out runs/first
-minicomb show runs/first
+minicomb run pipeline.py:research items/*/
+minicomb show
 ```
 
-A finished task is in `runs/first/results/<item>/task/`. With the default models, one input took 8 to 12 minutes and between $0.90 and $2.30.
+A finished task is in `records/runs/<run>/<item>/output/task/`. With the default models, one input took 8 to 12 minutes and between $0.90 and $2.30.
 
 ## Source
 

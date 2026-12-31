@@ -15,11 +15,12 @@ from statistics import median
 import pytest
 
 from minicomb import Step, step
-from minicomb.engine.record import open_record
+from minicomb.engine.inputs import Entry
 from minicomb.engine.runner import run_pipeline
 from minicomb.plugins.sandboxes.sail import SailProvider
 from minicomb.settings import SandboxSettings, Settings
 from tests.live.needs import CLOUDS, needs
+from tests.support.world import last_run
 
 pytestmark = [pytest.mark.live, pytest.mark.timeout(1800), needs(*CLOUDS["sail"])]
 
@@ -28,12 +29,15 @@ MACHINE = SandboxSettings(use="sail", image="python:3.12-slim", cpus=8, memory_m
 
 async def run(pipeline: Step, folder: Path) -> None:
     try:
-        await run_pipeline(pipeline, None, folder, Settings(sandboxes={"default": MACHINE}))
-        outcome = json.loads((folder / "items/item/outcome.json").read_text())
+        await run_pipeline(pipeline, [Entry()], folder, Settings(sandboxes={"default": MACHINE}))
+        record = last_run(folder)
+        [id] = record.ids()
+        outcome = json.loads((record.folder(id) / "item.json").read_text())
         assert outcome["status"] == "done", outcome["reason"]
     finally:  # Otherwise Sail would keep these gigabytes for a month, and pytest for a while.
-        if save := open_record(folder).item("item").kept.save:
-            await SailProvider().forget(save.id)
+        for item in last_run(folder).state().items.values():
+            if save := item.kept.save:
+                await SailProvider().forget(save.id)
         shutil.rmtree(folder)
 
 

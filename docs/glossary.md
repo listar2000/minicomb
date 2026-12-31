@@ -11,27 +11,23 @@ The ten words that everyone needs come first: a [run](#run) takes each [input](#
 
 ## Input
 
-What an [item](#item) starts from: a folder.
+What an [item](#item) starts from: a prompt, a file or a folder, or a prompt with one of the two. The [record](#record) keeps a copy of it, and only that is used once the [run](#run) has started. The same input may be there several times, and each is an item.
 
-**Proposed:** one JSON object, with files beside it if it needs some. The same content is the same input, whatever its folder is called.
+## Input file
+
+The JSON file that lists the [inputs](#input) of a [run](#run) ([the input file](cli.md#the-input-file)). Prompts and paths that are typed become one too. All its inputs have the same shape, such as a prompt and a folder each.
 
 ## Item
 
-One [input](#input) on its way through a [pipeline](#pipeline), with a [workspace](#workspace) of its own. Its ID is the name of the input's folder. **Not** a [task](#task), which is always a Harbor task.
-
-**Proposed:** each item gets a name of its own, such as `happy-winter`. So one input can have several items, for example with different models.
+One [input](#input) on its way through a [pipeline](#pipeline), with a [workspace](#workspace) of its own. It has a [name](#name) of its own. So one input can be several items, for example to try it more than once. **Not** a [task](#task), which is always a Harbor task.
 
 ## Run
 
-What `minicomb run` starts: a [pipeline](#pipeline) called for each [item](#item). With the same [record](#record), the command resumes the run.
-
-**Proposed:** only a list of the items that one command started.
+What `minicomb run` starts: a [pipeline](#pipeline) called for each [item](#item). `minicomb resume` goes on with it, or with one of its items ([resuming](record.md#resuming)). Each `minicomb run` is a new run, with a new [record](#record). All that a run has of its own, such as its cost, is added up from its items.
 
 ## Record
 
-The folder that holds everything a [run](#run) did ([record](record.md)).
-
-**Proposed:** each item has a record of its own, with its input, output, settings and history. A run only points to them.
+The folder that holds everything a [run](#run) did, in `records/runs/`, with a folder in it for each [item](#item) ([record](record.md)).
 
 ## Step
 
@@ -45,8 +41,8 @@ All that an [agent](#agent) or an [LLM](#llm) remembers: its [messages](#message
 - A [judge](#judge) begins a new session each time it scores, so it does not know what it said about an earlier version.
 - A pipeline that wants to go on in one session opens it with `agent.session`.
 - When a session gets too long for the [model](#model), the [harness](#harness) may sum up its older part.
-- An agent forgets a [reply](#reply) that a failure broke off. The files that it left stay, and it gets the message again.
-- A [loop](#loop) that was cut off, for example by a crash or Ctrl-C, goes on with the files, but in a new session.
+- An agent remembers a [reply](#reply) that a failure broke off, as far as it got. The files that it left stay, and it gets the message again.
+- An agent whose session was cut off, for example by a crash or Ctrl-C, [goes on in it](record.md#sessions-that-go-on) if the last [save](#save) has it. Otherwise it goes on with the files, in a new session.
 
 The record keeps those of agents in `sessions/`, if the [harness](#harness) can give them.
 
@@ -64,7 +60,7 @@ Code that judges a [workspace](#workspace) and yields each [problem](#problem) i
 
 ## Save
 
-A copy of an item's [history](#history) that the [sandbox provider](#sandbox-provider) keeps, and from which a new [machine](#machine) can start. Docker makes none, because there the files are in the [record](#record). **Not** a [saved call](#saved-call).
+A copy of an item's [history](#history) that the [sandbox provider](#sandbox-provider) keeps, and from which a new [machine](#machine) can start. With Docker, it is the volume in which the machine keeps its files. **Not** a [saved call](#saved-call).
 
 # The other words
 
@@ -100,7 +96,7 @@ The [plug-in](#plug-in) that sends an LLM's requests to a [provider](#provider) 
 
 ## Event
 
-Something that happened in a [run](#run), as one line in the [record](#record).
+Something that happened in an [item](#item), as one line in its folder in the [record](#record).
 
 ## Evidence
 
@@ -108,7 +104,7 @@ What a [check](#check) `writes` for the agent to read, such as a build log ([che
 
 ## Failed
 
-Said of an [item](#item) stopped by an [error](#problem): a bug, a wrong setting, or a service that stayed down. **Not** [rejected](#rejected).
+Said of an [item](#item) stopped by an [error](#problem): a bug, a wrong setting, or something outside minicomb that stayed down. **Not** [rejected](#rejected).
 
 ## Fork
 
@@ -121,6 +117,10 @@ The program that lets a [model](#model) work in a [sandbox](#sandbox), such as C
 ## History
 
 All [commits](#commit) of an [item](#item) ([history](dev/history.md)).
+
+## Job
+
+One call of a [service](#service), as its class sees it: the files that it got, and a folder for what it makes.
 
 ## Judge
 
@@ -136,7 +136,7 @@ The [commits](#commit) of one call, which [land](#land) together when it has fin
 
 ## Live test
 
-A test that uses a real service and spends money.
+A test that uses a real provider or platform and spends money.
 
 ## LLM
 
@@ -148,15 +148,23 @@ A call of `agent.work`: the [agent](#agent) makes [attempts](#attempt) until the
 
 ## Machine
 
-The one [sandbox](#sandbox) that an [item](#item) has at Modal or Sail, with its [history](#history) and a [view](#view) for each agent. With Docker, each view is a sandbox, and the history is in the [record](#record).
+The one [sandbox](#sandbox) that an [item](#item) has, with its [history](#history) and a [view](#view) for each agent. With Docker, it is a container on your computer.
 
 ## Model
 
 An AI model, by the ID that its [provider](#provider) has for it. The settings write both, as `vercel:openai/gpt-6.3-astra`.
 
+## Name
+
+Three words such as `happy-winter-horse`, drawn at random for each [run](#run) and each [item](#item) ([names](cli.md#names)). Commands find both by it, and it is the name of their folder.
+
+## Output
+
+The files that the [pipeline](#pipeline) `writes`, once its [item](#item) is done, in the item's folder in the [record](#record). Each item has one output, however many [tasks](#task) are in it. `minicomb export` [copies it](cli.md#minicomb-export-name---to-folder) out of the record.
+
 ## Part
 
-What gets a row on the [page of an item](cli.md#the-page-of-an-item): an [attempt](#attempt), or outside a [loop](#loop) a [reply](#reply), a `verify` or a `solve`. They are counted through the whole item, and `minicomb show RECORD ITEM ATTEMPT` takes that number for each of them.
+What gets a row on the [page of an item](cli.md#the-page-of-an-item): an [attempt](#attempt), or outside a [loop](#loop) a [reply](#reply), a `verify`, a `solve` or a [service](#service). They are counted through the whole item, and `minicomb show ITEM ATTEMPT` takes that number for each of them.
 
 ## Pattern
 
@@ -168,11 +176,11 @@ The [step](#step) that a [run](#run) calls for each [item](#item).
 
 ## Plug-in
 
-A class that connects minicomb to something outside it: a [harness](#harness), [sandbox provider](#sandbox-provider), [endpoint](#endpoint) or [trial runner](#trial-runner) ([plug-ins](plugins.md)).
+A class that connects minicomb to something outside it: a [harness](#harness), [sandbox provider](#sandbox-provider) or [endpoint](#endpoint) ([plug-ins](plugins.md)).
 
 ## Problem
 
-One sentence, from a [check](#check) or a [rubric](#rubric), saying what is wrong with the files. **Not** an error, which is a fault in code or a service.
+One sentence, from a [check](#check) or a [rubric](#rubric), saying what is wrong with the files. **Not** an error, which is a fault in the code or outside minicomb.
 
 ## Protocol
 
@@ -180,7 +188,7 @@ A Python `Protocol` class that a [plug-in](#plug-in) implements. The public clas
 
 ## Provider
 
-A service that has [models](#model), such as Vercel AI Gateway, Amazon Bedrock or a proxy, under the name that the [settings](#settings) give it ([providers](providers/README.md)). **Not** a [sandbox provider](#sandbox-provider).
+A company or a server that has [models](#model), such as Vercel AI Gateway, Amazon Bedrock or a proxy, under the name that the [settings](#settings) give it ([providers](providers/README.md)). **Not** a [sandbox provider](#sandbox-provider), or a [service](#service).
 
 ## Quiet
 
@@ -198,12 +206,6 @@ All that an [agent](#agent) or an [LLM](#llm) does after it is told something, u
 
 The results of a list of [checks](#check), from `verify`.
 
-## Results
-
-The files that the [pipeline](#pipeline) `writes`, for each [item](#item) that is done, in one folder of the [record](#record).
-
-**Proposed:** called the **output**. Each item has one, however many tasks are in it.
-
 ## Retry
 
 Doing an operation again after a [transient error](#transient-error). It uses up no [attempt](#attempt).
@@ -214,7 +216,7 @@ The agent that reviews a pull request without having written it ([review](dev/re
 
 ## Round
 
-One pass through a `for` or `while` that a [pipeline](#pipeline) writes itself, such as judge, then revise.
+One pass through a `for` or `while` in a [pipeline](#pipeline), as in [`harden`](pipelines.md#revising-a-task).
 
 ## Rubric
 
@@ -240,6 +242,10 @@ A finished call kept in the [record](#record). Resuming reuses it if nothing it 
 
 Files of a [step](#step) that it does not `write`, and that end with it ([steps](pipelines.md#steps)).
 
+## Service
+
+Work that a [pipeline](#pipeline) has done outside its [sandboxes](#sandbox), on a copy of one folder ([write a service](services.md)). It is a subclass of `Service`, and the pipeline calls an object of it by name. **Not** a [plug-in](#plug-in), which a pipeline never names, or a [provider](#provider), which has models.
+
 ## Settings
 
 `minicomb.toml`, the [providers](#provider) that the machine has registered, and the `--set` options ([settings](settings.md)). [One order](settings.md#what-overrides-what) says which counts.
@@ -250,7 +256,7 @@ A [criterion](#criterion) that did not get all its points, with the [judge](#jud
 
 ## Solver
 
-The [agent](#agent) that tries a [task](#task).
+The [agent](#agent) that tries a [task](#task) through the [service](#service) `harbor`. In [`harden`](pipelines.md#revising-a-task), also a function that returns the [trials](#trial).
 
 ## Stage
 
@@ -276,17 +282,13 @@ An error from outside the pipeline that may not happen again, such as a rate lim
 
 One graded try at a [task](#task), in a new sandbox, by a [solver](#solver) or with the task's own solution. It is **valid** if it got a reward. **Not** an [attempt](#attempt), which is part of a loop.
 
-## Trial runner
-
-The [plug-in](#plug-in) that runs [trials](#trial).
-
 ## Verdict
 
 A [judge](#judge)'s answer to a [rubric](#rubric): points, a reason and quotes for each [criterion](#criterion).
 
 ## Version
 
-A [workspace](#workspace) as it was at one moment. It never changes, a pipeline can [read it and copy from it](pipelines.md#versions-and-forks), and `minicomb fetch` [brings its files here](record.md#every-version-of-the-files).
+A [workspace](#workspace) as it was at one moment. It never changes, a pipeline can [read it and copy from it](pipelines.md#versions-and-forks), and `minicomb export --version` [copies its files](record.md#every-version-of-the-files) to a folder.
 
 ## View
 

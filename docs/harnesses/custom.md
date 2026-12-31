@@ -1,6 +1,6 @@
 # Write your own harness
 
-For anyone who wants agents to work with another program. A harness only describes that program: how to install it, how to run it for one reply, and how to read what it prints. Minicomb does everything else. The docstrings of `Harness` and `ReplyEvent` in [`protocols.py`](../../src/minicomb/protocols.py) are the specification.
+For anyone who wants agents to work with another program. A harness only describes that program: how to install it, how to run it for one reply, and how to read what it prints. Minicomb does everything else. The reference of [`Harness`](../api/plugins.md#class-harness) and [`ReplyEvent`](../api/plugins.md#class-replyevent) has every rule.
 
 This file is a whole harness. It runs [mini-swe-agent](https://mini-swe-agent.com):
 
@@ -53,21 +53,21 @@ model = "vercel:your/model"
 
 [Plug-ins](../plugins.md#use-your-own) says where minicomb looks for the file. The image of the sandbox needs what your scripts use besides `bash` and `curl`, which is Python here.
 
-It leaves out what a harness needs in the long run. It assumes that the model can take 200,000 tokens. A failure never counts as one that may pass, so an overloaded service fails the item. The session remembers only the messages, not what the agent did after them. And mini-swe-agent does not save what it did when it is interrupted.
+It leaves out what a harness needs in the long run. It assumes that the model can take 200,000 tokens. A failure never counts as one that may pass, so an overloaded service fails the item. The session remembers only the messages, not what the agent did after them, so an agent whose reply broke off has only the files to go on from. And mini-swe-agent does not save what it did when it is interrupted.
 
 ## What minicomb does for you
 
-- **The program.** It runs `install` once for each image and keeps the result, starts `run` for each reply, and stops it when the reply takes too long. When a reply ends, no process of it stays.
-- **The session.** It puts `$MEMORY` back when a reply fails, so that the session forgets that reply.
+- **The program.** It installs it once for each image, starts `run` for each reply, and stops it when the reply takes too long. When a reply ends, no process of it stays.
+- **The session.** It keeps `$MEMORY` until the session ends. When a reply breaks off, it sends the message again and says why, and that the agent should look at the files first.
 - **The files.** What the agent `sees` is in `/workspace`, and minicomb keeps what it `writes` after each reply. It runs the checks, and sends the problems as the next message. What the pipeline passes as `reading` is in `/reading`, and so is a very long list of problems, so let the agent read files outside its working folder.
 - **Other agents.** Several may work in one sandbox at once, but none finds anything of another. So your scripts may use any port or folder.
-- **The settings.** It hands `run` the agent's model and `options`, and the address and key of its provider. For a program that knows some services by itself, `$MODEL_PROVIDER` is `vercel` or `bedrock`, and `$MODEL_REGION` the region of `bedrock`.
+- **The settings.** `run` finds the agent's model and `options`, and the address and key of its provider, in variables.
 - **The keys.** The variables that [`pass_env`](../settings.md#keys-for-an-agent) names are in the sandbox already. Keys are replaced in what `read` gives, in errors and in the session.
 - **The network.** The host of `$MODEL_URL` can be reached even when the sandbox has [no other network](README.md#a-sandbox-without-a-network).
 
 ## What to look out for
 
-- **The cost.** Give what the service says, or None. If your program works it out from a list of prices that may not be those of the service, set `is_estimate`. Without a cost, minicomb [estimates it](../providers/README.md#what-it-costs) from the tokens, so say how many of them were in the cache, and set `is_sum` if the numbers are those of several requests.
+- **The cost.** Give what the service says, or None. Then minicomb [estimates it](../providers/README.md#what-it-costs) from the tokens, so fill in [`Usage`](../api/plugins.md#class-usage) with care: tokens from the cache cost less, and a sum of several requests looks like a long one.
 - **Files that configure the program.** A workspace may come from anywhere. Settings, hooks or instructions that the program finds there could send the key away, so turn all of that off.
 - **Output word by word.** Let the program print whole messages, or drop the rest in the sandbox with `grep`. With a few hundred agents at once, each word that reaches minicomb keeps your machine busy.
 - **Requests for permission.** Nobody is there to answer.
@@ -85,7 +85,7 @@ They check that:
 
 - a reply reports each step and its tokens, and no cost that is wrong
 - instructions in the workspace, such as `AGENTS.md`, do not reach the model; add the files that only your program reads to `CONFIGURING` in that test file
-- the session forgets a reply that failed, but not one that was stopped
+- the session remembers a reply that failed or was stopped, as far as it got
 - a service that is down counts as a failure that may pass, after at most nine tries
 
 To your harness, the model is behind a [proxy](../providers/proxy.md). The script speaks the chat completions API and Anthropic's Messages API, always as a stream. It expects:

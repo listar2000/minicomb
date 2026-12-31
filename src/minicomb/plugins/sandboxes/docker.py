@@ -15,14 +15,15 @@ import signal
 import tarfile
 import tempfile
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
+from datetime import datetime
 from pathlib import Path
 from typing import IO
 from uuid import uuid4
 
 from minicomb.archive import add, unpack
-from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SettingsError, TransientError
+from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SaveGone, SettingsError, TransientError
 from minicomb.protocols import ExecResult, Sandbox, SandboxSpec
 from minicomb.waiting import in_thread, to_the_end
 
@@ -32,8 +33,36 @@ LIMIT_S = 120
 PROCESSES = 4096
 """How many processes a container may have, so that one that starts them without end does not stop this machine."""
 
+MACHINE = (
+    *("--cap-add", "SYS_ADMIN", "--cap-add", "NET_ADMIN", "--cap-add", "SYS_RESOURCE", "--cap-add", "SYS_PTRACE"),
+    *("--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined"),
+    *("--sysctl", "net.ipv4.ip_forward=1", "--pids-limit", str(8 * PROCESSES)),
+    *("--cgroupns", "private", "--no-healthcheck"),
+)
+"""What a container may do that is the machine of an item: mount file systems, make networks and control groups, set
+limits and enter boxes. Without `SYS_PTRACE`, one command in a hundred cannot enter its box. Docker's seccomp would
+refuse `pivot_root`, and its AppArmor the mounts. The views get none of these rights, and `on_machine.py` refuses them
+the calls to Linux that Docker's seccomp is there for. With the private namespace, the control groups of others cannot
+be reached, also not with a mount."""
+
 ANSWER_S = 30
 """How long Docker may take to answer before a run starts, when nothing else would end the wait."""
+
+SANDBOX = "minicomb.sandbox"
+"""The label of a container that has the ID of its sandbox. A container that never got its name has none."""
+
+LABEL = "minicomb.save"
+"""The label of a volume, with the time when minicomb made it. Minicomb removes no volume without it."""
+
+UNTIL = "until"
+"""The file in a volume that says when its last save expires, by the clock of the computer that has Docker."""
+
+CLEAN_S = 10
+"""How long after its beginning the first save of a run may begin to remove one more old volume. The next run goes on
+with the others."""
+
+MADE = re.compile(r"(minicomb-[0-9a-f]{32}) (\d+)")
+"""The name and the label of a volume that minicomb made."""
 
 LOG_END = 4000
 """How many characters of a build log to show."""
@@ -116,18 +145,35 @@ for ((i = 0; i < ${#entries[@]}; i += 1000)); do rm -rf -- "${entries[@]:i:1000}
 """
 
 
+# Docker mounts these files, and a view shows only the file system that `/` is on. A container has only its own control
+# groups, but may not write there.
+PREPARE = """
+for file in /etc/resolv.conf /etc/hosts /etc/hostname; do
+    text=$(< $file)
+    umount $file
+    echo "$text" > $file
+done
+while read -r _ place kind _; do
+    [[ $kind != cgroup* ]] || mount -o remount,bind,rw "$place"
+done < /proc/mounts
+"""
+
+
 class DockerProvider:
-    mounts = False
-    saves = False
+    saves_in_place = True
+    is_here = True
 
     def __init__(self) -> None:
         self._cpus: int | SettingsError | None = None
         """How many CPUs Docker has, or why it does not say. It is asked only once, because a run must not stand still
         for this, and later Docker may just be restarting."""
         self._asking = asyncio.Lock()
+        self._has_cleaned = False
 
     async def check(self, spec: SandboxSpec) -> None:
         _check_network(spec)
+        if spec.privileged:
+            raise SettingsError("docker cannot give an agent the rights of `privileged`; use `modal` or `sail`")
         async with self._asking:
             if self._cpus is None:
                 self._cpus = await _count_cpus()
@@ -142,7 +188,7 @@ class DockerProvider:
         image = name if spec.build else spec.image
         if not image:
             raise ValueError("a sandbox needs an image or a folder with a Dockerfile")
-        sandbox = DockerSandbox(name, spec)
+        sandbox = DockerMachine(name, spec, self._clean) if spec.kept else DockerSandbox(name, spec)
         try:
             if spec.build:
                 await _build(spec.build, name, limit_s=spec.lifetime_s)
@@ -152,11 +198,12 @@ class DockerProvider:
                 await _set_up(image, spec.setup, name + SET_UP, limit_s=spec.lifetime_s)
                 image = name + SET_UP
             # This ends even when it is cancelled, so that `stop` finds the container.
-            await to_the_end(_start(image, name, spec))
-            shell = await _docker("exec", name, "bash", "-c", ":")
+            await to_the_end(sandbox.start(image))
+            shell = await _docker("exec", sandbox.container, "bash", "-c", ":")
             if shell.exit_code:
                 kind = FileProblem if spec.build else MinicombError
                 raise kind(f"the image cannot be a sandbox, because bash does not run in it: {_said(shell)}")
+            await sandbox.prepare()
         except BaseException:
             with suppress(MinicombError):
                 await sandbox.stop()
@@ -167,7 +214,23 @@ class DockerProvider:
         await to_the_end(_remove(id))
 
     async def forget(self, saved: str) -> None:
-        """Docker has no saves."""
+        with suppress(SaveGone):
+            if await _label_of(volume := _volume(saved)):
+                await _docker("volume", "rm", "--force", volume)  # It fails while a container has it.
+
+    async def _clean(self, image: str, keep_s: float) -> None:
+        """Remove what expired, once. Which volumes are not even that old, their labels say."""
+        if self._has_cleaned:
+            return
+        self._has_cleaned = True
+        with suppress(MinicombError, TimeoutError, ValueError):
+            async with asyncio.timeout(CLEAN_S):
+                listed = await _checked("volume", "ls", "--format", f'{{{{.Name}}}} {{{{.Label "{LABEL}"}}}}')
+                made = [found.groups() for line in listed.stdout.splitlines() if (found := MADE.fullmatch(line))]
+                now = datetime.fromisoformat((await _checked("info", "--format", "{{.SystemTime}}")).stdout.strip())
+                for name in (name for name, at in made if int(at) + keep_s < now.timestamp()):
+                    with suppress(MinicombError, OSError, ValueError):  # What nobody can read stays.
+                        await to_the_end(_remove_if_old(name, image, now.timestamp()))
 
 
 class DockerSandbox:
@@ -175,11 +238,32 @@ class DockerSandbox:
 
     def __init__(self, name: str, spec: SandboxSpec) -> None:
         self.id = name
-        self._name = name
+        self.container = ""
+        """The ID that Docker gave it."""
         self._spec = spec
         self._variables = _variables(spec.env)
         self._restarting = asyncio.Lock()
         """Held during a restart, because a container looks as if it had ended in the middle of one."""
+
+    async def start(self, image: str) -> None:
+        if saved := self._spec.saved:  # The container that wrote it may still run, so this one only reads.
+            await _check_volume(_volume(saved))
+            return await self._run(image, "--volume", f"{saved}:ro,nocopy")
+        await self._run(image)
+
+    async def prepare(self) -> None:
+        """Do what the container needs before its first command."""
+
+    async def _run(self, image: str, *options: str, name: str | None = None) -> None:
+        spec, ends_at = self._spec, math.ceil(time.time() + self._spec.lifetime_s)
+        started = await _checked(
+            *("run", "--detach", "--rm", "--init", "--pull", "never"),
+            *("--name", name or self.id, "--label", f"{SANDBOX}={self.id}", "--user", "0"),
+            *("--cpus", f"{spec.cpus:g}", "--memory", f"{spec.memory_mb}m", "--pids-limit", str(PROCESSES)),
+            *(() if spec.network else ("--network", "none")),
+            *(*options, "--entrypoint", "sh", image, "-c", LIVE, str(ends_at)),
+        )
+        self.container = started.stdout.strip()
 
     async def exec(
         self,
@@ -213,7 +297,7 @@ class DockerSandbox:
         try:
             async with asyncio.timeout(timeout_s):
                 result = await _docker(
-                    *("exec", "--interactive", *options, self._name, "bash", "-c", RUN),
+                    *("exec", "--interactive", *options, self.container, "bash", "-c", RUN),
                     env=variables,
                     stdin=f"{command}\0{stdin or ''}",
                     on_output=receive,
@@ -221,11 +305,11 @@ class DockerSandbox:
                     limit_s=None,
                 )
         except TimeoutError:
-            await self.restart()
+            await self._end_all()
             return ExecResult(124, "".join(output), "".join(errors))
         except BaseException:
             with suppress(MinicombError):
-                await self.restart()
+                await self._end_all()
             raise
         if result.exit_code:
             await self._check_running()
@@ -236,14 +320,16 @@ class DockerSandbox:
         with tempfile.TemporaryFile() as archive:
             await in_thread(_pack, source, target, archive)
             # To the end, because it would go on after a cancellation and delete what the next upload brings.
-            await self._check(await to_the_end(_docker("exec", self._name, "bash", "-c", EMPTY, target)))
+            await self._check(await to_the_end(_docker("exec", self.container, "bash", "-c", EMPTY, target)))
             limit_s = self._spec.lifetime_s
-            await self._check(await _docker("cp", "-", f"{self._name}:/", stdin=archive, limit_s=limit_s))
+            await self._check(await _docker("cp", "-", f"{self.container}:/", stdin=archive, limit_s=limit_s))
 
     async def download(self, source: str, target: Path) -> None:
         _check_absolute(source)
         with tempfile.TemporaryFile() as archive:
-            copied = await _docker("cp", f"{self._name}:{source}/.", "-", stdout=archive, limit_s=self._spec.lifetime_s)
+            copied = await _docker(
+                "cp", f"{self.container}:{source}/.", "-", stdout=archive, limit_s=self._spec.lifetime_s
+            )
             if any(sign in copied.stderr.lower() for sign in ("could not find the file", "not a directory")):
                 await self._check_running()
                 raise FileProblem(f"the sandbox has no folder {source}")
@@ -256,16 +342,16 @@ class DockerSandbox:
     async def save(self, folder: str, keep_s: float) -> str:
         raise MinicombError("docker cannot save a sandbox")
 
-    async def restart(self) -> None:
+    async def _end_all(self) -> None:
         # To the end, because a container that is stopped and not started again would look like one that has ended.
         await self._check(await to_the_end(self._restart()))
 
     async def _restart(self) -> ExecResult:
         async with self._restarting:
-            return await _docker("restart", "-t", "0", self._name)
+            return await _docker("restart", "-t", "0", self.container)
 
     async def stop(self) -> None:
-        await to_the_end(_remove(self._name))
+        await to_the_end(_remove(self.id))
 
     async def _check(self, result: ExecResult) -> None:
         """Raise when a part of a copy failed."""
@@ -276,18 +362,141 @@ class DockerSandbox:
     async def _check_running(self) -> None:
         """Tell a call that failed from a sandbox that ended, because Docker may give only an exit code for both."""
         async with self._restarting:
-            state = await _docker("container", "inspect", "--format", "{{.State.Running}}", self._name)
+            state = await _docker("container", "inspect", "--format", "{{.State.Running}}", self.container)
         if state.stdout.strip() != "true":
             reason = state.stderr.strip() or "its lifetime_s may be too short"
             raise SandboxEnded(f"the sandbox has ended: {reason}")
 
 
+class DockerMachine(DockerSandbox):
+    """The container that is the machine of an item, which keeps its files in a volume. The volume is also the save,
+    because it stays when the container is gone. A save is `volume:folder`, and the volume changes after it too. So only
+    one container may write to it, the one with the name of the volume."""
+
+    def __init__(self, name: str, spec: SandboxSpec, clean: Callable[[str, float], Awaitable[None]]) -> None:
+        super().__init__(name, spec)
+        self._clean = clean
+        self._image = ""
+        self._is_saved = bool(spec.saved)
+        self._save = spec.saved or f"{name}:{spec.kept}"
+
+    async def start(self, image: str) -> None:
+        self._image, volume = image, _volume(self._save)
+        if self._is_saved:
+            await _check_volume(volume)
+        else:
+            await _checked("volume", "create", "--label", f"{LABEL}={time.time():.0f}", volume)
+        try:
+            await self._run(image, *MACHINE, "--volume", f"{self._save}:nocopy", name=volume)
+        except TransientError:
+            raise
+        except MinicombError as error:
+            if "is already in use by container" in str(error):
+                raise TransientError(
+                    f"docker: another container called {volume} has the files of this item; if no run is at work, "
+                    "remove it with `docker rm --force`"
+                ) from None
+            raise _refused(error) from error
+        if not await _label_of(volume):  # Somebody has just removed it, and Docker made an empty one.
+            self._is_saved = False
+            raise SaveGone(f"docker has no volume {volume} any more")
+
+    async def prepare(self) -> None:
+        prepared = await _docker("exec", self.container, "bash", "-ec", PREPARE)
+        if prepared.exit_code:
+            raise _refused(_error(_said(prepared)))
+        if not self._is_saved:  # If nothing ever saves it, this says when nobody needs it any more.
+            await self._keep(self._spec.lifetime_s)
+
+    async def save(self, folder: str, keep_s: float) -> str:
+        await self._clean(self._image, keep_s)
+        await self._keep(keep_s)
+        self._is_saved = True
+        return self._save
+
+    async def _keep(self, keep_s: float) -> None:
+        folder = self._save.partition(":")[2]
+        noted = await self.exec(
+            f"cd {folder} && now=$(date +%s) && [[ $now =~ ^[0-9]{{10}}$ ]] && "
+            f"echo $((now + {math.ceil(keep_s) + 1})) > {UNTIL}.new && sync {UNTIL}.new && "
+            f"mv {UNTIL}.new {UNTIL} && sync ."
+        )
+        if noted.exit_code:
+            raise _error(_said(noted))
+
+    async def _end_all(self) -> None:
+        """Nothing, because it would end what all other views run. What is left of a command that was cut off ends with
+        the box of its view."""
+
+    async def stop(self) -> None:
+        await super().stop()
+        if not self._is_saved:
+            await _docker("volume", "rm", "--force", _volume(self._save))
+
+
+def _refused(error: MinicombError) -> SettingsError:
+    return SettingsError(
+        f"{error}\nThe container of an item needs Linux 6.8 or newer, and rights that this Docker may not give; "
+        "docs/sandboxes/docker.md says which"
+    )
+
+
+def _volume(save: str) -> str:
+    return save.partition(":")[0]
+
+
+async def _remove_if_old(name: str, image: str, now: float) -> None:
+    """Remove a volume if its last save has expired. Meanwhile nobody can begin to write to it, because a container that
+    never runs has the name that this needs. Another one only lets Docker read the file, so no image sees the volume."""
+    holding = await _docker("create", "--pull", "never", "--name", name, image, "true")
+    if holding.exit_code:
+        return  # Somebody works with it.
+    containers = [holding.stdout.strip()]
+    try:
+        await _check_volume(name)
+        volume = ("--volume", f"{name}:/volume:ro,nocopy")
+        looking = await _checked("create", "--pull", "never", "--name", f"{name}-look", *volume, image, "true")
+        containers.append(looking.stdout.strip())
+        with tempfile.TemporaryDirectory() as folder:
+            await _checked("cp", f"{containers[1]}:/volume/{UNTIL}", folder)
+            file = Path(folder, UNTIL)
+            until = file.read_text().strip() if file.is_file() and file.stat().st_size < 20 else ""
+        await _checked("rm", "--volumes", containers[1])
+        del containers[1]
+        if re.fullmatch(r"\d{10}", until) and int(until) < now:
+            await _checked("volume", "rm", name)
+    finally:
+        await _docker("rm", "--volumes", *containers)
+
+
+async def _check_volume(name: str) -> None:
+    """Raise `SaveGone` when there is no such volume, and refuse one that only looks like it."""
+    if not await _label_of(name):
+        raise MinicombError(
+            f"docker's volume {name} lacks the label {LABEL}=SECONDS, so minicomb did not make it. If you brought it "
+            "back yourself, make it again with that label, or remove it to start the item from nothing"
+        )
+
+
+async def _label_of(name: str) -> str:
+    """When minicomb made this volume, in seconds since 1970, or nothing if somebody else did."""
+    found = await _docker("volume", "inspect", "--format", f'{{{{index .Labels "{LABEL}"}}}}', name)
+    if found.exit_code:
+        if found.stderr.rstrip().endswith(f"get {name}: no such volume"):
+            raise SaveGone(f"docker has no volume {name}")
+        raise _error(_said(found))
+    label = found.stdout.strip()
+    return label if MADE.fullmatch(f"{name} {label}") else ""
+
+
 async def _remove(name: str) -> None:
-    """Remove a container, and the images that were built for it."""
-    removed = await _docker("rm", "--force", "--volumes", name)
-    said = removed.stderr.lower()
-    if removed.exit_code and "no such container" not in said and "already in progress" not in said:
-        raise _error(_said(removed))
+    """Remove the container of a sandbox, and the images that were built for it."""
+    found = await _checked("ps", "--all", "--quiet", "--filter", f"label={SANDBOX}={name}")
+    for container in found.stdout.split():
+        removed = await _docker("rm", "--force", "--volumes", container)
+        said = removed.stderr.lower()
+        if removed.exit_code and "no such container" not in said and "already in progress" not in said:
+            raise _error(_said(removed))
     # Fails for those that were never built. While another sandbox has the same image, only these names of it go.
     await _docker("image", "rm", name, name + SET_UP)
 
@@ -322,16 +531,6 @@ async def _count_cpus() -> int | SettingsError:
 def _check_absolute(folder: str) -> None:
     if not folder.startswith("/"):
         raise ValueError(f'the path of a folder in a sandbox has to be absolute, and "{folder}" is not')
-
-
-async def _start(image: str, name: str, spec: SandboxSpec) -> None:
-    ends_at = math.ceil(time.time() + spec.lifetime_s)
-    await _checked(
-        *("run", "--detach", "--rm", "--init", "--pull", "never", "--name", name, "--user", "0"),
-        *("--cpus", f"{spec.cpus:g}", "--memory", f"{spec.memory_mb}m", "--pids-limit", str(PROCESSES)),
-        *(() if spec.network else ("--network", "none")),
-        *("--entrypoint", "sh", image, "-c", LIVE, str(ends_at)),
-    )
 
 
 async def _build(folder: Path, name: str, *, limit_s: float) -> None:
@@ -439,10 +638,11 @@ async def _read(stream: asyncio.StreamReader | None, on_text: Callable[[str], No
     return "".join(pieces)
 
 
-async def _checked(*arguments: str, limit_s: float = LIMIT_S) -> None:
+async def _checked(*arguments: str, limit_s: float = LIMIT_S) -> ExecResult:
     result = await _docker(*arguments, limit_s=limit_s)
     if result.exit_code:
         raise _error(_said(result))
+    return result
 
 
 def _end_of_log(built: ExecResult) -> str:

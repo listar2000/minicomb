@@ -10,7 +10,6 @@ import pytest
 
 from minicomb import LLM, Agent, CheckResult, Rubric, check, step
 from minicomb.cli import main
-from minicomb.engine.record import Command
 from minicomb.harbor import solve
 from tests.support.fakes import FakeTrialRunner
 from tests.support.world import score
@@ -39,7 +38,7 @@ class Votes:
 def show(world, capsys) -> Callable[..., Any]:
     def show(*arguments: str) -> Any:
         capsys.readouterr()
-        assert main(["show", str(world.out), *arguments, "--json"]) == 0
+        assert main(["show", *arguments, "--json", "--records", str(world.records)]) == 0
         return json.loads(capsys.readouterr().out)
 
     return show
@@ -70,7 +69,7 @@ async def test_every_page_can_be_had_as_json(world, show):
     run, item, attempt = show(), show("heron"), show("heron", "2")
     heron, owl = run["items"]
     no_items = dict.fromkeys(["waiting", "running", "done", "rejected", "failed"], 0)
-    assert (run["phase"], run["counts"], run["resume"]) == ("ended", {**no_items, "rejected": 1, "done": 1}, None)
+    assert (run["phase"], run["counts"]) == ("ended", {**no_items, "rejected": 1, "done": 1})
     assert (heron["status"], heron["reason"].partition(":")[0]) == (
         "rejected",
         "writer left problems after attempt 2 of 2",
@@ -80,7 +79,7 @@ async def test_every_page_can_be_had_as_json(world, show):
     assert problem == {"why": "It names no place.", "criterion": "clear", "enough": False, **quote}
     assert [(item["attempts_used"], item["checks"][1]["scores"]["clear"]) for item in (heron, owl)] == [(2, 2), (2, 5)]
     assert owl["checks"][1]["out_of"] == 5
-    assert (owl["returned"]["problems"], Path(owl["folders"]["results"]).name) == (["none"], "owl")
+    assert (owl["returned"]["problems"], Path(owl["folders"]["output"]).parent.name) == (["none"], "owl")
 
     assert {**item, **heron} == item, "an item has the same fields in both"
     assert (Path(item["folders"]["last-attempt"]) / "page.md").read_text() == "Rain falls 2 times."
@@ -106,7 +105,7 @@ async def test_every_page_can_be_had_as_json(world, show):
     assert item["versions"][-1]["part"] == 2, "the number of its row"
 
 
-async def test_json_says_where_an_item_is_and_whether_something_is_left(world, show, capsys, monkeypatch):
+async def test_json_says_where_an_item_is(world, show, capsys, monkeypatch):
     @step
     async def pipeline(ws):
         await Agent("writer").work(ws, "Write page.md.", until=[Votes()], attempts=2)
@@ -131,37 +130,39 @@ async def test_json_says_where_an_item_is_and_whether_something_is_left(world, s
 
     run_trials = FakeTrialRunner.run
     monkeypatch.setattr(FakeTrialRunner, "run", run_and_tell)
-    for agent in ("writer", "painter", "solver"):
+    for agent in ("writer", "painter"):
         world.agent(agent, looks(agent))
+    world.agent("solver")
     world.llm("editor", looks("editor"))
     world.trials(looks("trial", 1))
-    command = Command(str(Path.cwd()), ("run", "guide.py:guide"))
-
     await world.interrupt(pipeline, {"heron": {}}, agent="painter")
     stopped = show()
     (heron,) = stopped["items"]
-    assert (stopped["phase"], stopped["last_run"], heron["status"]) == ("ended", None, "waiting")
+    assert (stopped["phase"], heron["status"]) == ("ended", "waiting")
     at = {"step": "pipeline", "attempt": 1, "attempts": 1, "checking": False}
     assert heron["cut_off"] == at | {"agent": "painter"}
 
-    await world.run(pipeline, {"heron": {}}, command=command)
+    await world.run(pipeline, {"heron": {}})
     (writing,), (asking,), (waiting,) = (seen[name]["items"] for name in ("writer", "editor", "trial"))
-    assert (seen["writer"]["phase"], seen["writer"]["ended_at"], seen["trial"]["resume"]) == ("live", None, None)
+    assert seen["writer"]["phase"] == "live"
     assert writing["place"] == at | {"agent": "writer", "attempts": 2}
     assert asking["place"] == at | {"agent": "editor", "attempt": 0, "attempts": 0}
-    assert (waiting["trials"], waiting["trials_ended"], waiting["waits_for_trials"]) == (2, 1, True)
+    assert (waiting["told"], waiting["waits_outside"]) == ("1 of 2 trials ended", True)
 
     run, item = show(), show("heron")
-    assert (run["phase"], run["resume"]) == ("ended", None), "nothing is left"
-    assert run["ended_at"] >= item["ended_at"] >= item["started_at"] >= run["started_at"]
-    assert run["seconds"] >= run["last_run"]["seconds"]
-    assert run["cost_usd"] > run["last_run"]["cost_usd"] > 0
+    assert run["phase"] == "ended"
+    assert (run["seconds"], run["cost_usd"]) == (item["seconds"], item["cost_usd"])
+    told = json.loads((world.out / "heron/item.json").read_text())
+    assert (told["cost"], told["some_cost_unknown"]) == (item["cost_usd"], item["some_cost_unknown"])
+    before, last = [(each["from"], each["to"]) for each in told["ran"]]
+    assert run["started_at"] == before[0] < before[1] <= last[0] < last[1] == item["ended_at"]
+    assert told["seconds"] == item["seconds"] == pytest.approx(before[1] - before[0] + last[1] - last[0], abs=1e-5)
     assert item["history"][0]["results"][0]["scores"] == {"rain": 3}
     assert [row["status"] for row in item["history"]] == ["done", "done", "stopped", "done", "done", "done"]
     (reply,) = item["history"][-1]["replies"]
-    assert reply["trials"] == {"passed": 2, "valid": 2, "trials": 2}
-    assert [Path(folder).is_dir() for folder in show("heron", "6")["kept"]["trials"]] == [True]
+    assert reply["told"] == "2 of 2 trials passed"
+    assert [Path(folder).is_dir() for folder in show("heron", "6")["kept"]["service"]] == [True]
 
     capsys.readouterr()
-    assert main(["show", str(world.out), "heron", "1"]) == 0
-    assert "✓ votes 3 points" in capsys.readouterr().out
+    assert main(["show", "heron", "1", "--records", str(world.records)]) == 0
+    assert "✓ rain         3" in capsys.readouterr().out

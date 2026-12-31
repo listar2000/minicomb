@@ -14,9 +14,9 @@ from minicomb.cli import main
 from minicomb.cli.display import _draw
 from minicomb.cli.graph_page import graph_page
 from minicomb.engine.events import Event, RunState, Status, fold
-from minicomb.engine.record import open_record
+from minicomb.engine.record import Record
 from minicomb.engine.stages import Name, Stage, Stages
-from tests.support.world import World
+from tests.support.world import World, queued
 
 
 @check
@@ -26,14 +26,14 @@ def is_long(ws):
 
 
 def read(world: World) -> tuple[RunState, dict[Name, Stage]]:
-    events = open_record(world.out).events()
+    events = Record(world.out).events()
     state = fold(events)
     return state, Stages(events).read(state.items)
 
 
 def draw(world: World, width: int = 100, height: int | None = None) -> str:
     state, stages = read(world)
-    lines = [line.plain for line in graph_page(state, stages, state.ended_at or 0, width, height)]
+    lines = [line.plain for line in graph_page(state, stages, "june", 0, width, height)]
     assert max(map(len, lines)) <= width
     assert height is None or len(lines) <= height
     return "\n".join(lines)
@@ -99,7 +99,7 @@ async def test_an_agent_in_a_step_is_a_stage_and_work_that_goes_back_to_it_is_co
         "✗ 1 rejected",
     ):
         assert text in page
-    assert "pipeline   2 items" in page, "the totals are below"
+    assert "1 of 2 done" in page, "the totals are above"
 
 
 async def test_stages_at_the_same_time_stand_in_one_column(world):
@@ -270,7 +270,7 @@ async def test_the_graph_fits_the_terminal(world, width, monkeypatch):
     assert "✗ 3 rejected" in whole
     for height in (8, 12, 24, 60):
         page = draw(world, width, height)
-        assert page.endswith("\n✗ 3 rejected"), "the totals stay"
+        assert "0 of 3 done" in page, "the totals stay"
         assert "  … the rest" in page or all(f"agent{n}" in page for n in range(6))
     first = next(line for line in whole.splitlines() if "agent0" in line)
     assert first.count("agent") == {24: 1, 40: 1, 80: 3, 100: 4, 200: 6}[width]
@@ -283,7 +283,7 @@ def test_a_card_says_what_is_known_about_its_stage():
         return Event(kind, at, item, "book" if item else None, data, reply=reply)
 
     items = ["heron", "lynx", "newt"]
-    events = [event("run_started", 0, pipeline="book", only=[], items=items)]
+    events = queued(*items, pipeline="book")
     for n, item in enumerate(items):
         events += [event("item_started", 0, item), event("step_started", 0, item)]
         events.append(event("reply_started", 0, item, "painter", n, model="m"))
@@ -294,7 +294,7 @@ def test_a_card_says_what_is_known_about_its_stage():
         events.append(event("retry_started", 61, item, reply=n, error="busy", retry=1, retries=3, wait_s=9))
 
     state = fold(events)
-    page = [line.plain for line in graph_page(state, Stages(events).read(state.items), 90, 100)]
+    page = [line.plain for line in graph_page(state, Stages(events).read(state.items), "june", 90, 100)]
     painter = [line.partition("│")[2].partition("│")[0].strip() for line in page]
     assert "median 1:00   $ ?" in painter, "how long the others will be here is not known, and neither is the cost"
     assert "↻ 1 retrying" in painter, "the lynx is at two stages, and it is not known which one retries"
@@ -303,38 +303,35 @@ def test_a_card_says_what_is_known_about_its_stage():
 async def test_a_run_can_be_followed_and_shown_as_a_graph(world, capsys, monkeypatch):
     monkeypatch.setenv("COLUMNS", "100")
     await six_stages(world, items=2)
-    out = str(world.out)
+    records = ("--records", str(world.records))
 
-    assert main(["show", out]) == 0
-    assert f"minicomb show {out} --graph" in capsys.readouterr().out.replace("\\\n", "")
-    assert main(["show", out, "--graph"]) == 0
+    assert main(["show", "--graph", *records]) == 0
     assert "agent5" in capsys.readouterr().out
-    assert main(["watch", out, "--graph"]) == 1, "the items were rejected"
+    assert main(["watch", "the-only-run", "--graph", *records]) == 1, "the items were rejected"
     assert "agent5" in capsys.readouterr().out
-    assert main(["show", out, "item-1", "--graph"]) == 2
-    assert "it takes no item" in capsys.readouterr().err
+    assert main(["show", "item-1", "--graph", *records]) == 2
+    assert "item-1 is an item" in capsys.readouterr().err
 
-    assert main(["show", out, "--json"]) == 0
+    assert main(["show", "--json", *records]) == 0
     stage = json.loads(capsys.readouterr().out)["stages"][5]
     assert (stage["step"], stage["agent"], stage["items"]["item-1"]) == ("", "agent5", "done")
     assert stage["back"] == [{"step": "", "agent": "agent2", "times": 2}]
 
-    lines = (world.out / "events.jsonl").read_text().splitlines(keepends=True)
-    (world.out / "events.jsonl").write_text("".join(lines[:9]))  # As if the process had died.
+    for path in world.out.glob("*/events.jsonl"):  # As if the process had died.
+        path.write_text("".join(path.read_text().splitlines(keepends=True)[:9]))
     now = time.time()
     monkeypatch.setattr(time, "time", lambda: now + 1000)
-    assert main(["show", out, "--json"]) == 0
+    assert main(["show", "--json", *records]) == 0
     assert all(stage["median_seconds"] < 100 for stage in json.loads(capsys.readouterr().out)["stages"])
 
 
 async def test_the_graph_is_drawn_while_the_run_goes_on(world):
     await six_stages(world, items=1)
-    *events, ends = open_record(world.out).events()
+    *events, ends = Record(world.out).events()
     screen = Console(file=io.StringIO(), width=100, height=40, force_terminal=True, legacy_windows=False)
-    with _draw(screen, events[:9], graph=True, watch="minicomb watch june") as show:
-        for event in events[9:-1]:
+    with _draw(screen, events[:9], name=lambda: "june", graph=True) as show:
+        for event in events[9:]:
             show(event)
     drawn = re.sub(r"\x1b\[[^a-zA-Z]*[a-zA-Z]", "", screen.file.getvalue())
-    assert "agent5" in drawn and "▸ 1 running" in drawn
-    assert "To follow one item: minicomb watch june item-0" in drawn
-    assert ends.kind == "run_ended"
+    assert "agent5" in drawn and "0 of 1 done" in drawn
+    assert ends.kind == "item_ended"

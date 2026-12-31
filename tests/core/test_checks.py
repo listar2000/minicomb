@@ -7,7 +7,6 @@ import threading
 import pytest
 
 from minicomb import Agent, Reject, TransientError, check, json_matches, open_sandbox, step, verify
-from tests.support.world import on_fakes
 
 
 async def report_on(world, files, checks):
@@ -264,7 +263,7 @@ async def test_a_report_can_be_saved_as_json_and_can_be_required_to_pass(world):
         return ["recieve is misspelled"] if "recieve" in ws.read("draft.md") else None
 
     good, _ = await report_on(world, {"draft.md": "We receive."}, [spelled_right])
-    world.out = world.folder / "second"
+    world.records = world.folder / "second"
     bad, _ = await report_on(world, {"draft.md": "We recieve."}, [spelled_right])
 
     good.require()
@@ -298,7 +297,6 @@ async def test_json_matches_gives_a_problem_for_each_mismatch(world):
     assert len(cut.problems) == 1 and "cut.json" in cut.problems[0]
 
 
-@on_fakes
 async def test_a_check_that_a_service_lets_down_runs_again_from_the_start(world):
     ran = []
 
@@ -317,7 +315,6 @@ async def test_a_check_that_a_service_lets_down_runs_again_from_the_start(world)
     assert ran == [["page.md"], ["page.md"]], "not only the command, and each time with a copy of its own"
 
 
-@on_fakes
 async def test_a_check_can_build_and_run_things_in_a_sandbox_that_is_always_stopped(world):
     @check
     async def builds(ws):

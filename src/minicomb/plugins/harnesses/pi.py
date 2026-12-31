@@ -51,8 +51,8 @@ LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
 
 
 class PiHarness:
-    """Pi may send a failed request up to three more times. Minicomb can only repeat a whole reply, which is many
-    requests, so one overload would cost all the work before it.
+    """Pi may send a failed request up to three more times. Minicomb can only ask for the whole reply again, and then
+    the agent has to find out first how far it got.
     """
 
     install = f"""\

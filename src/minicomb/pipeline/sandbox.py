@@ -18,7 +18,7 @@ from minicomb.errors import FileProblem, MinicombError, SettingsError, Transient
 from minicomb.patterns import checked
 from minicomb.protocols import ExecResult, Sandbox, SandboxSpec
 from minicomb.waiting import in_thread, to_the_end
-from minicomb.workspace import Version, Workspace, kept_version
+from minicomb.workspace import KeptFolder, Version, Workspace
 
 STOP_LIMIT_S = 60
 
@@ -40,7 +40,13 @@ async def open_sandbox(
     holds a Dockerfile, and replaces the image. If it does not build, raise `FileProblem` with the end of the log, so
     that a check reports it to the agent. A `build` in the settings that does not build is a `SettingsError`.
 
-    Creating it is retried, and so are its `upload` and `download`. Its `exec` is not.
+    Creating it is retried, and so are its `upload` and `download`. Its `exec` is not: if the connection breaks there, a
+    check runs again, and in a step the item fails.
+
+    ```python
+    async with open_sandbox(build=ws.at("site"), network=False) as sandbox:
+        result = await sandbox.exec("make -C /site", timeout_s=300)
+    ```
     """
     table = settings().sandbox(name)
     folder = None
@@ -69,7 +75,7 @@ def version_of(files: Workspace | Version | Path) -> Version:
         raise MinicombError(f"{files} is not a folder on this computer")
     if isinstance(files, Workspace):
         return files.version
-    return kept_version(files) if isinstance(files, Path) else files
+    return Version(KeptFolder(files)) if isinstance(files, Path) else files
 
 
 async def exact_copy(files: Version, *patterns: str) -> Path:
@@ -136,9 +142,6 @@ class _RetryingSandbox:
 
     async def save(self, folder: str, keep_s: float) -> str:
         return await self._sandbox.save(folder, keep_s)
-
-    async def restart(self) -> None:
-        await self._sandbox.restart()
 
     async def stop(self) -> None:
         await self._sandbox.stop()

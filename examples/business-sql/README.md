@@ -17,6 +17,8 @@ A blueprint says, for example, which industry the company is in, what is wrong w
 | Author | Writes the request, both databases, the right query and the wrong ones | `openai/gpt-6.2-sol` | `[llm.default]` |
 | Judge | Scores the request, the database, the query, how the data is cleaned, and how the implied knowledge is used | `google/gemini-4-neon` | `[llm.judge]` |
 | Solver | Tries the finished task | `deepseek/deepseek-v4.1-flash-1214` | `[agent.solver]` |
+| Investigator | Judges whether the solver or the task caused each failure | `google/gemini-4-neon` | `[agent.investigator]` |
+| Reviser | Revises the request, database and query between rounds | `openai/gpt-6.2-sol` | `[agent.reviser]` |
 
 Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set llm.judge.model=vercel:vendor/model`.
 
@@ -24,7 +26,8 @@ Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set l
 
 - **Inputs.** An input is one `blueprint.json`, and two are here. `python draw.py more-items 20 7` draws 20 more, and another number than 7 draws others.
 - **Tries of the solver.** `--set pipeline.tries=8`.
-- **Where the trials run.** On Sail by default. For Docker or Modal, change `[trials.options]`, and take `SAIL_API_KEY` out of `pass_env`. We have tried Docker here, and not Modal.
+- **Rounds.** `--set pipeline.rounds=3` gives the task up to three [rounds](NOTES.md#revising-a-task) to prove hard but fair. The default is one, for measurement only.
+- **Where it runs.** On Sail by default. For Docker or Modal, change `[sandbox.default]` and `[service.harbor.options]`, and take `SAIL_API_KEY` out of `pass_env`. We have tried Docker here, and not Modal.
 
 ## Run it
 
@@ -32,11 +35,11 @@ You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and o
 
 ```sh
 export AI_GATEWAY_API_KEY=... SAIL_API_KEY=...
-minicomb run pipeline.py:make_task items/ --out runs/first
-minicomb show runs/first
+minicomb run pipeline.py:make_task items/*/
+minicomb show
 ```
 
-A finished task is in `runs/first/results/<item>/task/`. With the default models, one input took 4 minutes and about $0.55.
+A finished task is in `records/runs/<run>/<item>/output/task/`. With the default models, one input took 4 minutes and about $0.55.
 
 ## Source
 

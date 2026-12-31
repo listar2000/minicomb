@@ -102,9 +102,6 @@ LIMIT_S = 120
 
 
 class SailProvider:
-    mounts = True
-    saves = True
-
     async def create(self, spec: SandboxSpec) -> Sandbox:
         lifetime_s = math.ceil(spec.lifetime_s)
         with _sail_errors():
@@ -219,9 +216,6 @@ class SailSandbox(ShellSandbox):
         with _sail_errors():
             checkpoint = await self._box.checkpoint.aio(include_memory=False, ttl_seconds=math.ceil(keep_s))
         return checkpoint.checkpoint_id
-
-    async def restart(self) -> None:
-        raise MinicombError("A Sail sandbox is not started again, because it holds all views of an item.")
 
     async def stop(self) -> None:
         with _sail_errors():

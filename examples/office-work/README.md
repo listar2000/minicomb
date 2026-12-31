@@ -29,7 +29,7 @@ Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set a
 
 - **Inputs.** An input is an `item.json` with the occupation, the style of the request, and where the document comes from. Two are here. [The notes](NOTES.md#add-an-input) say how to add one.
 - **Numbers.** `--set pipeline.rounds=4` for the rounds at the gate, and `--set pipeline.tries=5` for the solver.
-- **Where it runs.** On Sail by default. For Docker or Modal, change `[sandbox.default]` and `[trials.options]`, and take `SAIL_API_KEY` out of `pass_env`. We have not tried them here.
+- **Where it runs.** On Sail by default. For Docker or Modal, change `[sandbox.default]` and `[service.harbor.options]`, and take `SAIL_API_KEY` out of `pass_env`. We have not tried them here.
 
 ## Run it
 
@@ -38,11 +38,11 @@ You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and o
 ```sh
 uv run fetch.py        # once: downloads the documents into items/
 export AI_GATEWAY_API_KEY=... SAIL_API_KEY=...
-minicomb run pipeline.py:office_work items/ --out runs/first
-minicomb show runs/first
+minicomb run pipeline.py:office_work items/*/
+minicomb show
 ```
 
-A finished task is in `runs/first/results/<item>/task/`. `community-bank-peers` took 57 minutes and about $11.70 in one run. In another it took 86 minutes and about $21.60, because the filter sent the first task back.
+A finished task is in `records/runs/<run>/<item>/output/task/`. `community-bank-peers` took 57 minutes and about $11.70 in one run. In another it took 86 minutes and about $21.60, because the filter sent the first task back.
 
 ## Source
 

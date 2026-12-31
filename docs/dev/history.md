@@ -1,6 +1,6 @@
 # The history of an item
 
-How the files of an item work underneath: what a commit is, what a call sees, and what is kept of what it writes. Read it before you touch `workspace.py`, `engine/line.py`, `engine/home.py` or one of the two kinds of views.
+How the files of an item work underneath: what a commit is, what a call sees, and what is kept of what it writes. Read it before you touch `workspace.py`, `engine/line.py`, `engine/home.py` or `engine/layers.py`.
 
 An item is one folder with a history. Every call works in a private view of that folder, and what it did becomes a commit. Nothing that failed ever reaches the folder, so nothing has to be cleaned up.
 
@@ -15,7 +15,7 @@ Each rule has a number. The tests name the rules that they hold, so if you chang
 - **Land**: put what a line changed on top of the line around it.
 - **View**: a commit as one agent or command finds it, at `/workspace`, where it can change everything.
 - **Evidence**: what a check writes for the agent to read.
-- **Machine**: the sandbox that holds an item's history and all its views, if the sandbox provider can do that.
+- **Machine**: the sandbox that holds an item's history and all its views.
 - **Save**: a copy of the history that the sandbox provider keeps, from which a new machine can start.
 
 A pipeline's author meets only the workspace, `sees`, `writes`, and versions. The other words are for us.
@@ -25,7 +25,7 @@ A pipeline's author meets only the workspace, `sees`, `writes`, and versions. Th
 `sees` and `writes` are patterns, one or several. `patterns.py` is the one place that knows what they mean.
 
 - **P1.** A name, with or without `/` at its end, covers what has that name and, if that is a folder, everything in it.
-- **P2.** A pattern with `*` covers the files and links whose whole name it matches. `*` stays within one part of the path, and `**` crosses parts, or none: `**/a.md` covers `a.md` too. With `/` at its end, it covers what it matches and everything in it.
+- **P2.** A pattern with `*` covers the files and links whose whole name it matches. `*` stays within one part of the path, and `**` crosses parts, or none: `**/a.md` covers `a.md` too. With `/` at its end, it covers a file or link only if it matches a folder that this is in: `*/` covers `a/b.md`, and not a loose `a.md`.
 - **P3.** `!` before a pattern leaves out what it covers, wherever it stands in the list. If all patterns begin with `!`, everything else is covered.
 - **P4.** None covers everything, and an empty list nothing.
 - **P5.** A pattern is relative to the workspace that it is given to, also to one that `at` made, and never leads out of it.
@@ -90,22 +90,34 @@ When a reply ends, `View.commit` ends the box in which it ran (W10), and sorts w
 - **R3.** A saved call counts only if the commits that it needs are in the history: its end, if it changed something, and every version in its value or its `Reject`.
 - **R4.** A loop keeps the commit of each of its replies. If it was cut off, or if its end is not in the history, it goes on from the newest one that is.
 - **R5.** `ws.run` is saved if it ended with exit code 0. Otherwise it runs again with its step, like the pipeline's own code. A step in which nothing but such commands ran is still saved as one call.
+- **R6.** Which step a call is in belongs to its key: the name, the folder and the arguments of each step around it, but neither their source nor the files that they see. So an edit of a step keeps what is saved in it, and with other arguments it is made again. A step that is saved whole, but has saved commands in it, is reused only by the step with the same number. Equal calls in one step, and equal steps, are numbered in the order in which they start, and the number belongs to the key too. So no two calls of an item have the same key, whatever is saved of them.
+
+## Sessions with agents
+
+The view of an agent has a name, and a memo: the replies of its session, each with its number, a hash of what it answers, the commits where it began and ended, and its text. Both are in the view, so a save has the files, the session and the replies of one moment. There is one way for all agents, and no code knows whether a loop, a step, a rubric or a check opened the session.
+
+- **V1.** The name is made from the key of the nearest saved call around the session (R6), the agent's harness, model and options, the first message, whether it is a loop or an open session, and all that decides what its view shows: the files that the agent could see then, and the patterns, also those of the evidence. The agent's variables and all keys of the run belong to it too, because only the keys of now are replaced in what comes from a view, and an agent can know any of them. In a check, how many replies the loop had by then belongs to it too. Equal ones in one call are numbered in the order in which their first messages were sent, also when the earlier ones are over. The name depends on neither the ID of the item nor its folder.
+- **V2.** A machine made from a save keeps the views that have a memo and whose commits the save has. A view that is opened with the name of one of them is that one.
+- **V3.** A reply from the memo counts if the same one begins again: with the same number, answering the same, and with the same files. What the checks wrote may differ. What a reply of a loop answers is the whole report of the checks. If it was finished, its change lands again. If not, its change so far is put on the files as they are now, with the new evidence, and the agent goes on, in a loop also when the checks say something else now. Any other reply begins with the files as they are now, in the same session, and everything in the memo from that number on is dropped.
+- **V4.** A loop goes on after its last reply in the record (R4). So it begins with the next number, also if the save has not seen that reply.
+- **V5.** A session that a stop or a passing error ends is left as it is, for a later start. What counts is the error that ended its `async with`, its loop or its step, and not one that the pipeline caught before. After its end, `close`, a `Reject` or a lasting error, its view is closed, so nobody goes on in a session that is over or will never work. Both ask for a save. So does each reply, also one that changed no file.
+- **V6.** `--redo` gives all sessions of an item new names, and so does `--rejected` if the item was rejected.
 
 ## When something breaks
 
-- **F1.** After a crash, a kill or a lost machine, every commit is either there as a whole or not there. A save holds every commit that the machine had finished and this computer knew when it began, each with those that it came from, and no other.
-- **F2.** After a commit, a save starts in the background as soon as the machine is quiet for two seconds, but not before nine times as long as the last save took, so that saves take at most a tenth of the time. After two minutes it starts in any case. There is one at a time. One that fails is told, and so is the last one of an item when it takes longer than two minutes. An older save is deleted only after the ID of the newer one is in the record, and so are contents on this computer that the newer one has.
-- **F3.** A machine that is lost is not repaired. The item starts again from the top on a new machine, made from the last save, and reuses the saved calls, as when a run is resumed. One that ends before it is ready is only replaced by another one. A machine whose disk is full counts as lost, and the event and the error say so, with the size of the disk and the largest file or folder on it.
+- **F1.** After a crash, a kill or a lost machine, every commit is either there as a whole or not there. A save holds every commit that the machine had finished and this computer knew when it began, each with those that it came from, and no other. Docker's save is the disk of the machine itself, as it was at the last moment. So there, a view with a name notes a reply only after the commits that the reply needs are safe on that disk, and the next start takes them from there if this computer has not heard of them.
+- **F2.** After a commit, a save starts in the background as soon as the machine is quiet for two seconds, but not before nine times as long as the last save took, so that saves take at most a tenth of the time. After two minutes it starts in any case. While a command runs in the view of an agent, a save is also asked for when that last happened five minutes ago. There is one at a time, and another follows if one was asked for since it began, also when it failed. One that fails is told, and so is it when the last one of an item takes longer than two minutes, unless the one before has all that was asked for. After a loss, no save begins. An older save is deleted only after the ID of the newer one is in the record, and so are contents on this computer that the newer one has.
+- **F3.** A machine that is lost is not repaired. The item starts again from the top on a new machine, made from the last save, and reuses the saved calls and the open sessions (V2), as when a run is resumed. One that ends before it is ready is only replaced by another one. A machine whose disk is full counts as lost, and the event and the error say so, with the size of the disk and the largest file or folder on it.
 - **F4.** From the moment when a machine is lost, nothing on it gives a result or an error that the pipeline could catch. The item starts nothing new, trials and other work that is not on the machine may finish and are saved, and then the item's task is cancelled and its history closed, without waiting in between, because a call that is carried to its end ignores the first. Until then, a call on the machine waits. After the loss, nothing counts as the item's result.
-- **F5.** After a lost machine, an item fails instead of starting again if its last three starts in this run found no more finished calls and replies to reuse, one after the other.
+- **F5.** After a lost machine, an item fails instead of starting again if its last three starts in this run found no more finished calls and replies to reuse, one after the other. The replies that a session was found with count too.
 - **F6.** Asking for an operation again with the same ID gives the same answer and does it once.
 - **F7.** Contents that were made on this computer stay in the record at least until a save holds them.
 - **F8.** When the output and the record of an item are here, it is done, whatever becomes of its last save.
-- **F9.** If the settings of the machine changed since the save, the history moves to a machine with the new ones. The record names every machine that is not yet stopped, so that none is forgotten.
+- **F9.** If the settings of the machine changed since the save, the history moves to a machine with the new ones. The record names every machine that is not yet stopped, so that none is forgotten. Who only reads a save, as `minicomb export` does, changes nothing in it, because with Docker the machine that made it may still work there.
 
 ## What the interface never assumes
 
-These keep other places for views possible. Only two are built: one machine for an item, and a sandbox for each view.
+These keep other places for views possible. Only one is built: one machine for an item.
 
 - **N1.** Two views may be on different machines.
 - **N2.** A file is never close by: every call on the workspace is awaited, and nobody gets a path on a machine.
@@ -114,7 +126,7 @@ These keep other places for views possible. Only two are built: one machine for 
 
 ## Before you change the store
 
-These hold for `store.py`, `home.py`, `line.py`, `copies.py`, `layers.py` and `on_machine.py`. A mistake in one of them costs or mixes files, and random tests seldom find it, so read your change once for each.
+These hold for `store.py`, `home.py`, `line.py`, `layers.py` and `on_machine.py`. A mistake in one of them costs or mixes files, and random tests seldom find it, so read your change once for each.
 
 - **Nothing that can still be written shares its file with a kept content.** That includes a loop device in a privileged view, a file that somebody gave to `copy`, and on a Mac another name for the same file.
 - **A content is found by its hash alone.** So two contents that a view shows differently need different hashes, like a link and a file with the same text.

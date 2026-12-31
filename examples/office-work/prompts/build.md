@@ -39,7 +39,7 @@ Your sandbox has the same programs as the one in which the work will be done: Py
     {
       "id": "refund_total",
       "kind": "content",
-      "requirement": "The schedule calculates with a formula that the total refund for the 14 accounts is $48,210.",
+      "requirement": "The schedule calculates with a formula that the total refund for the 14 accounts is $$48,210.",
       "source": "claims.xlsx, sheet Claims, rows with status Open; section 4.2 of the agreement",
       "weight": 8,
       "decisive": true,

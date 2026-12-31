@@ -9,52 +9,34 @@ import shutil
 import sysconfig
 import time
 import traceback
-from collections.abc import Callable, Coroutine
+from collections.abc import Coroutine
 from contextlib import suppress
 from dataclasses import asdict, dataclass, replace
-from functools import partial
 from pathlib import Path
 from typing import Any
 
 from minicomb.engine.call import Call, Life, Run
 from minicomb.engine.codec import versions_in
 from minicomb.engine.context import on_made, repeating, saved_command
-from minicomb.engine.copies import Copies
 from minicomb.engine.events import Status
 from minicomb.engine.history import KEPT_S
 from minicomb.engine.home import History
 from minicomb.engine.kept import Machine, worth
-from minicomb.engine.layers import Layers
 from minicomb.engine.line import commit_of, main_workspace
-from minicomb.engine.record import LAST_ATTEMPT, RESULTS, WORKSPACE, ItemWriter, readable
-from minicomb.engine.step import Step
-from minicomb.engine.trees import File, committed, digest_of, file_at, kinds_of, new_id
-from minicomb.errors import FileProblem, MinicombError, Reject, told_by
-from minicomb.folders import content_of, copy_folder, files_and_links, new_folder, scratch
-from minicomb.patterns import Patterns
-from minicomb.protocols import SandboxProvider
+from minicomb.engine.record import LAST_ATTEMPT, OUTPUT, WORKSPACE, ItemWriter, readable
+from minicomb.engine.step import Step, needs_of
+from minicomb.engine.trees import committed, kinds_of, new_id
+from minicomb.errors import Reject, told_by
+from minicomb.folders import copy_folder, new_folder, scratch
 from minicomb.settings import DEFAULT, load_plugin
 from minicomb.waiting import in_thread, to_the_end
 from minicomb.workspace import KeptFolder, Version, Workspace
 
+_STOP_LIMIT_S = 120
+"""How long an item waits for the end of a machine that an earlier run left."""
+
 _PATIENCE = 3
 """An item gives up after so many starts, one after the other, that found no more to reuse than the one before."""
-
-
-def history_for(provider: SandboxProvider) -> Callable[..., History]:
-    """The kind of history for items whose sandboxes come from `provider`."""
-    return partial(History, Layers if provider.mounts else Copies)
-
-
-def hash_of(folder: Path) -> str:
-    """A hash of everything that counts in the folder that an item starts from. Raise `MinicombError` when it cannot be
-    read."""
-    if not folder.is_dir():
-        raise MinicombError(f"{folder} is gone, and the item starts from what is in it")
-    try:
-        return digest_of(File(name, *content_of(folder / name)) for name in files_and_links(folder))
-    except OSError as error:
-        raise MinicombError(f"{folder}, which the item starts from, cannot be read: {error.strerror}") from error
 
 
 async def stop_left_machines(run: Run, item: ItemWriter) -> None:
@@ -65,19 +47,20 @@ async def stop_left_machines(run: Run, item: ItemWriter) -> None:
     async def stop(id: str, machine: Machine) -> None:
         with suppress(Exception):
             provider = load_plugin("sandbox", machine.use, machine.options)
-            await repeat(lambda: provider.stop(id))
+            async with asyncio.timeout(_STOP_LIMIT_S):
+                await repeat(lambda: provider.stop(id))
             run.publish("machine_stopped", item.id, id=id)
 
     await asyncio.gather(*(stop(id, machine) for id, machine in item.kept.machines.items()))
 
 
-async def run_item(run: Run, id: str, pipeline: Step, source: Path | None) -> None:
-    """Run the pipeline on a copy of the folder `source`, or on an empty one, and write down how the item ended. When
-    its machine is lost, it starts again and reuses what it had finished."""
+async def run_item(run: Run, id: str, pipeline: Step) -> None:
+    """Run the pipeline on the input of an item, and write down how the item ended. When its machine is lost, it starts
+    again and reuses what it had finished."""
     folder = new_folder()
     scratch.set(folder)
     try:
-        await _Item(run, run.record.item(id), pipeline, source).run()
+        await _Item(run, run.record.item(id), pipeline).run()
     finally:
         await in_thread(shutil.rmtree, folder, ignore_errors=True)
 
@@ -99,12 +82,10 @@ class _MachineLostError(Exception):
 
 
 class _Item:
-    def __init__(self, run: Run, item: ItemWriter, pipeline: Step, source: Path | None) -> None:
+    def __init__(self, run: Run, item: ItemWriter, pipeline: Step) -> None:
         self._run = run
         self._item = item
         self._pipeline = pipeline
-        self._source = source
-        self._input: str | None = None
         self._found: list[int] = []
         """How many finished calls and replies each start found."""
         self._why_lost = ""
@@ -148,6 +129,7 @@ class _Item:
                     raise
             await self._end(end)
         finally:
+            self._found[-1] += life.replies_found
             await self._close(life, history)
 
     def _history(self, life: Life) -> History:
@@ -162,7 +144,7 @@ class _Item:
                 self._run.publish("machine_stopped", item.id, id=id)
 
         def note_save(save: str, settings: str, seconds: float) -> None:
-            about: dict[str, Any] = {"settings": settings, "until": time.time() + KEPT_S, "seconds": seconds}
+            about: dict[str, Any] = {"settings": settings, "until": time.time() - seconds + KEPT_S, "seconds": seconds}
             self._run.publish("machine_saved", item.id, save=save, **about, **machine)
 
         def note_unsaved(why: str) -> None:
@@ -175,7 +157,7 @@ class _Item:
             life.lose()  # This comes first, because the disk may be too full for the event.
             self._run.publish("machine_lost", item.id, error=why)
 
-        return history_for(provider)(
+        return History(
             folder=item.history,
             provider=provider,
             spec=plugins.spec_for_agents,
@@ -229,8 +211,6 @@ class _Item:
     async def _call_pipeline(self, life: Life, history: History) -> _End:
         call = Call(self._run, life)
         try:
-            if self._source:
-                self._input = await in_thread(hash_of, self._source)
             kept = self._item.kept
             needed, before = sorted(kept.commits()), worth(kept.calls.values())
             there = await history.has(needed) if needed else []
@@ -239,7 +219,8 @@ class _Item:
                 self._run.publish("calls_gone", self._item.id, commits=gone, count=count)
             self._found[-1] = worth(kept.calls.values())
             await in_thread(self._item.start)
-            first = await history.begin(self._source, new_id())
+            entry, needs = self._item.entry, needs_of(self._pipeline)
+            first = await history.begin(entry.path, new_id(), needs.place(entry), may_differ=False)
             files = {file.name: file for file in await history.files(first)}
             begun = committed(first, kinds_of({*files}, {}, files))
             self._run.publish("committed", self._item.id, **asdict(begun))
@@ -250,28 +231,29 @@ class _Item:
                 run=saved_command,
                 on_made=on_made,
             )
+            arguments = {**self._run.settings.pipeline, **({} if entry.prompt is None else {"prompt": entry.prompt})}
             async with call.running():
-                return _End("done", value=await self._pipeline(life.workspace, **self._run.settings.pipeline))
+                return _End("done", value=await self._pipeline(life.workspace, **arguments))
         except (Exception, asyncio.CancelledError) as error:  # Nobody asks this when the item itself is cancelled.
             return _end_after(error)
 
     async def _bring_home(self, life: Life, history: History, end: _End) -> _End:
         """Bring the files of the item here, and give its value as a person reads it."""
-        try:
-            if end.status == "done":
-                assert life.workspace
+        if end.status == "done":
+            output = await in_thread(self._item.new_folder, OUTPUT)
+            try:
                 names = {id(version): await version.files() for version in versions_in(end.value)}
-                results = await in_thread(self._item.new_folder, RESULTS)
-                await _fetch(history, life.workspace.version, self._pipeline.writes, results)
-                await _replace_links(history, _version(life.left), results)
+                await history.deliver(commit_of(_version(life.left)), self._pipeline.writes, output)
                 return replace(end, value=readable(end.value, lambda version: names[id(version)]))
+            except Exception as error:
+                end = _end_after(error)
+                await in_thread(shutil.rmtree, output, ignore_errors=True)  # The disk may be full.
+        try:
             if life.left:
-                await _fetch(history, _version(life.left), None, await in_thread(self._item.new_folder, WORKSPACE))
+                await _fetch(history, _version(life.left), await in_thread(self._item.new_folder, WORKSPACE))
             if isinstance(end.error, Reject) and (attempt := end.error.version):
-                await _fetch(history, attempt, None, await in_thread(self._item.new_folder, LAST_ATTEMPT))
+                await _fetch(history, attempt, await in_thread(self._item.new_folder, LAST_ATTEMPT))
         except Exception as error:
-            if end.status == "done":
-                return _end_after(error)
             return replace(end, reason=f"{end.reason}\nIts files could not be brought here: {told_by(error)}")
         return end
 
@@ -281,10 +263,14 @@ class _Item:
             "reason": end.reason,
             "problems": end.problems,
             "value": end.value,
-            "input": self._input,
         }
-        await in_thread(self._item.end, ended)
-        self._run.publish("item_ended", self._item.id, **ended)
+        at = time.time()
+
+        async def write() -> None:
+            await in_thread(self._item.end, ended, at)
+            self._run.publish("item_ended", self._item.id, at=at, **ended)
+
+        await to_the_end(write())  # Both or none, also when the run stops now.
 
 
 def _version(files: Workspace | Version | None) -> Version:
@@ -292,32 +278,11 @@ def _version(files: Workspace | Version | None) -> Version:
     return files.version if isinstance(files, Workspace) else files
 
 
-async def _fetch(history: History, version: Version, patterns: Patterns, to: Path) -> None:
+async def _fetch(history: History, version: Version, to: Path) -> None:
     if isinstance(version.source, KeptFolder):
         await in_thread(copy_folder, version.source.path / version.folder, to)
     else:
-        await history.fetch(commit_of(version), patterns, to, version.folder)
-
-
-async def _replace_links(history: History, end: Version, results: Path) -> None:
-    """Put a file in the place of each link to a file of the pipeline's step that is not among the `results`. A link to
-    anything else that is not there is left out."""
-
-    def take_out() -> list[str]:
-        names = [name for name in files_and_links(results) if not (results / name).exists()]
-        for name in names:
-            (results / name).unlink()
-        return names
-
-    if names := await in_thread(take_out):
-        commit = commit_of(end)
-        tree = {file.name: file for file in await history.files(commit)}
-        for name in names:
-            with suppress(FileProblem):
-                file = file_at(tree, name)
-                await in_thread((results / name).write_bytes, await history.read(commit, file.name))
-                if file.executable:
-                    (results / name).chmod(0o755)
+        await history.fetch(commit_of(version), None, to, version.folder)
 
 
 def _end_after(error: BaseException) -> _End:

@@ -7,7 +7,7 @@ import pytest
 from minicomb import LLM, Agent, step
 from minicomb.cli import main
 from minicomb.engine.prices import price_of
-from minicomb.engine.record import open_record
+from minicomb.engine.record import Record
 from minicomb.protocols import Completion, ReplyEvent, Usage
 from tests.support.fakes import FakeEndpoint, FakeHarness
 
@@ -124,13 +124,13 @@ async def test_a_model_without_a_price_is_named_and_its_tokens_are_counted(world
     world.agent("painter", model="painter/bird")
     await world.run_one(pipeline)
 
-    record = open_record(world.out)
+    record = Record(world.out)
     [first, *_] = [event.data for event in record.events() if event.kind == "usage"]
     assert (first["cache_read_tokens"], first["cache_write_tokens"]) == (60, 30)
     state = record.state()
     assert state.without_price == ["painter/bird"]
     assert (state.tokens, state.cost_usd) == (360, price_of(spent, KNOWN))
     assert (state.spent.some_cost_estimated, state.spent.some_cost_unknown) == (True, True)
-    assert main(["show", str(world.out), "--json"]) == 0
+    assert main(["show", "--json", "--records", str(world.records)]) == 0
     shown = json.loads(capsys.readouterr().out)
     assert (shown["without_price"], shown["some_cost_estimated"]) == (["painter/bird"], True)

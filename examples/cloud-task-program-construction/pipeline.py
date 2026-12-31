@@ -25,7 +25,7 @@ HERE = Path(__file__).parent
 preparer, curator = Agent("preparer"), Agent("curator")
 
 
-@step(writes="export/")
+@step(input="./", writes="export/")
 async def program_construction(ws: Workspace) -> dict:
     await acquire(ws)
     await preparer.work(

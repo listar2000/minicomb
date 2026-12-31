@@ -37,7 +37,7 @@ async def test_the_page_of_an_attempt_says_why_a_judge_had_to_answer_again(world
     world.llm("judge", [{"clear": score(1, ("page.md", text))} for text in ("Snow falls", "Rain falls")])
     assert (await world.run_one(pipeline, PAGE)).status == "done"
 
-    main(["show", str(world.out), "item", "1"])
+    main(["show", "item", "1", "--records", str(world.records)])
     assert 'clear: page.md does not say "Snow falls"' in capsys.readouterr().out
 
 

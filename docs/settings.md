@@ -8,7 +8,7 @@ A pipeline names its agents, LLMs and sandboxes. The settings say what each name
 agent.default.model = "vercel:your/model"
 ```
 
-`vercel` is a [provider](providers/README.md), a service that has models. You register it once on your machine. What you can choose, and what each choice needs, is in the guides to [providers](providers/README.md), [harnesses](harnesses/README.md) and [sandboxes](sandboxes/README.md).
+`vercel` is a [provider](providers/README.md), which has models. You register it once on your machine. What you can choose, and what each choice needs, is in the guides to [providers](providers/README.md), [harnesses](harnesses/README.md) and [sandboxes](sandboxes/README.md).
 
 This file has all the tables. Leave out what you do not need:
 
@@ -34,7 +34,6 @@ lifetime_s = 21600     # it is stopped after this long; the item then goes on in
 [agent.default]
 model = "vercel:your/model"  # the provider, and the ID that it has for the model
 harness = "pi"         # or "claude-code"
-sandbox = "default"
 reply_timeout_s = 3600  # a longer reply is stopped, and the checks run on what is there
 privileged = false     # true lets it run Docker, but only at Modal and Sail, as their pages say
 
@@ -51,21 +50,22 @@ options = { reasoning = { effort = "high" } }  # goes into each request to the m
 url = "https://plans.example.com/v1"
 key_env = "PROXY_KEY"
 
-[trials]
-use = "harbor"
+[service.render]       # a service that the pipeline has
+pass_env = ["RENDER_KEY"]
+options = { url = "https://render.example.com" }
 
-[trials.options]
+[service.harbor.options]  # where the trials of Harbor tasks run
 environment = { type = "modal", kwargs = { sandbox_idle_timeout_secs = 1800 } }
 retry = { max_retries = 2, min_wait_sec = 10 }
 ```
 
-At Modal and Sail, all agents and commands of an item [share the sandbox](under-the-hood.md#where-things-are) of `[sandbox.default]`, so make it larger if many work at once, or if they build something large.
+All agents and commands of an item [share the sandbox](under-the-hood.md#where-things-are) of `[sandbox.default]`, so make it larger if many work at once, or if they build something large.
 
 On your own computer, minicomb needs about 50 MB of memory, and half a megabyte more for each thousand files that a running item keeps. So 35 items with 20,000 files each take about 400 MB. Lower `at_once` for much larger folders.
 
-A key that you leave out has its built-in value. For `[run]`, `[sandbox.default]`, `[agent.default]` and `[trials]`, those are the values above, but `item_timeout_s` and `model` have none. No table inherits from `default`: `[agent.judge]` has the built-in `reply_timeout_s`, whatever `[agent.default]` says.
+A key that you leave out has its built-in value. For `[run]`, `[sandbox.default]` and `[agent.default]`, those are the values above, but `item_timeout_s` and `model` have none. No table inherits from `default`: `[agent.judge]` has the built-in `reply_timeout_s`, whatever `[agent.default]` says.
 
-`options` is passed to the plug-in. For an LLM, it goes into each request to the model. For an agent, it holds the own settings of the harness's program, for [Pi](harnesses/pi.md#settings) or [Claude Code](harnesses/claude-code.md#settings). `env` has variables for its sandbox. The record shows them, so never put a key there.
+`options` is passed to the plug-in. For a [service](services.md), it holds what its class asks for. For an LLM, it goes into each request to the model. For an agent, it holds the own settings of the harness's program, for [Pi](harnesses/pi.md#settings) or [Claude Code](harnesses/claude-code.md#settings). `env` has variables for its sandbox. The record shows them, so never put a key there.
 
 `--set agent.judge.model=vercel:some/model` overrides one value. It can be repeated. If the settings have no `[agent.judge]`, the other values are those of `default`, and if they have one with much the same name, `run` asks whether you meant that. In a sandbox table, overriding `image` or `build` replaces the other one.
 
@@ -84,7 +84,7 @@ What is closer to the run counts more. Minicomb looks in this order and takes th
 - **The environment has only keys,** and the file of the machine only providers. So the settings file and the command say everything about a run, on every machine. `MINICOMB_HOME` names another folder than `~/.minicomb`.
 - **A `[provider.<name>]` table counts as a whole.** One in `minicomb.toml` takes nothing from one with the same name on the machine, so an address never gets the key of another.
 
-`minicomb run --dry` prints the result, and `minicomb providers` where each key is.
+`minicomb run --dry` shows the result, and `minicomb providers` where each key is.
 
 ## What is checked before a run starts
 
@@ -92,15 +92,16 @@ Settings that cannot work are refused before anything starts, by `run` and by `r
 
 - **A table by itself:** a key that minicomb does not know, a wrong type, a number that cannot work, such as `at_once = 0`, or both `image` and `build`.
 - **An agent with its harness:** an option that Pi does not have, or Claude Code on Bedrock with a model of another company.
-- **An agent with its sandbox:** a provider at `localhost`, which means the sandbox there, or `network = false` where the sandbox could not reach the model. At Modal and Sail, an agent's table has to say the same as `[sandbox.default]`, because they are one sandbox. With Docker, it needs the same `use` and `options`, and may have another image, size or network, but Docker has to answer and to have as many CPUs. If an agent could also be a [solver](#solvers), its table still has to fit `[sandbox.default]`, but any other problem with its sandbox may show only when it starts. A table that only `open_sandbox` names may differ in everything, but it needs a `[sandbox.default]` beside it.
+- **An agent with its sandbox:** a provider at `localhost`, which means the sandbox there, or `network = false` where the sandbox could not reach the model. All agents of an item work in the sandbox of `[sandbox.default]`. Docker has to answer and to have as many CPUs as it asks for. `run` also tries a container of an item for a moment, and `run --dry` does not. If an agent could also be a [solver](#solvers), a problem with its sandbox may show only when it starts. Another `[sandbox.<name>]` is for [`open_sandbox`](pipelines.md#running-commands), and needs a `[sandbox.default]` beside it.
 - **An LLM with its provider:** nothing answers at the address, or the service refuses the model or the key. If the service's list leaves a doubt, minicomb asks the model for a word.
-- **Harbor:** `[trials]` has an option that Harbor does not know, the extra `harbor` is missing, or an agent that only Harbor has needs Docker Compose and it does not work.
+- **A service:** its options lack one that it needs or have one that it does not know, a key that it needs is not in `pass_env`, or the service itself refuses them.
+- **An agent that a service runs:** the pipeline has no such service, or the service cannot run it. For Harbor, that is an agent or an option that Harbor does not know, or Docker Compose does not work.
 
-What is probably a mistake, but not certainly, is only [a `note:`](cli.md#minicomb-run-pipeline-items---out-record). What minicomb cannot find out, such as a wrong key for a service that shows its list to everybody, fails the first item that needs it.
+What is probably a mistake, but not certainly, is only [a `note:`](cli.md#minicomb-run-pipeline-path). What minicomb cannot find out, such as a wrong key for a service that shows its list to everybody, fails the first item that needs it.
 
 ## Solvers
 
-Harbor runs the agent that you give to `solve`, so some keys of its table mean something else:
+[Harbor](harbor.md) runs the agent that you give to `solve`. So its table says `service = "harbor"`, and some other keys mean something else:
 
 | Key | For a solver |
 | --- | --- |
@@ -108,8 +109,7 @@ Harbor runs the agent that you give to `solve`, so some keys of its table mean s
 | `harness` | A Harbor agent: its name, such as `terminus-2`, or `package.module:Class`. |
 | `reply_timeout_s` | How long it may work on the task, or on each of its steps. A shorter limit of the task holds, unless only some of its steps have one. |
 | `options` | Arguments of the Harbor agent. |
-| `sandbox` | Not used. The task describes its environment, and `[trials]` says where it runs. |
-| `env`, `pass_env`, `privileged` | An error when `solve` is called, because Harbor makes the sandbox. `[trials]` has [a `pass_env` of its own](harbor.md#keys) for the keys that Harbor needs. |
+| `env`, `pass_env`, `privileged` | An error, because Harbor makes the sandbox, as the task describes it. `[service.harbor]` says where, and has [a `pass_env` of its own](harbor.md#keys) for the keys that Harbor needs. |
 
 [Harbor](harbor.md) says which of its agents to choose, where trials run, and which keys Harbor gets.
 

@@ -8,7 +8,7 @@ import pytest
 
 from minicomb import LLM, Agent, MinicombError, TransientError, check, step, verify
 from minicomb.engine.home import History
-from minicomb.engine.record import open_record
+from minicomb.engine.record import Record
 from minicomb.harbor import solve
 from minicomb.protocols import ReplyEvent, Usage
 from minicomb.waiting import to_the_end
@@ -70,7 +70,7 @@ async def test_a_reply_that_a_service_broke_off_goes_on_with_the_files_it_left(w
     assert item.files == {"one.md": "By try 1", "two.md": "By try 2", "three.md": "By try 3"}, item.reason
     first, *others = [reply.message for reply in world.replies("writer")]
     assert all(first in message and message != first for message in others), "it hears that this is not the first try"
-    _, version = open_record(world.out).versions("item")
+    _, version = Record(world.out).versions("item")
     assert version.files["added"] == {"count": 3, "first": ["one.md", "three.md", "two.md"]}, "of all three tries"
 
 
@@ -107,7 +107,9 @@ async def test_an_agent_hears_once_and_briefly_what_it_did_in_vain(world):
 async def test_an_agent_is_not_told_a_name_that_it_does_not_see(world):
     @step
     async def pipeline(ws):
-        await Agent("writer").work(ws, "Write.", sees="notes/", writes=["pages/", "!pages/index.md", "!pages/key.md"])
+        await Agent("writer").work(
+            ws, "Write.", sees=["notes/", "pages/*/"], writes=["pages/", "!pages/index.md", "!pages/key.md"]
+        )
         await Agent("writer").work(ws, "Write.", writes=["pages/", "!pages/index.md"])
 
     world.agent("writer", lambda reply: reply.write("pages/one.md", "Rain."))
@@ -142,6 +144,25 @@ async def test_problems_that_would_fill_the_session_are_in_a_file_that_the_agent
 
     assert item.status == "rejected", item.reason
     assert "page?.md is a name" in world.replies("fixer")[1].message
+
+
+async def test_an_agent_that_has_not_begun_does_not_hear_that_its_reply_broke_off(world):
+    @check
+    def tests_pass(ws):
+        if not world.replies("fixer"):  # The first command after this writes the problems into the sandbox.
+            world.command_errors.append(TransientError("no connection"))
+            yield "This is wrong.\n" * 5000
+
+    @step
+    async def pipeline(ws):
+        await Agent("fixer").work(ws, "Fix it.", until=[tests_pass], check_first=True)
+
+    world.agent("fixer", lambda reply: "Done.")
+    item = await world.run_one(pipeline)
+
+    assert item.status == "done", item.reason
+    assert not world.command_errors
+    assert "broke off" not in world.replies("fixer")[0].message
 
 
 @pytest.mark.parametrize(
@@ -244,7 +265,7 @@ async def test_a_reply_that_ends_without_a_result_has_a_cost_that_nobody_knows(w
     item = await world.run_one(pipeline)
 
     assert item.status == "done", item.reason
-    events = open_record(world.out).events()
+    events = Record(world.out).events()
     assert [event.data["cost_usd"] for event in events if event.kind == "usage"] == costs
 
 
@@ -263,7 +284,7 @@ async def test_a_key_stays_hidden_when_a_request_ends_in_the_middle_of_it(world,
     world.agent("helper")
     await world.run_one(pipeline)
 
-    events = open_record(world.out).events()
+    events = Record(world.out).events()
     assert "".join(event.data["text"] for event in events if event.kind == "text") == "The key is [secret]."
 
 

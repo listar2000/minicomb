@@ -208,7 +208,6 @@ async def test_a_check_can_compare_with_a_version_that_bind_gave_it(world):
 
 
 def test_a_check_that_hangs_does_not_keep_the_command_from_ending(tmp_path):
-    (tmp_path / "items/heron").mkdir(parents=True)
     (tmp_path / "minicomb.toml").write_text("[run]\nitem_timeout_s = 0.1\n")
     (tmp_path / "pipeline.py").write_text("""\
 import time
@@ -224,11 +223,11 @@ async def pipeline(ws):
     await verify(ws, [hangs])
 """)
     entry = [sys.executable, "-c", "from minicomb.cli import entry; entry()"]
-    command = [*entry, "run", "pipeline.py:pipeline", "items", "--out", "out"]
+    command = [*entry, "run", "pipeline.py:pipeline"]
 
     ran = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
 
-    assert "1 failed" in ran.stdout and not (tmp_path / "ended").exists(), ran
+    assert "Failed  1\n" in ran.stdout and not (tmp_path / "ended").exists(), ran
 
 
 async def test_a_check_that_takes_the_next_of_nothing_fails_the_item_with_its_own_line(world):

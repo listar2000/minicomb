@@ -13,8 +13,8 @@ from minicomb.settings import (
     LLMSettings,
     RunSettings,
     SandboxSettings,
+    ServiceSettings,
     Settings,
-    TrialSettings,
     load_plugin,
     load_settings,
 )
@@ -49,7 +49,6 @@ options = { app = "mine" }
 [agent.judge]
 harness = "claude-code"
 model = "other:some/model"
-sandbox = "big"
 reply_timeout_s = 60
 options = { reasoning = { effort = "high" } }
 
@@ -57,8 +56,7 @@ options = { reasoning = { effort = "high" } }
 model = "other:small/model"
 options = { temperature = 0 }
 
-[trials]
-use = "my_package.trials:Runner"
+[service.harbor]
 options = { environment = "modal" }
 """
 
@@ -92,10 +90,10 @@ def test_every_table_is_read(tmp_path):
         options={"app": "mine"},
     )
     assert settings.agent("judge") == AgentSettings(
-        "judge", "claude-code", "some/model", "other", "big", 60, {"reasoning": {"effort": "high"}}
+        "judge", "claude-code", "some/model", "other", 60, {"reasoning": {"effort": "high"}}
     )
     assert settings.llm("editor") == LLMSettings("editor", "small/model", "other", {"temperature": 0})
-    assert settings.trials == TrialSettings("my_package.trials:Runner", {"environment": "modal"})
+    assert settings.service("harbor") == ServiceSettings("harbor", {"environment": "modal"})
 
 
 def test_a_table_has_the_built_in_value_for_each_key_it_leaves_out(tmp_path):
@@ -180,7 +178,7 @@ def test_a_mistake_is_an_error_that_names_the_key_and_the_file(tmp_path):
         # Unknown keys
         ('[agent.writer]\nmodle = "some/model"', '"modle"; did you mean "model"?'),
         ("[run]\nat_onse = 2", "at_onse"),
-        ('[trials]\nenvironment = "modal"', "environment"),
+        ('[service.harbor]\nenvironment = "modal"', "environment"),
         ('[agents.writer]\nmodel = "some/model"', '"agents"; did you mean "agent"?'),
         # Wrong types
         ('[run]\nat_once = "many"', "at_once"),

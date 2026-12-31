@@ -2,43 +2,128 @@
 
 For anyone running a pipeline. `--help` after a command shows what it takes. This page says what the commands do beyond that, and how to read what they show.
 
-## `minicomb run PIPELINE [ITEMS] --out RECORD`
+## `minicomb run PIPELINE [PATH...]`
 
-Runs a pipeline for each folder in `ITEMS`, except hidden ones such as `.git`. It ignores plain files beside them. `PIPELINE` is `file.py:name` or `package.module:name`. Without `ITEMS`, it runs once with an empty workspace.
+Starts a run, and shows its [name](#names) as soon as it is there. `PIPELINE` is `file.py:name` or `package.module:name`. The items come from [an input file](#the-input-file), or from [what you type](#short-ways-to-start). The same command typed again starts another run.
 
 | Option | What it does |
 | --- | --- |
+| `-p PROMPT` | An item with this prompt. It can be repeated. |
+| `-i FILE` | Take the items from this [input file](#the-input-file). |
 | `--settings FILE` | Use this settings file. |
 | `--set KEY=VALUE` | Override a [setting](settings.md). It can be repeated. |
 | `--at-once N` | Run this many items at the same time. |
-| `--only ID` | Run only this item. It can be repeated. |
-| `--again rejected` | Also run items that ended `rejected`. `failed` items always run again. |
-| `--redo STEP` | Make this step again, with all that is inside it, in each item that called it. An item that was done has no results until it is done again. It can be repeated. |
-| `--dry` | Check that [the settings can work](settings.md#what-is-checked-before-a-run-starts), print them and the items, and start nothing. With `--out`, it also says which items would run in that record. |
+| `--dry` | Check the items and [the settings](settings.md#what-is-checked-before-a-run-starts), print the input file with the keys in it replaced, and start nothing. The settings and notes go to the standard error output, so `--dry > inputs.json` saves the input file. |
 
 A `note:` before the run points out what is probably a mistake, such as a model that its service does not list. The run starts anyway.
 
-**The same command goes on with a run that stopped.** It says first what it will do again. What it can reuse depends on [what each call uses](record.md#resuming). Name `ITEMS` each time.
+**The record gets a copy of every file and folder** before the first item starts. From then on you can change or delete yours. The record grows by their size, and a run for which the disk is too small doesn't start. If a folder has your records in it, as with `minicomb run pipeline.py:check .`, the copy is without `records/runs/`. The folder of your records itself can't be an input. The copy is also without the `.env` files with your keys: the two that minicomb [reads](settings.md#what-overrides-what), beside your settings and in `~/.minicomb/`, and the one in the folder where you are. If such a file is a link, the file that it leads to is left out too, whatever its name. Any other `.env` in the folder is copied. In the copy and in prompts, keys are replaced as [everywhere in a record](record.md#record). A file whose name holds a key can't be kept, so then nothing starts either.
 
 **Ctrl-C is safe.** It stops the sandboxes and keeps the record, as `kill` and closing the terminal do. To let a run outlive its terminal, start it with `nohup`. If your own code hangs, press Ctrl-C again after a second.
 
 A run starts no more items when three in a row [fail for the same reason](providers/README.md#when-a-provider-stops-answering).
 
-The exit code is 0 when every item is done, 1 when one is not or you stopped the run, and 2 for a mistake in the command or settings. With `--only`, just the items it names count.
+The exit code is 0 when every item is done, 1 when one is not or you stopped the run, and 2 for a mistake in the command or settings. An item that another command has taken doesn't count.
 
-## `minicomb watch RECORD [ITEM | --graph]`
+### The input file
 
-Follows a run from another terminal until it ends, with the same [page](#the-page-of-a-run) as `run`. With an item, it follows that one and shows what its agent does. With `--graph`, it draws [the stages of the pipeline](#a-run-as-a-graph). Ctrl-C stops the watching, not the run. The exit code is that of the run or the item, or 2 if there is no such record or item.
+It lists the items of a run, and all of them have the same shape. This is one of four, and the others have only a `prompt`, only a `file` or only a `folder` each. A prompt may also come with a file:
 
-## `minicomb show RECORD [ITEM [ATTEMPT] | --graph] [--json]`
+```json
+{"items": [
+  {"prompt": "Only the parser", "folder": "repos/csvq"},
+  {"prompt": "Only the printer", "folder": "repos/regexp-tree", "output": "printer"}
+]}
+```
 
-Shows the [page of a run](#the-page-of-a-run), also [as a graph](#a-run-as-a-graph), the [page of an item](#the-page-of-an-item), or all that happened in [one attempt](#the-page-of-an-attempt). With `--json`, it prints the same [for a script](#as-json). It also works while the run goes on. The exit code is 0, or 2 if there is no such record, item or attempt.
+| Field | What it is | If you leave it out |
+| --- | --- | --- |
+| `prompt` | Text, written here | The item has no prompt |
+| `file` | A path to one file | No file |
+| `folder` | A path to one folder | No folder |
+| `output` | The name of its folder when you [export](#minicomb-export-name---to-folder) it | The [name](#names) of the item |
 
-## `minicomb fetch RECORD ITEM VERSION --to FOLDER`
+A path starts at the folder of the input file, or is absolute. An entry has a file or a folder, not both. `{}` is an item without input. Two equal entries are two items. What each entry needs is up to [the pipeline](pipelines.md#inputs).
 
-Puts the files of one [version](glossary.md#version) of an item into a new or empty folder. The [page of the item](#the-page-of-an-item) lists the versions, also those that the checks turned down. The beginning of an ID is enough.
+Minicomb checks all entries before anything starts, and names every wrong one. If their shapes differ, it names the first that does. It never turns one kind into another, such as a file into a folder that holds it.
 
-With Modal and Sail, `fetch` starts a small sandbox from the item's last [save](glossary.md#save) and stops it again. That usually takes a few seconds, needs the provider's key, and works [for 30 days](record.md#every-version-of-the-files). A version that was made a moment ago may not be in a save yet. The exit code is 0, or 2 if there is no such version or its files are gone.
+### Short ways to start
+
+| You type, after `minicomb run pipeline.py:draw` | The input file it becomes |
+| --- | --- |
+| `-p "a cat" -p "a fox"` | `{"items": [{"prompt": "a cat"}, {"prompt": "a fox"}]}` |
+| `a.pdf b.pdf` | `{"items": [{"file": "/home/me/a.pdf"}, {"file": "/home/me/b.pdf"}]}` |
+| `repos/*/` | `{"items": [{"folder": "/home/me/repos/csvq"}, {"folder": "/home/me/repos/regexp-tree"}]}` |
+| `-p "Only the parser" repos/csvq` | `{"items": [{"prompt": "Only the parser", "folder": "/home/me/repos/csvq"}]}` |
+| nothing | `{"items": [{}]}` |
+
+Each path is one item, so `repos/` is one item, and `repos/*/` is one for each folder in it. One prompt with one path is one item. For several items with a prompt and a path each, write an input file.
+
+A prompt that begins like an option, such as `--dry`, goes into an input file too. A path that begins with a dash comes last, after two dashes: `minicomb run pipeline.py:draw -- -plan.md`.
+
+## Names
+
+Each run and each item gets a name of three words, such as `brave-silver-otter`, drawn at random. A name means one thing in a folder of records, so a command needs nothing else to find a run or an item.
+
+- **The beginning is enough** if only one name has it: `minicomb show happy-winter`. If several do, the command names them and does nothing. In a script, write the whole name, because a later run may get one that begins in the same way.
+- **Without a name,** `resume`, `watch`, `show` and `export` take the run that was started last, and name it.
+- **The records are in `records/`** in the folder where you are. `--records FOLDER` names another one, for each command.
+
+`minicomb show` lists the names of the items, and `minicomb show --json` also those that a page with more than 20 of them only counts. To see what an item started from, look at its `input` in [`item.json`](record.md#record).
+
+## `minicomb resume [NAME]`
+
+Goes on with a run, or with one item, from the record alone. It takes each item that was stopped or cut off, or that `failed`, and says first how many these are. What it can reuse depends on [what each call uses](record.md#resuming).
+
+| Option | What it does |
+| --- | --- |
+| `--rejected` | Also take items that ended `rejected`. |
+| `--redo STEP` | Make this step again, with all that is inside it, in each item that called it, however that ended. An item that was done has no output until it is done again. It can be repeated. |
+| `--set KEY=VALUE` | Override a setting, on top of what `run` was given. It stays so for these items when you resume them again. It can be repeated. |
+| `--at-once N` | Work on this many items at the same time. This holds for one command only. |
+
+**The pipeline and the settings are read again,** from the files that `run` used, in the folder where you typed it. So you can repair them first. If one of the files is gone, nothing starts. If that whole folder is gone, because you moved your project, the folder where you are counts. One command uses one folder: after a move, go on from the new one. Code of a pipeline that opens a file by a relative path always looks where you are, so begin such a path with `Path(__file__).parent`.
+
+**Items with different keys don't go on together,** such as when you gave one of them another variable in `pass_env` with `--set`. Minicomb starts nothing then, and names the items that you have to resume by themselves.
+
+**[Several commands](record.md#several-commands-at-the-same-time) can work in one record.** Each leaves alone what another one works on, and says so. If that is all that is left, it starts nothing, and the exit code is 2.
+
+The exit code is 0 when every item that it went on with is done, also if there was none. It is 1 when one is not or you stopped it, and 2 for a mistake. So 0 doesn't say that every item of the run is done: a rejected one stays rejected without `--rejected`, or a `--redo` of a step that it called.
+
+## `minicomb watch [NAME | --graph]`
+
+Follows a run from another terminal until no command works on it any more, with the same [page](#the-page-of-a-run) as `run`. With an item, it follows that one and shows what its agent does. With `--graph`, it draws [the stages of the pipeline](#a-run-as-a-graph). Ctrl-C stops the watching, not the run. The exit code is that of the run or the item, or 2 if nothing has the name.
+
+## `minicomb show [NAME [ATTEMPT] | --graph] [--json]`
+
+Shows the [page of a run](#the-page-of-a-run), also [as a graph](#a-run-as-a-graph), the [page of an item](#the-page-of-an-item), or all that happened in [one attempt](#the-page-of-an-attempt). With `--json`, it prints the same [for a script](#as-json). It also works while the run goes on. The exit code is 0, or 2 if there is no such run, item or attempt.
+
+## `minicomb export [NAME] --to FOLDER`
+
+Copies the [output](glossary.md#output) of an item to a folder of its own in `FOLDER`. For a run, or without a name, it does so for every item that is done:
+
+```text
+$ minicomb export --to guides
+5 outputs of brave-silver-otter are in guides/, each in a folder of its own.
+1 rejected item has none.
+
+$ ls guides
+brave-old-kestrel  calm-red-heron  quiet-tan-badger  shy-blue-osprey  swift-grey-fox
+```
+
+The folder has the name that the [input file](#the-input-file) gives as `output`, or else the name of the item. They get their files at the end, once everything is copied, so wait until the command has finished. If one of them is there already, or you press Ctrl-C while it copies, none of them is made. An item that a command is working on counts as running.
+
+For an item, `--version VERSION` copies all files that it had at one [version](glossary.md#version), in the same way. The [page of the item](#the-page-of-an-item) lists the versions, also those that the checks turned down. The beginning of an ID is enough. This also works for an item that is not done.
+
+For a version, `export` starts a small sandbox from the item's last [save](glossary.md#save) and stops it again. That usually takes a few seconds, needs the key of the sandbox provider if it has one, and works [for 30 days](record.md#every-version-of-the-files). A version that was made a moment ago may not be in a save yet.
+
+The exit code is 0, also if some items have no output. It is 2 if there is nothing to copy, if a folder is there already, or if there is no such version or its files are gone.
+
+## `minicomb api [NAME]`
+
+Looks up what a pipeline can use. Without a name, it is the index: every call, below what it belongs to, first those for a pipeline, then those for Harbor tasks, the [components](api/components.md) and those for a plug-in. With a name, it shows what the call takes and what it does, in the version that you have installed. [The API reference](api/README.md) has the same as pages.
+
+`NAME` is what you write in a pipeline, such as `ws.copy`, `agent.work` or `Rubric`. Its last part is enough, as in `copy`. If that fits several, you get a list of them, as for the name of a module, such as `components`. The exit code is 0, or 2 if there is no such name.
 
 ## `minicomb providers [add NAME]`
 
@@ -54,40 +139,61 @@ The exit code is 0, or 2 for a mistake. Then nothing is written.
 
 ## The page of a run
 
-`run`, `watch` and `show` all show it. While the run goes on, the page keeps up with it:
+`run`, `resume`, `watch` and `show` all show it. While the run goes on, the page keeps up with it:
 
 ```text
-  item      status      time     cost
-⠋ heron     running     4:10    $0.31   writer in draft, attempt 2/3     1 problem: clear 3/5
-    I'll rewrite the opening so that it names the habitat
-⠋ kestrel   running     2:37    $0.12   painter in photos, attempt 1/3
-    → Bash: ls images/
-↻ osprey    running     9:42    $0.88   writer in draft, attempt 1/3
-    retry 1: endpoint overloaded
+brave-silver-otter   field_guide
+5 of 12 done   14:05   $3.91
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━─────────────────────────
 
-! wren      failed      0:22    $0.00   KeyError: 'habitat' (guide.py:31, in photos)
+  running             step     agent     attempt   time
+⠋ calm-red-heron      draft    writer        2/3   4:10
+⠋ brave-old-kestrel   photos   painter       1/3   2:37
+↻ shy-blue-osprey     draft    writer        1/3   9:42   retry 1: endpoint overloaded
 
-✗ otter     rejected   12:40    $0.88   writer left problems after attempt 3 of 3
-    honest 2/5   The page says that the otter sleeps in the water, but no photo shows tha…
+Stopped
+✗ happy-sea-otter   honest
+! tiny-loud-wren    KeyError: 'habitat' (guide.py:31, in photos)
 
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━───────────────────────────────────────
-field_guide   7 of 12 items ended   14:05   $3.41   1.0M tokens
 ✓ 5 done   ✗ 1 rejected   ! 1 failed   ▸ 3 running   · 2 waiting   ↻ 1 retrying
 ```
 
-- **A running item** says who works on it, in which step and attempt, and what the last checks found. `draft#2` is the second call of the step `draft`. The last line is what happens just now: what the agent writes, the tool it used, or the error being retried. The first sandbox can take a minute to start, because its image is built.
-- **`quiet`** beside an item means that [nothing has happened in it for five minutes](glossary.md#quiet). Its agent may think for a long time, or wait for a command that never ends.
-- **An item that was rejected or failed** says why. `honest 2/5` is a criterion of a [rubric](pipelines.md#rubrics) and its points, and the judge's reason follows. When the run has ended, there is more room for this.
-- **The totals** at the bottom count all runs of the record, and `this run` only the last. `1 machine lost` says how often an item [started again](record.md#with-modal-and-sail) on another one, and `1 item not saved` that its last save failed.
+- **A running item** has the step, the agent and the attempt that it is at. `draft#2` is the second call of the step `draft`. The first sandbox can take a minute to start, because its image is built. To see what the agent does, [watch the item](#minicomb-watch-name----graph).
+- **`quiet`** beside an item means that [nothing has happened in it for five minutes](glossary.md#quiet). Its agent may think for a long time, or wait for a command that never ends. With too many items for the screen, those that are quiet or being retried come first.
+- **An item that stopped** says why in a few words. `honest` is a criterion of a [rubric](pipelines.md#rubrics) that lacked points, or a check that found something.
+- **The totals** on top are added up from the items. The time counts while any of them ran. `1 machine lost` says how often an item [started again](record.md#when-a-machine-is-lost) on another one, and `1 item not saved` that its last save failed.
 - **A cost** such as `≈$0.30` is [an estimate](providers/README.md#what-it-costs), at least in part. `$0.30+` may be higher, because the cost of a part is not known, and `$ ?` means that none is known.
 
-With too many items for the screen, those that are quiet or being retried come first. When the run ends, every item has its row, and below the totals are the commands that you may want next.
+When the run has ended, the items are grouped by how they did:
+
+```text
+brave-silver-otter   field_guide
+10 of 12 done   15:05   $5.11
+
+Rejected  1
+  happy-sea-otter    12:40   $0.88    honest
+
+Failed  1
+  tiny-loud-wren      0:22   $0.004   KeyError: 'habitat' (guide.py:31, in photos)
+
+Done  10
+  quiet-tan-badger   14:05   $0.41
+  swift-grey-fox      8:32   $0.33
+  …
+
+One item:  minicomb show happy-sea-otter
+```
+
+A group of more than 20 has no row for each item. Those that stopped are counted by reason, with their names, and those that are done have the median and the most of their time and cost.
 
 ## A run as a graph
 
 With `--graph`, `watch` and `show` draw the run by [stage](glossary.md#stage): where its items are, where they stop, and what takes the time and the money.
 
 ```text
+brave-silver-otter   field_guide
+5 of 12 done   14:04   $3.78
+
 ╭────────────────────╮   ╭────────────────────╮   ╭────────────────────╮   ╭────────────────────╮
 │ watcher            │   │ writer             │   │ critic             │   │ painter            │
 │ in look            │   │ in draft           │   │ in review          │   │ in photos          │
@@ -104,10 +210,6 @@ With `--graph`, `watch` and `show` draw the run by [stage](glossary.md#stage): w
                                     ▲                        │
                                     │                        │
                                     ╰────────────────────────╯
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━─────────────────────────────────────────
-field_guide   7 of 12 items ended   14:04   $3.78   1.2M tokens
-✓ 5 done   ✗ 1 rejected   ! 1 failed   ▸ 3 running   · 2 waiting   ↻ 1 retrying
 ```
 
 - **A card is a stage:** who works in which step. The thick part of its bar is the items that have got there. An item that has gone on is `done` here, whatever became of it later.
@@ -120,110 +222,101 @@ A stage appears when the first item gets there. Stages that run at the same time
 ## The page of an item
 
 ```text
-✗ otter   rejected   12:40   $0.88   210.0k tokens
-  writer left problems after attempt 3 of 3
+✗ happy-sea-otter   rejected   12:40   $0.88
 
-      step            agent     attempt   time    cost
-✓     resize_photos                       0:12
-✓ 1   look            watcher             1:58   $0.11   Three photos, all by day
-✗ 2   draft           writer    1/3       3:20   $0.31   2 problems: clear 3/5, honest 2/5
-✗ 3   draft           writer    2/3       2:50   $0.22   1 problem: honest 2/5
-✗ 4   draft           writer    3/3       4:20   $0.24   1 problem: honest 2/5
+  reason         writer left problems after attempt 3 of 3
+  run            brave-silver-otter
+  files          records/runs/brave-silver-otter/happy-sea-otter/workspace/
+  last attempt   records/runs/brave-silver-otter/happy-sea-otter/last-attempt/
 
-  version   step            made by        files
-  91be2f0                   the input      + notes.md, photos/1.jpg, photos/2.jpg, photos/3.jpg
-  5d0c7aa   resize_photos   a command      ~ photos/1.jpg, photos/2.jpg, photos/3.jpg
-  c81f3e2   look            watcher        + photos.json
-  0a77b3d   draft           writer 1/3     + page.md
-  e2f9c14   draft           writer 2/3     ~ page.md
-  b6d0852   draft           writer 3/3     ~ page.md
+resize_photos
+  ✓      code         0:12
+         command                     ~ photos/1.jpg, photos/2.jpg and 1 more   5d0c7aa
 
-honest   2 of 5 points, and it needs 4
-  The page says that the otter sleeps in the water, but no photo shows that. Say it as a
-  guess, or leave it out.
-  asked for: "It says nothing that the photos do not show."
-  quotes: page.md: "At night it sleeps on its back in the river."
+look
+  ✓  1   watcher      1:58   $0.11   + photos.json                             c81f3e2
 
-cost           watcher $0.11   writer $0.70   editor $0.074
-files          runs/june/items/otter/workspace/
-last attempt   runs/june/items/otter/last-attempt/
-calls          runs/june/items/otter/calls/
+draft
+  ✗  2   writer 1/3   3:20   $0.31   + page.md                                 0a77b3d
+         clear 3 of 5   honest 2 of 5
+  ✗  3   writer 2/3   2:50   $0.22   ~ page.md                                 e2f9c14
+         honest 2 of 5
+  ✗  4   writer 3/3   4:20   $0.24   ~ page.md                                 b6d0852
+         honest 2 of 5
 
-See all that happened in row 4:
-  minicomb show runs/june otter 4
-Get the files of a version:
-  minicomb fetch runs/june otter b6d0852 --to otter-b6d0852
-Try it again:
-  minicomb run guide.py:field_guide items/ --out runs/june --again rejected --only otter
+One attempt:  minicomb show happy-sea-otter 4
 ```
 
-The first table has a row for each attempt of a loop, over all runs of the record, with what its checks found. Outside a loop, a row is a reply, a `verify` or a `solve`. A step in which nothing of this happened has no number. Time and cost include the judges.
+Below the facts is what happened, over all runs of the record, in the order of its steps. `round 2` beside a step says that the item came back to it, and `started again` that another command went on with it.
 
-The second table has the [versions](glossary.md#version) of the item's files: who or what made each one, and what it added (`+`), changed (`~`) and deleted (`-`). A line such as `painter lands` says when the files of a call came on top of what others had finished beside it. A column `follows` appears if a version does not follow the one above it.
+A row with a number is an attempt of a loop, or outside a loop a reply, a `verify`, a `solve` or a [service](services.md). `writer 1/3` is the first of three attempts, and one that passed at once has no such number. A step in which nothing of this happened has a row without a number, `code`. Time and cost include the judges.
 
-Below that is what the last checks found, and where the [folders](record.md) of the item are. `put back` names files that a step changed although its `writes` does not cover them.
+At the end of a row is what it added (`+`), changed (`~`) and deleted (`-`), or only how many files if your terminal has no room for a name, and the [version](glossary.md#version) that it made of the item's files. What a check or a command wrote, or the step's own code after its first version, has a row below without a mark. `show --json` also has the version of the input, and what an agent had before its files landed beside those of others. Below a row that did not pass is what its checks found.
+
+The facts on top say why it was rejected or failed, what the pipeline returned, and where the [folders](record.md) of the item are. `put back` names files that a step changed although its `writes` does not cover them.
 
 ## The page of an attempt
 
-`show` with the number of a row shows what each agent did there, and how long after the start of its reply. Then come the checks and what they found:
+`show` with the number of a row begins with what its checks found, and then shows what each agent did, and how long after the start of its reply:
 
 ```text
-✗ otter   1 problem   row 4   draft   attempt 3 of 3   4:20   $0.24
+✗ happy-sea-otter   attempt 3 of 3 in draft   4:20   $0.24
 
-writer   anthropic/claude-haiku-5.5   3:50   $0.21   61.0k tokens   2 tool calls
-  0:04   → read: photos/3.jpg
-  1:12   → edit: page.md
-  3:41   I took out the claim about the winter, and I say now where each photo was taken.
-  files   ~ page.md
+  check       points   needs
+✓ has_title
+✗ honest      2 of 5       4
+✓ clear       4 of 5
 
-editor   anthropic/claude-haiku-5.5   0:28   $0.030   9.0k tokens
+honest  2 of 5
+  The page says that the otter sleeps in the water, but no photo shows that.
+  Say it as a guess, or leave it out.
 
-✓ has_title   ✗ quality
-quality gives 6 of 10 points. It needs at least 4 for each criterion.
+  quoted   page.md: "At night it sleeps on its back in the river."
+  scale    It says nothing that the photos do not show.
 
-honest   2 of 5 points, and it needs 4
-  The page says that the otter sleeps in the water, but no photo shows that. Say it as a
-  guess, or leave it out.
-  asked for: "It says nothing that the photos do not show."
-  quotes: page.md: "At night it sleeps on its back in the river."
-
-clear   4 of 5 points
+clear  4 of 5
   Short sentences, and each new word is explained.
 
-started    2026-12-22 10:05:49
-messages   runs/june/items/otter/calls/0003-writer.work/messages.json
-sessions   runs/june/items/otter/calls/0003-writer.work/sessions/
+writer   claude-haiku-5.5   3:50
+  0:04   read   photos/3.jpg
+  1:12   edit   page.md
+  3:41   I took out the claim about the winter, and I say now where each photo was
+         taken.
 
-Get its files:
-  minicomb fetch runs/june otter b6d0852 --to otter-b6d0852
+editor   claude-haiku-5.5   0:28
+
+  version    b6d0852   ~ page.md
+  messages   records/runs/brave-silver-otter/happy-sea-otter/calls/0003-writer.work/messages.json
+  sessions   records/runs/brave-silver-otter/happy-sea-otter/calls/0003-writer.work/sessions/
 ```
 
-`messages` has what minicomb told each agent, and what that replied. `sessions` has the whole session, with what every command printed, if the [harness](harnesses/README.md) keeps it. For a `solve`, `trials` is the folder with [what Harbor wrote](harbor.md#looking-into-trials).
+`messages` has what minicomb told each agent, and what that replied. `sessions` has the whole session, with what every command printed, if the [harness](harnesses/README.md) keeps it. `service` is the folder with what a service wrote, such as [Harbor](harbor.md#looking-into-trials) for a `solve`.
 
 ## As JSON
 
-`show --json` prints one object with all that the page says, and cuts no text. Its fields are those of minicomb's own classes, so they can change with any release. The docstrings there explain most of them:
+`show --json` prints one object with all that the page says and more, such as the tokens, and cuts no text. Its fields are those of minicomb's own classes, so they can change with any release. The docstrings there explain most of them:
 
 | Command | What it prints |
 | --- | --- |
-| `show RECORD` | [A run](../src/minicomb/engine/events.py) with its `items` and [`stages`](../src/minicomb/engine/stages.py). `phase` is `live`, `ended`, or `died` if its process did. `counts` has the number of items by status, `resume` is the command that goes on with the run, and `sandboxes_left` names those that no run could stop. A stage also has `median_seconds`, `attempts`, and `sent_back_by` with how often each check did that. |
-| `show RECORD ITEM` | [An item](../src/minicomb/engine/events.py), with its `history` of [rows](../src/minicomb/engine/parts.py), the `versions` of its files, and what was `spent_by` each agent. `folders` has the paths, `returned` what the pipeline gave back, and `put_back` the files that a step changed outside its `writes`. |
-| `show RECORD ITEM ATTEMPT` | A row, with what each agent `did` in its `replies`, the `results` of the checks, and the paths that are `kept`. |
+| `show`, or `show` with a run | [A run](../src/minicomb/engine/events.py) with its `items` and [`stages`](../src/minicomb/engine/stages.py). `run` is its name. `phase` is `live`, `ended`, or `died` if its process did. `started_at` is when its first item began. `counts` has the number of items by status, and `sandboxes_left` names those that no run could stop. A stage also has `median_seconds`, `attempts`, and `sent_back_by` with how often each check did that. |
+| `show ITEM` | [An item](../src/minicomb/engine/events.py), with its `history` of [rows](../src/minicomb/engine/parts.py), the `versions` of its files, and what was `spent_by` each agent. `input` is what it started from, with the paths that you gave. `folders` has the paths in the record, `returned` what the pipeline gave back, and `put_back` the files that a step changed outside its `writes`. |
+| `show ITEM ATTEMPT` | A row, with what each agent `did` in its `replies`, the `results` of the checks, and the paths that are `kept`. |
 
 A cost comes with `some_cost_unknown`, which says that it may be higher, and `some_cost_estimated`. `seconds` counts all runs of the record. A [problem](../src/minicomb/engine/shortfall.py) says `why`, and for a rubric also the `criterion` and its `points`. This prints each rejected item with the criteria that lack points:
 
 ```sh
-minicomb show runs/june --json | jq -r '.items[] | select(.status == "rejected") | [.id, .problems[].criterion] | @tsv'
+minicomb show --json | jq -r '.items[] | select(.status == "rejected") | [.id, .problems[].criterion] | @tsv'
 ```
 
 ## When the output is not a terminal
 
-`run` and `watch` print one plain line for each change of an item, each retry, and each item that goes quiet. Each line begins with how long the run has taken. The whole page follows at the end.
+`run`, `resume` and `watch` print the name of the run, and then one plain line for each change of an item, each retry, and each item that goes quiet. Each line begins with how long the run has taken. The whole page follows at the end.
 
 ```text
-   4:12  heron    running   writer in draft, attempt 2/3  1 problem: clear 3/5
-   9:20  heron    running   writer in draft, attempt 2/3  quiet for 5:04  → bash: npm test
-  12:50  otter    rejected  12:40  $0.88  7/12 ended  writer left problems after attempt 3 of 3  1 problem: honest 2/5
+run brave-silver-otter
+   4:12  calm-red-heron   running   writer in draft, attempt 2/3  problems: clear
+   9:20  calm-red-heron   running   writer in draft, attempt 2/3  quiet for 5:04  → bash: npm test
+  12:50  happy-sea-otter  rejected  12:40  $0.88  7/12 ended  writer left problems after attempt 3 of 3  problems: honest
 ```
 
-With an item, `watch` also prints a line for each tool that an agent uses, and one for each new version of its files.
+With an item, `watch` and `resume` leave the name out, and also print a line for each tool that an agent uses, and one for each new version of its files.

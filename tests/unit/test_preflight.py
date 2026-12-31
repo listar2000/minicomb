@@ -6,10 +6,15 @@ from pathlib import Path
 
 import pytest
 
-from minicomb import Agent, SettingsError, step
+import minicomb.harbor  # noqa: F401
+from minicomb import SettingsError, TransientError, step
+from minicomb.engine.inputs import Entry
+from minicomb.engine.names import find
 from minicomb.engine.plugins import Plugins
 from minicomb.engine.preflight import check_agent
-from minicomb.engine.runner import check_run
+from minicomb.engine.runner import How, check_run, resume, run_pipeline
+from minicomb.plugins.endpoint import OpenAIEndpoint
+from minicomb.plugins.sandboxes.docker import DockerProvider
 from minicomb.providers import ProviderSettings
 from minicomb.settings import AgentSettings, Settings, load_settings
 
@@ -27,7 +32,7 @@ async def pipeline(ws):
 
 async def check(text: str) -> None:
     Path("minicomb.toml").write_text(text)
-    await check_run(pipeline, None, load_settings(Path("minicomb.toml")))
+    await check_run(pipeline, [Entry()], Path("records"), load_settings(Path("minicomb.toml")))
 
 
 @pytest.fixture(autouse=True)
@@ -50,7 +55,8 @@ def project(tmp_path, monkeypatch) -> None:
             "only with Claude models",
         ),
         (FAR + WRITER + "env = { A = 'b' }\n" + CLOSED, "docker cannot open a closed network for models.example"),
-        (FAR + WRITER + "privileged = true", "agent.writer: `privileged` works only .* and not with `docker`"),
+        (FAR + WRITER + "privileged = true", "agent.writer: docker cannot give an agent .* `privileged`"),
+        (FAR + WRITER + "privileged = true\nharness = 'mine:Own'", "agent.writer: docker cannot give an agent"),
         (
             PLAIN + WRITER + "env = { A = 'b' }\n" + CLOSED + 'use = "sail"',
             "`network = false` in sandbox.default, it reaches its model only over HTTPS",
@@ -74,20 +80,22 @@ async def test_what_cannot_work_with_the_other_settings_is_refused(text, problem
     ("text", "problem"),
     [
         (
-            FAR + WRITER + 'harness = "cluade-code"',
-            r'Harbor has no .* did you mean "claude-code".* if it is no solver: .*"cluade-code": no such plug-in',
-        ),
-        (FAR + WRITER + 'harness = "codex"\noptions = { version_ = "1" }', "Unknown option 'version_'"),
-        (HERE + WRITER + 'harness = "codex"', "Harbor runs codex in a sandbox, where http://127.0.0.1:9/v1 is not"),
-        (
-            FAR + WRITER + 'harness = "codex"\nenv = { A = "b" }',
-            "agent.writer: a solver cannot have `env`, because",
+            FAR + WRITER + 'service = "harbor"\nharness = "cluade-code"',
+            r'Harbor has no agent "cluade-code".* did you mean "claude-code"',
         ),
         (
-            FAR + WRITER + 'harness = "codex"\nprivileged = true\n[sandbox.default]\nuse = "sail"',
-            "agent.writer: a solver cannot have `privileged`, because",
+            FAR + WRITER + 'service = "harbor"\nharness = "codex"\noptions = { version_ = "1" }',
+            "Unknown option 'version_'",
         ),
-        ("[trials.options]\nn_attempt = 2", "Harbor does not accept these options: n_attempt"),
+        (
+            HERE + WRITER + 'service = "harbor"\nharness = "codex"',
+            "Harbor runs codex in a sandbox, where http://127.0.0.1:9/v1 is not",
+        ),
+        (
+            FAR + WRITER + 'service = "harbor"\nharness = "codex"\nenv = { A = "b" }',
+            "it cannot have `env`, `pass_env` or `privileged`",
+        ),
+        ("[service.harbor.options]\nn_attempt = 2", "Harbor does not accept these options: n_attempt"),
     ],
 )
 async def test_a_solver_that_harbor_would_refuse_is_refused(text, problem):
@@ -95,10 +103,9 @@ async def test_a_solver_that_harbor_would_refuse_is_refused(text, problem):
         await check(text)
 
 
-# With `env`, it cannot be a solver, for which other rules hold.
-CLAUDE = '[agent.writer]\nharness = "claude-code"\nenv = {{ A = "b" }}\nmodel = "bedrock:{}"'
+CLAUDE = '[agent.writer]\nharness = "claude-code"\nmodel = "bedrock:{}"'
 OWN = '[provider.proxy]\nuse = "tests.support.fakes:FakeEndpoint"\n'
-SOLVER = f'{HERE}{WRITER}harness = "codex"\n[trials.options.environment]\n'
+SOLVER = f'{HERE}{WRITER}service = "harbor"\nharness = "codex"\n[service.harbor.options.environment]\n'
 
 
 @pytest.mark.parametrize(
@@ -107,15 +114,14 @@ SOLVER = f'{HERE}{WRITER}harness = "codex"\n[trials.options.environment]\n'
         CLAUDE.format("opus"),
         CLAUDE.format("us.anthropic.claude-opus-5-6-v1:0"),
         FAR + WRITER,  # Nothing answers there, but only the agent's sandbox has to reach it.
-        FAR + WRITER + 'sandbox = "big"\n[sandbox.default]\n[sandbox.big]\nmemory_mb = 8192',
         # Someone's own plug-in may give another address than the settings.
         f'{OWN}url = "http://localhost:9/v1"\n{WRITER}',
-        f'{OWN}{WRITER}harness = "terminus-2"',
-        f'{OWN}{WRITER}harness = "codex"',
+        f'{OWN}{WRITER}service = "harbor"\nharness = "terminus-2"',
+        f'{OWN}{WRITER}service = "harbor"\nharness = "harbor.agents.installed.pi:Pi"',
         # Here a solver shares the network of this machine, or may do so.
         SOLVER + 'type = "singularity"',
         SOLVER + 'extra_docker_compose = ["net.yaml"]',
-        SOLVER + 'import_path = "my_package:Place"',
+        SOLVER + 'import_path = "harbor.environments.singularity:SingularityEnvironment"',
     ],
 )
 async def test_what_may_work_is_not_refused(text):
@@ -129,6 +135,43 @@ async def test_an_own_harness_may_have_its_model_in_the_sandbox():
     await check_agent(agent, provider, Plugins(Settings()))
     with pytest.raises(SettingsError, match="is not this machine"):
         await check_agent(replace(agent, harness="pi"), provider, Plugins(Settings()))
+
+
+@pytest.mark.parametrize("error", [SettingsError, TransientError])
+async def test_a_computer_that_cannot_hold_an_item_is_noticed_before_anything_is_paid(
+    service, monkeypatch, tmp_path, error
+):
+    """`--dry` starts nothing, and a pipeline without agents may not need Docker at all."""
+    happened = []
+
+    async def answers(*_) -> None:
+        """Docker does, and has enough CPUs."""
+
+    async def refuses(*_) -> None:
+        happened.append("tried")
+        raise error("no rights")
+
+    async def pay(*_) -> None:
+        happened.append("paid")
+
+    monkeypatch.setattr(DockerProvider, "check", answers)
+    monkeypatch.setattr(DockerProvider, "create", refuses)
+    monkeypatch.setattr(OpenAIEndpoint, "check", pay)
+    await check(judge(service, "small") + '[agent.writer]\nmodel = "far:some/model"\n' + FAR.replace("proxy", "far"))
+    assert happened == ["paid"]
+    refused = load_settings(Path("minicomb.toml"))
+    with pytest.raises(error, match="no rights"):
+        await run_pipeline(pipeline, [Entry()], tmp_path / "june", refused)
+    assert happened == ["paid", "tried"]
+    await check(judge(service, "small"))
+    fine = load_settings(Path("minicomb.toml"))
+    state = await run_pipeline(pipeline, [Entry()] * 2, tmp_path / "july", fine)
+    assert happened == ["paid", "tried", "paid", "paid"]
+
+    hows = dict(zip(state.items, [How(pipeline, fine), How(pipeline, refused)], strict=True))
+    with pytest.raises(error, match="no rights"):
+        await resume(find(tmp_path / "july")[0], hows, redo=["pipeline"])
+    assert happened == ["paid", "tried", "paid", "paid", "tried"]
 
 
 def judge(url: str, model: str) -> str:
@@ -156,18 +199,3 @@ async def test_a_service_that_takes_too_long_to_say_a_word_is_not_refused(servic
     monkeypatch.setattr("minicomb.plugins.endpoint.CHECK_S", 0.5)
     async with asyncio.timeout(4):
         await check(judge(service, "slow"))
-
-
-async def test_options_for_harbor_are_refused_when_the_agent_turns_out_to_be_no_solver(world):
-    """Until `solve` gets it, an agent called `pi` can be Harbor's, whose options are other ones."""
-    world.agent("writer", harness="pi", options={"reasoning_effort": "high"})
-
-    @step
-    async def write(ws):
-        await Agent("writer").work(ws, "Write a poem.", until=[])
-
-    ended = await world.run_one(write)
-
-    assert ended.status == "failed"
-    assert 'agent.writer: Pi has no setting "reasoning_effort"' in (ended.reason or "")
-    assert not world.sandboxes

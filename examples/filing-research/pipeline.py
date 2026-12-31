@@ -6,7 +6,6 @@ where we differ.
 
 import random
 from asyncio import gather
-from pathlib import Path
 
 import corpus
 from checks import (
@@ -21,12 +20,13 @@ from checks import (
     quoted,
     quotes_are_found,
 )
-from harbor_task import task_files
+from harbor_task import package
 from tool.filings import ranked
 from tool.try_draft import states
 
 from minicomb import LLM, Agent, Reject, json_matches, step, verify
-from minicomb.harbor import noop_fails, oracle_passes, solution_fails, solve, valid
+from minicomb.components.harbor import proven
+from minicomb.harbor import solve
 
 KINDS = ("location", "number", "date")
 ROUNDS = 3
@@ -38,7 +38,7 @@ explorer, bridger, collector = Agent("explorer"), Agent("bridger"), Agent("colle
 verifier, solver = LLM("verifier"), Agent("solver")
 
 
-@step(writes=["task/", "research.json"])
+@step(input="./", writes=["task/", "research.json"])
 async def research(ws, extensions: int = 1, trials: int = 4) -> dict:
     """One item is one company. Each extension leads on to another company, as one more hop."""
     if extensions < 1:
@@ -57,8 +57,7 @@ async def research(ws, extensions: int = 1, trials: int = 4) -> dict:
 
     found = await summary(ws, tickers, kinds)
     await package(ws, found)
-    stops_halfway = solution_fails("wrong/first-answer", task="task")
-    report = await verify(ws, [valid.at("task"), (oracle_passes.at("task"), noop_fails.at("task"), stops_halfway)])
+    report = await verify(ws, proven("task", wrong="wrong/first-answer"))
     report.require()
     tried = await solve(ws.at("task"), solver, times=trials, replacements=2)
     rewards = [await tried.logs.json(name) for name in await tried.logs.files("*/verifier/reward.json")]
@@ -332,14 +331,3 @@ async def summary(ws, tickers: list[str], kinds: list[str]) -> dict:
             {"company": ticker, "question": task["question"], "truth": task["truth"], "kind": kind, "facts": facts}
         )
     return {"clues": await clues(ws, len(tickers)), "question": hops[-1]["question"], "hops": hops}
-
-
-@step
-async def package(ws, found: dict) -> None:
-    for name, content in task_files(found).items():
-        if isinstance(content, Path):
-            await ws.copy(content, name)
-        elif isinstance(content, str):
-            await ws.write(name, content)
-        else:
-            await ws.write_json(name, content)

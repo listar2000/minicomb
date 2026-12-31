@@ -76,6 +76,7 @@ class Report:
 
     @property
     def problems(self) -> tuple[str, ...]:
+        """All problems that the checks found, in order."""
         return tuple(problem for result in self.results for problem in result.problems)
 
     def as_json(self) -> dict[str, Any]:
@@ -123,6 +124,7 @@ class Check:
         return self._function
 
     async def judge(self, ws: Workspace) -> CheckResult:
+        """Run it. Minicomb calls this, and a pipeline uses `verify`."""
         problems: list[str] = []
         try:
             mine = ws.at(self._folder)
@@ -153,6 +155,8 @@ class Check:
         return CheckResult(self.name, not problems, tuple(prefix + problem for problem in problems))
 
     def at(self, folder: str) -> Check:
+        """The same check for a subfolder, as in `until=[valid.at("task")]`. Each of its problems begins with the
+        folder, so the agent looks in the right place."""
         outer = PurePosixPath(folder)
         if outer == PurePosixPath("."):
             return self
@@ -162,7 +166,12 @@ class Check:
     def bind(self, **arguments: Any) -> Check:
         """The same check with some of the function's keyword arguments set. Raise `TypeError` for an unknown one.
 
-        Short texts and numbers among them are in its name, as in `tests_pass(parser)`."""
+        Short texts and numbers among them are in its name, as in `tests_pass(parser)`.
+
+        ```python
+        until = [has_images.bind(minimum=3)]
+        ```
+        """
         inspect.signature(self._function).bind_partial(None, **arguments)
         arguments = {**self._arguments, **arguments}
         told = [str(value) for value in arguments.values() if isinstance(value, str | int)]
@@ -213,7 +222,17 @@ def check(function=None, /, *, sees=None, writes=()):
     A check works on a private copy. `writes` are patterns for files that it leaves as evidence: those it changed, added
     or removed are changed in the workspace too, whether or not it passed, so the agent and later checks see them.
     `sees` are patterns for the only files that the copy has besides those. A saved loop or `verify` is reused when
-    nothing changed that its checks see, so say it for a check in a loop that runs beside others.
+    nothing changed that its checks see, so say it for a check in a loop that runs beside others. With `sees`, a check
+    that asks for another file that is there raises an error.
+
+    ```python
+    @check(writes="logs/")
+    def builds(ws):
+        ran = ws.run("make -C site", timeout_s=300)
+        ws.write("logs/make.log", ran.stdout + ran.stderr)
+        if ran.exit_code:
+            yield "make failed in site/; read logs/make.log"
+    ```
     """
 
     def make(function: Callable[..., Any], /) -> Check:
@@ -234,7 +253,12 @@ def check(function=None, /, *, sees=None, writes=()):
 async def verify(ws: Workspace, checks: Checks) -> Report:
     """Run checks once, outside a loop, and report. It raises nothing for a problem; see `Report.require`.
 
-    If a check raises an error or `Reject`, so does this, and `ws` stays as it was, without any evidence.
+    If a check raises an error or `Reject`, but not `FileProblem`, so does this, and `ws` stays as it was, without any
+    evidence.
+
+    ```python
+    (await verify(ws, [answers_agree])).require()
+    ```
     """
     require_checks(checks)
     return await saved_call(

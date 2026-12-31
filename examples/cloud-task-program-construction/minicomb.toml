@@ -16,8 +16,5 @@ model = "bedrock:us.anthropic.claude-opus-5-5"  # or "bedrock:us.moonshotai.kimi
 options = { defaultThinkingLevel = "high" }
 reply_timeout_s = 7200  # the curator tries its tests while it replies
 
-[trials]
-use = "harbor"  # runs the trials in Docker on this machine
-
-[trials.options]
+[service.harbor.options]  # Harbor runs the trials in Docker on this machine
 retry = { max_retries = 2, min_wait_sec = 10 }

@@ -7,6 +7,7 @@ any moment and made again: whatever others can see appears by one `rename`.
     /mc/commits/, /mc/data/, /mc/work/   a `Store`, with the commits that views have shown or made
     /mc/safe.json           the commits that were complete when the last save began
     /mc/views/<id>/         one view
+        view.json           what it shows, and what `layers.py` wants to find again with it
         workspace/up/       what its reply changed
         system/up/          what it changed outside of the workspace
     /mc/run/, /mc/uploads/  locks, and what this computer gets
@@ -51,21 +52,26 @@ from minicomb.engine.trees import File, Tree
 from minicomb.folders import content_of
 from minicomb.patterns import covers
 
-TOP = str(Path(__file__).resolve().parents[3])
-"""`/mc`. This file is in `helper/minicomb/engine/` there."""
+HELPER = str(Path(__file__).resolve().parents[2])
+"""`/mc.helper`, which has this program. It is not in `/mc`, where one that only reads a save may not write."""
+TOP = HELPER.removesuffix(".helper")
+"""`/mc`."""
 MC = Store(Path(TOP))
 DATA, COMMITS, WORK, VIEWS, RUN, UPLOADS, TRASH = (
     f"{TOP}/{name}" for name in ("data", "commits", "work", "views", "run", "uploads", "trash")
 )
 SHOWN = f"{TOP}.shown"
 """Modal would save each file in it with as many zeros as it has bytes."""
+OUT = f"{HELPER}/out"
+"""What is on its way to minicomb's computer."""
 SAFE = f"{TOP}/safe.json"
 CRUN = ["/usr/local/lib/minicomb/crun", "--cgroup-manager=cgroupfs", f"--root={RUN}/crun"]
+GROUPS = "/sys/fs/cgroup"
 
 OPAQUE = "trusted.overlay.opaque"
 """On a folder that a view made, it hides what the commit has in this folder."""
 
-HIDDEN = (TOP, SHOWN, "/run/netns", "/run/mount", "/state/exec")
+HIDDEN = (TOP, SHOWN, HELPER, "/run/netns", "/run/mount", "/state/exec")
 """What a view does not see of the machine: other views and commits, and, where Sail keeps it, what each command has
 said. Nothing else on the machine changes after `prepare`. It must not, because the views stand on it, and OverlayFS
 wants what is under it to stay as it is."""
@@ -97,12 +103,37 @@ REFUSED = {
     ],
 }
 """What Linux does not keep apart for a box: its keys, its log, and with `AF_VSOCK`, the ports of the machine."""
+NEW_USER = {"index": 0, "value": 1 << 28, "valueTwo": 1 << 28, "op": "SCMP_CMP_MASKED_EQ"}
+"""`CLONE_NEWUSER` among the first argument."""
+SHARED = {
+    **REFUSED,
+    "syscalls": [
+        *REFUSED["syscalls"],
+        {
+            "names": [
+                *("unshare", "setns", "mount", "umount", "umount2", "pivot_root", "open_tree", "move_mount", "fsopen"),
+                *("fsconfig", "fsmount", "fspick", "mount_setattr", "open_by_handle_at", "init_module", "finit_module"),
+                *("delete_module", "kexec_load", "kexec_file_load", "bpf", "perf_event_open", "userfaultfd"),
+                *("io_uring_setup", "io_uring_enter", "io_uring_register"),
+            ],
+            "action": "SCMP_ACT_ERRNO",
+        },
+        {"names": ["clone"], "action": "SCMP_ACT_ERRNO", "args": [NEW_USER]},
+        # Nobody can look into its arguments. After this answer, programs take `clone`.
+        {"names": ["clone3"], "action": "SCMP_ACT_ERRNO", "errnoRet": errno.ENOSYS},
+    ],
+}
+"""And on a machine that is a container, which has its Linux from somebody's computer: the calls through which most ways
+out of a container led, and which Docker refuses too. Docker's own list is longer, because it says what is allowed."""
+WHOLE = 0xEFFFFFFC
+"""The number that Linux gives to the first namespace of processes, which only a whole machine has."""
 COMMAND = 'IFS= read -rd "" command; eval "$command"'
 """Runs the command that it reads up to a NUL. What follows is the command's own input."""
 TIMED_OUT = 124
 MOST_PROCESSES = 16_384
 """How many processes and threads a view may have, so that others can still start some. It is half of what Linux allows
 a whole machine by default, and far more than any honest build has."""
+KEPT_PROCESSES = 1024
 MOST_OPEN_FILES = 1 << 20
 """How many files a process may have open, as in a container of Docker. Some machines allow 1,024, too few for a
 server."""
@@ -119,25 +150,61 @@ class Problem(Exception):
 # The machine
 
 
-def prepare() -> dict[str, Any]:
+def prepare(views: bool, is_saved: bool) -> dict[str, Any]:
     """Make the machine ready, before anything else is asked of it, and say which commits it has. If it was made from a
-    save, those are the ones that were complete when the save began."""
-    _check_tools()
-    safe = _load(SAFE) or []
-    used = {str(MC.place(hash)) for id in safe for hash in MC.contents(id)}
+    save, those are the ones that were complete when the save began. Of its views, those stay that have a `memo` and
+    need no other commit. A save that lacks something stays as it is, and so does all of it if `views` is false. Then
+    it may be that of a machine that still runs, and nobody will open a view."""
+    safe = _load(SAFE)
+    if is_saved and not isinstance(safe, list):
+        raise Problem("damaged", "the save does not say what it has")
+    safe = safe or []
     known = {f"{COMMITS}/{id}.json" for id in safe}
-    # The others may not be whole.
-    for path in (VIEWS, RUN, WORK, UPLOADS, *({*_paths(DATA), *_paths(COMMITS)} - used - known)):
+    if gone := known - {*_paths(COMMITS)}:
+        raise Problem("damaged", f"the save lacks {len(gone)} of its commits")
+    used = {str(MC.place(hash)) for id in safe for hash in MC.contents(id)}
+    if gone := used - {*_paths(DATA)}:
+        raise Problem("damaged", f"the save lacks {len(gone)} of its contents")
+    if not views:
+        return {"commits": safe}
+    stay = {path: view for path in _paths(VIEWS) if (view := _saved_view(path, safe))}
+    others = {*_paths(DATA), *_paths(COMMITS), *_paths(VIEWS)} - used - known - stay.keys()
+    for path in (RUN, WORK, UPLOADS, *others):  # They may not be whole.
         _discard(path)
     for folder in (DATA, COMMITS, WORK, VIEWS, RUN, TRASH, SHOWN):
         os.makedirs(folder, exist_ok=True)
-    _sweep(*_paths(SHOWN))
+    names = {os.path.basename(path) for path in stay}  # They get theirs anew below.
+    _sweep(*(path for path in _paths(SHOWN) if os.path.basename(path) not in names))
+    _check_tools()
     try:
+        if os.path.exists(f"{GROUPS}/cgroup.type"):  # The group of a whole machine has no such file.
+            _allow_groups(GROUPS)
+            most = Path(f"{GROUPS}/pids.max").read_text().strip()
+            if most != "max":  # The views together leave some for this program, which has to be able to end them.
+                os.makedirs(f"{GROUPS}/mc", exist_ok=True)
+                Path(f"{GROUPS}/mc/pids.max").write_text(str(int(most) - KEPT_PROCESSES))
         _prepare_networks()
         _try_box()
+        for path, view in stay.items():  # Its networks, and the files under it, were not in the save.
+            name = os.path.basename(path)
+            _show_reading(name, view["reading"])
+            _new_network(name)
+            _store(f"{path}/view.json", {**view, "left": view["at"], "shows": None})
     except (OSError, RuntimeError) as error:
         raise Problem("machine", str(error)) from error
     return {"commits": safe}
+
+
+def _saved_view(path: str, safe: Collection[str]) -> dict[str, Any] | None:
+    """What a save says of a view that can stay."""
+    try:
+        view = _load(f"{path}/view.json")
+    except ValueError:  # Sail can save the end of a new file as zeros.
+        return None
+    if not view or view.get("memo") is None:
+        return None
+    needed = {view["at"], *(commit for commit, _ in view["reading"].values())}
+    return view if needed.issubset(safe) else None
 
 
 def _check_tools() -> None:
@@ -147,8 +214,10 @@ def _check_tools() -> None:
 
 
 def _prepare_networks() -> None:
-    with open("/proc/sys/net/ipv4/ip_forward", "w") as setting:
-        setting.write("1")
+    with open("/proc/sys/net/ipv4/ip_forward") as setting:
+        forwards = setting.read() == "1\n"
+    if not forwards:  # In a container, nobody may write this, but Docker does.
+        Path("/proc/sys/net/ipv4/ip_forward").write_text("1")
     _run(["iptables", "-w", "-P", "FORWARD", "ACCEPT"])  # Docker sets it to DROP, if it has started here before.
     _rule("nat", "POSTROUTING", "-s", "10.77.0.0/16", "!", "-o", "mc+", "-j", "MASQUERADE")
     _rule("filter", "FORWARD", "-i", "mc+", "-o", "mc+", "-j", "DROP")
@@ -157,7 +226,7 @@ def _prepare_networks() -> None:
 def _try_box() -> None:
     """Start the box of an empty view and end it, so that a machine where that fails is refused at once."""
     view = uuid.uuid4().hex
-    shown = {"at": None, "folder": ".", "sees": None, "writes": None, "evidence": [], "reading": {}}
+    shown = {"at": None, "folder": ".", "sees": None, "writes": None, "evidence": [], "reading": {}, "name": None}
     _make_view(view, {**shown, "memory_mb": 64, "privileged": False})
     _start(view, 1)
     close(view)
@@ -176,7 +245,7 @@ def name_safe(commits: Sequence[str]) -> dict[str, Any]:
         commits = [*{*commits, *(_load(SAFE) or [])}]
         _run(["sync", "--file-system", TOP])
         _store(SAFE, commits)
-        _run(["sync", SAFE, TOP])
+        _run(["sync", TOP])
     return {"commits": commits}
 
 
@@ -211,56 +280,85 @@ def contents(hashes: Sequence[str]) -> dict[str, Any]:
 
 
 def lay_out(hashes: Sequence[str], folder: str) -> dict[str, Any]:
-    """The contents as files in a folder in `/mc/work`, to be downloaded. Whoever asks removes it with `discard`."""
-    path = _new_folder(folder)
+    """The contents as files in a new folder of `OUT`, to be downloaded. Whoever asks removes it with `discard`."""
+    os.makedirs(f"{OUT}/{folder}")
     for hash in hashes:
-        os.link(MC.place(hash), f"{path}/{hash}")
+        try:
+            os.link(MC.place(hash), f"{OUT}/{folder}/{hash}")
+        except OSError:  # With Docker, it is another file system.
+            shutil.copyfile(MC.place(hash), f"{OUT}/{folder}/{hash}")
     return {}
 
 
 def discard(folder: str) -> dict[str, Any]:
-    _discard(f"{WORK}/{folder}")
-    _sweep()
+    shutil.rmtree(f"{OUT}/{folder}", ignore_errors=True)
     return {}
+
+
+def describe(commits: Sequence[str]) -> dict[str, Any]:
+    """These commits as `take` gets them."""
+    return {"commits": {id: MC.commit(id) for id in commits}}
 
 
 # Views
 
 
 def open_view(view: str, spec: Mapping[str, Any]) -> dict[str, Any]:
-    """Open a view that `spec` describes: `at`, `sees`, `writes`, `evidence`, `folder`, `memory_mb`, `privileged`, and
-    `reading`, which has a commit and a folder of it for each name."""
+    """Open a view that `spec` describes: `at`, `sees`, `writes`, `evidence`, `folder`, `memory_mb`, `privileged`,
+    `name`, and `reading`, which has a commit and a folder of it for each name. If one with this `name` came with the
+    save, that is the one, as it is there, and `id` says which."""
+    if spec["name"]:
+        named = (path for path in _paths(VIEWS) if (_load(f"{path}/view.json") or {}).get("name") == spec["name"])
+        view = os.path.basename(next(named, view))
     with _locked(view):
         if not os.path.exists(f"{VIEWS}/{view}"):
             _make_view(view, spec)
-    return {}
+        now = _load(f"{VIEWS}/{view}/view.json")
+    return {"id": view, "at": now["at"], "over": now["over"], "memo": now["memo"]}
 
 
 def _make_view(view: str, spec: Mapping[str, Any]) -> None:
-    new, shown = _new_folder(view), f"{SHOWN}/{view}"
-    shutil.rmtree(shown, ignore_errors=True)  # Of a try that was cut off.
+    new = _new_folder(view)
     for folder in ("workspace", "system", *map(str, range(len(spec["reading"])))):
         for part in ("up", "all"):
             os.makedirs(f"{new}/{folder}/{part}")
-    for number, (commit, folder) in enumerate(spec["reading"].values()):
-        _show(f"{shown}/{number}", {}, trees.inside(MC.tree(commit), folder))
+    _show_reading(view, spec["reading"])
     for hidden in filter(os.path.exists, HIDDEN):
         os.makedirs(os.path.dirname(f"{new}/system/up{hidden}"), exist_ok=True)
         os.mknod(f"{new}/system/up{hidden}", stat.S_IFCHR, 0)
     os.mkdir(f"{new}/docker")
     _new_network(view)
     ended = {"left": None, "put_back": [], "beside": [], "answers": {}}  # As `_sort` says it of each reply.
-    _store(f"{new}/view.json", {**spec, **ended, "is_laid_out": False, "shows": None, "over": 0})
+    _store(f"{new}/view.json", {**spec, **ended, "is_laid_out": False, "shows": None, "over": 0, "memo": None})
     os.rename(new, f"{VIEWS}/{view}")
 
 
-def move(view: str, to: str, box: int) -> dict[str, Any]:
-    """Show another commit from the next command on."""
+def _show_reading(view: str, reading: Mapping[str, tuple[str, str]]) -> None:
+    shutil.rmtree(f"{SHOWN}/{view}", ignore_errors=True)  # Of a try that was cut off.
+    for number, (commit, folder) in enumerate(reading.values()):
+        _show(f"{SHOWN}/{view}/{number}", {}, trees.inside(MC.tree(commit), folder))
+
+
+def move(view: str, to: str, box: int, memo: Any, known: Sequence[str] | None) -> dict[str, Any]:
+    """Show another commit from the next command on. `known` is as `commit` takes it."""
     with _locked(view):
         _end_reply(view, box)
         now = _load(f"{VIEWS}/{view}/view.json")
-        _store(f"{VIEWS}/{view}/view.json", _moved(now, to))
+        _note(view, {**_moved(now, to), "memo": memo}, known)
     return {}
+
+
+def _note(view: str, now: Mapping[str, Any], known: Sequence[str] | None) -> None:
+    """Write down how a view is now. If the next machine gets this disk, and not a copy of it from the last save, what
+    it needs to go on with the view is named safe before. Then there are `known` commits."""
+    if now["name"] and known is not None:
+        needed, id = {*known}, now["at"]
+        while id and id not in needed:
+            needed.add(id)
+            id = MC.read(id)[0]
+        if not needed.issubset(_load(SAFE) or []):
+            name_safe([*needed])
+    _store(f"{VIEWS}/{view}/view.json", now)
 
 
 def _moved(now: Mapping[str, Any], to: str) -> dict[str, Any]:
@@ -282,16 +380,20 @@ def close(view: str) -> dict[str, Any]:
     return {}
 
 
-def commit(view: str, id: str, box: int, keys: Sequence[str]) -> dict[str, Any]:
+def commit(view: str, id: str, box: int, keys: Sequence[str], memo: Any, known: Sequence[str] | None) -> dict[str, Any]:
     """End the reply, which ran in `box`, and make the commit `id` of what is kept of it. `made` is that commit, as
-    `Store.add` takes it, if something was kept."""
+    `Store.add` takes it, if something was kept. Without a `memo`, the one before stays. `known` are the commits that
+    minicomb's computer knows to be here, because the memo may be about any of them. It is None if saves are copies: one
+    may be under way, and has to find the list of commits as it was when it began."""
     with _locked(view):
         now = _load(f"{VIEWS}/{view}/view.json")
         if id not in now["answers"]:
             _end_reply(view, box)
             now = _load(f"{VIEWS}/{view}/view.json")
             now = _sort(view, now, id, Secrets.of(keys))
-            _store(f"{VIEWS}/{view}/view.json", now)  # Until here, a second try finds everything as it was.
+            if memo is not None:
+                now["memo"] = memo
+            _note(view, now, known)  # Until here, a second try finds everything as it was.
             _leave_only(f"{VIEWS}/{view}/workspace/up", now["beside"])  # Else a save would have the rest too.
             _sweep()
         done = now["answers"][id]
@@ -458,16 +560,17 @@ def _start(view: str, box: int) -> None:
     # The mounts are in a mount namespace that only the box has, so they end with it.
     _run(["unshare", "--mount", "bash", "-ec", "\n".join(map(shlex.join, commands))])
     if now["privileged"]:
-        _allow_groups(view)
+        _allow_groups(f"{GROUPS}/mc/{view}")
 
 
-def _allow_groups(view: str) -> None:
-    """Let a box make control groups in its own, as Docker does. For that, no process may be directly in that one."""
+def _allow_groups(group: str) -> None:
+    """Let a box, or a machine that is a container, make control groups in its own, as Docker does. For that, no process
+    may be directly in that one."""
     commands = """\
-cd "$1"; mkdir first
+cd "$1"; mkdir -p first
 while read -r process < cgroup.procs; do echo "$process" > first/cgroup.procs || true; done
 sed 's/^/+/; s/ / +/g' cgroup.controllers > cgroup.subtree_control"""
-    _run(["bash", "-ec", commands, "bash", f"/sys/fs/cgroup/mc/{view}"])
+    _run(["bash", "-ec", commands, "bash", group])
 
 
 def _overlay(place: str, files: str) -> list[str]:
@@ -520,7 +623,7 @@ def _config(view: str, now: Mapping[str, Any], shown: Mapping[str, str]) -> dict
                 "pids": {"limit": MOST_PROCESSES},
                 "devices": [{"allow": is_free, "access": "rwm"}],
             },
-            "seccomp": None if is_free else REFUSED,
+            "seccomp": None if is_free else REFUSED if os.stat("/proc/self/ns/pid").st_ino == WHOLE else SHARED,
             "maskedPaths": [] if is_free else MASKED,
             "readonlyPaths": [] if is_free else READ_ONLY,
         },
@@ -713,9 +816,12 @@ def _load(path: str) -> Any:
 
 
 def _store(path: str, value: Any) -> None:
+    """Replace a file. Also a machine that breaks down leaves the old or the new one."""
     new = f"{WORK}/{uuid.uuid4().hex}"
     with open(new, "w") as file:
         json.dump(value, file)
+        file.flush()
+        os.fsync(file.fileno())
     os.replace(new, path)
 
 
@@ -732,7 +838,7 @@ def _run(command: Sequence[str]) -> None:
 OPERATIONS = {
     each.__name__: each
     for each in (
-        *(prepare, name_safe, take, lacks, contents, lay_out, discard),
+        *(prepare, name_safe, take, lacks, contents, lay_out, discard, describe),
         *(open_view, move, close, stop, commit),
     )
 }

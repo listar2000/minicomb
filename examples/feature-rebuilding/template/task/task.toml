@@ -12,3 +12,9 @@ network_mode = "no-network"  # Otherwise a solver could fetch the published proj
 [verifier]
 timeout_sec = 1800
 network_mode = "no-network"
+
+[metadata]
+repository = "$repository"
+commit = "$commit"
+licence = "$licence"
+feature = "$feature"

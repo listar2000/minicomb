@@ -32,7 +32,8 @@ model = "bedrock:us.anthropic.claude-opus-5-5"  # or "bedrock:us.moonshotai.kimi
 options = { defaultThinkingLevel = "high" }
 reply_timeout_s = 5400
 
-[agent.solver]  # tries to solve the task. Harbor runs it, in its own agent called `pi`
+[agent.solver]  # tries to solve the task, in Harbor's own agent called `pi`
+service = "harbor"
 harness = "pi"
 model = "mantle:deepseek.v3.2"
 reply_timeout_s = 3600
@@ -47,8 +48,5 @@ max_output_tokens = 16000
 # Kimi K3.1 as the solver: here `model` is "bedrock:us.moonshotai.kimi-k3.1", and in [pipeline] `solver_model` is
 # "us.moonshotai.kimi-k3.1".
 
-[trials]
-use = "harbor"  # runs the trials in Docker on this machine
-
-[trials.options]
+[service.harbor.options]  # Harbor runs the trials in Docker on this machine
 retry = { max_retries = 2, min_wait_sec = 10 }

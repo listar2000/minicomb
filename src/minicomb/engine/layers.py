@@ -1,4 +1,4 @@
-"""Views that are all on one machine, of a provider that has `mounts`.
+"""The views of an item, which are all on one machine.
 
 A view shows a commit through OverlayFS, so no content is copied for it, however large the workspace is. `on_machine.py`
 does what has to be done there, one process for each question. The commits are on this computer too, so the machine gets
@@ -17,22 +17,24 @@ import shutil
 import tempfile
 import time
 from collections.abc import AsyncIterator, Callable, Collection, Iterator, Mapping, Sequence
-from contextlib import asynccontextmanager, contextmanager, suppress
+from contextlib import asynccontextmanager, contextmanager, nullcontext, suppress
 from contextvars import copy_context
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from minicomb.engine import trees
 from minicomb.engine.history import KEPT_S, Reading, ViewSpec
-from minicomb.engine.home import Home
 from minicomb.engine.store import Store
 from minicomb.engine.trees import CommitId, Committed, File, Names, new_id
 from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SaveGone, SettingsError, TransientError
 from minicomb.folders import content_of, files_and_links
 from minicomb.protocols import WORKSPACE, ExecResult, Sandbox, SandboxProvider, SandboxSpec
 from minicomb.waiting import in_thread, to_the_end
+
+if TYPE_CHECKING:
+    from minicomb.engine.home import Home
 
 MODULES = ("errors", "folders", "patterns", "engine/on_machine", "engine/secrets", "engine/store", "engine/trees")
 """What runs on the machine."""
@@ -44,20 +46,20 @@ PIECE = 1 << 20
 """Contents of up to this many bytes in all travel in a question or an answer, and more of them as files."""
 
 SETUP = """\
-lacks_tools() {
-    for tool in python3 ip iptables curl; do command -v $tool > /dev/null || return 0; done
-    return 1
+lacking() {
+    python3 -S -E -c 'import json' 2> /dev/null || echo python3  # Debian also has a minimal one, without its library.
+    for tool in ip:iproute2 iptables curl; do command -v ${tool%:*} > /dev/null || echo ${tool#*:}; done
 }
-if lacks_tools && command -v apt-get > /dev/null; then
+if [ -n "$(lacking)" ] && command -v apt-get > /dev/null; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq || exit 1
-    apt-get install -y -qq --no-install-recommends python3 iproute2 iptables curl ca-certificates || exit 1
+    apt-get install -y -qq --no-install-recommends $(lacking) ca-certificates || exit 1
 fi
 case $(uname -m) in
     x86_64) name=amd64 hash=647c77b65c8b2c43eb463eebda3959d9efc24e2aac3a8ac440dd2c75b12ec811 ;;
     aarch64) name=arm64 hash=4e5aa1ae3ad2f665f4d33d4305bf371ae7e2e83c7d73335f5e296d6ee34e8fca ;;
 esac
-if ! lacks_tools; then
+if [ -z "$(lacking)" ]; then
     folder=/usr/local/lib/minicomb
     mkdir -p $folder
     curl -fsSL --retry 5 -o $folder/crun.$$ \\
@@ -67,12 +69,12 @@ if ! lacks_tools; then
     mv $folder/crun.$$ $folder/crun  # Whoever finds it there can use it.
 fi
 """
-"""Installs what the machine needs beside its image. `crun` makes and ends the box of each reply. Where something cannot
-be installed, `_Machine.prepare` says so."""
+"""Installs what the machine needs and its image lacks. `crun` makes and ends the box of each reply. Where something
+cannot be installed, `_Machine.prepare` says so."""
 
 HELPER = f"""exec python3 -X utf8 -S -E -c '
 import sys
-sys.path.insert(0, "{PLACE}/helper")
+sys.path.insert(0, "{PLACE}.helper")
 from minicomb.engine import on_machine
 on_machine.main()'"""
 CHECK_PYTHON = "python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))'"
@@ -89,8 +91,30 @@ SAVE_PAUSE = 9
 """And not before this many times as long as the last save took, so that saves take at most a tenth of the time."""
 MOST_UNSAVED_S = 120
 """How long a save waits for that at most. When a machine is lost, this much work may have to be done again."""
+WORKING_SAVE_S = 300
+"""While an agent works, a save is asked for this long after the last time, although there is no new commit."""
 LOST_LIMIT_S = 5
 """How long to try to stop a machine that is lost."""
+
+
+async def try_machine(provider: SandboxProvider, spec: SandboxSpec) -> None:
+    """Start a machine, let it try the box of an empty view, and stop it. Raise `SettingsError` if it cannot work."""
+    sandbox = await _create(provider, replace(_with_tools(spec), kept=PLACE))
+    try:
+        await _Machine(sandbox).prepare(views=True, is_saved=False)
+    finally:
+        await to_the_end(sandbox.stop())
+
+
+def _with_tools(spec: SandboxSpec) -> SandboxSpec:
+    return replace(spec, setup=SETUP + spec.setup)
+
+
+async def _create(provider: SandboxProvider, spec: SandboxSpec) -> Sandbox:
+    try:
+        return await provider.create(spec)
+    except FileProblem as problem:  # It is about the settings, and no agent can change those.
+        raise SettingsError(f"sandbox.default: `build` does not build: {problem.reason}") from problem
 
 
 class Layers:
@@ -101,7 +125,7 @@ class Layers:
         home: Home,
         *,
         provider: SandboxProvider,
-        spec: Callable[[str], SandboxSpec],
+        spec: Callable[[], SandboxSpec],
         saved: tuple[str, str] | None,
         on_machine: Callable[[str, bool], None],
         on_saved: Callable[[str, str, float], None],
@@ -118,9 +142,12 @@ class Layers:
         self._machine: _Machine | None = None
         self._starting, self._giving = asyncio.Lock(), asyncio.Lock()
         self._saving: asyncio.Task[None] | None = None
-        self._is_saved = True
+        self._asked = self._covered = 0
+        """How many saves were asked for so far, and how many of these the last finished one covers."""
         self._next_save = 0.0
         """When another save may begin."""
+        self._asked_at = time.monotonic()
+        """When somebody last asked for one."""
         self._ending = asyncio.Event()
         self._commits: set[CommitId] = set()
         """Those that the machine has with all contents, each with the one before it. A save is only told these."""
@@ -133,33 +160,44 @@ class Layers:
     def machine(self) -> Sandbox | None:
         return self._machine.sandbox if self._machine else None
 
+    @property
+    def known(self) -> list[CommitId] | None:
+        """For `on_machine.commit` and `move`."""
+        return [*self._commits] if getattr(self._provider, "saves_in_place", False) else None
+
     async def holds(self) -> Collection[CommitId]:
+        """The commits whose contents are on the machine. It is started if there is a save. Raise `SaveGone` if the
+        provider does not have the save any more. From then on, there is none."""
         if self._saved:
             await self.running()
         return self._commits
 
     async def bring(self, files: Collection[File]) -> None:
+        """Bring the contents of these files to `Home.brought`."""
         machine = await self.running()
         await self.home.reach(lambda: self._bring(machine, files, self.home.brought))
 
     async def open(self, at: CommitId, spec: ViewSpec) -> _View:
+        """As `History.open`."""
         view = _View(self, spec)
         reading = {name: (it.commit, it.folder) for name, it in spec.reading.items() if isinstance(it, Reading)}
         shown = {"sees": spec.sees, "writes": spec.writes, "evidence": spec.evidence, "folder": spec.folder}
         # The rest is for the helper, and for what the provider itself runs there.
-        memory_mb = self._spec("default").memory_mb * 7 // 8
+        memory_mb = self._spec().memory_mb * 7 // 8
         asked = {"at": at, **shown, "reading": reading, "memory_mb": memory_mb, "privileged": spec.privileged}
+        asked["name"] = spec.name
         needed = [at, *(commit for commit, _ in reading.values())]
-        await self.ask_about(needed, "open_view", view=view.id, spec=asked)
+        view.is_open(**await self.ask_about(needed, "open_view", view=view.id, spec=asked))
         return view
 
     async def close(self) -> Collection[CommitId]:
+        """As `History.close`. Return the commits whose contents the last save has."""
         is_late: object = False
         if not self.home.is_over:
             settling, lost = asyncio.create_task(self._settle()), asyncio.create_task(self.home.lost.wait())
             try:
                 await asyncio.wait({settling, lost}, timeout=LAST_SAVE_LIMIT_S, return_when=asyncio.FIRST_COMPLETED)
-                is_late = self._saving and not self._commits.issubset(self._safe) and not self.home.is_over
+                is_late = self._saving and self._covered < self._asked and not self.home.is_over
             finally:
                 settling.cancel()
                 lost.cancel()
@@ -199,7 +237,7 @@ class Layers:
     def note(self, id: CommitId) -> None:
         """A reply has made a commit on the machine."""
         self._commits.add(id)
-        self._save_soon()
+        self.save_soon()
 
     def _unknown(self, commits: Collection[CommitId]) -> tuple[dict[CommitId, str], dict[str, File]]:
         """What the machine does not have of these commits and of those that they came from, and the files whose
@@ -240,16 +278,19 @@ class Layers:
                 contents = (await machine.ask("contents", hashes=hashes))["contents"]
             else:
                 there, contents = new_id(), []
-                await machine.ask("lay_out", hashes=hashes, folder=there)
-                await machine.download(there, work)
-                await machine.ask("discard", folder=there)
+                try:
+                    await machine.ask("lay_out", hashes=hashes, folder=there)
+                    await machine.download(there, work)
+                finally:
+                    with suppress(MinicombError, TimeoutError):
+                        async with asyncio.timeout(KILL_LIMIT_S):
+                            await machine.ask("discard", folder=there)
             await in_thread(take_in, work, contents)
 
     async def _settle(self) -> None:
         """Wait for the last save."""
         self._ending.set()
-        if self._machine and not self._is_saved:
-            self._save_soon()
+        self._start_saving()
         if self._saving:
             await asyncio.wait({self._saving})
 
@@ -264,12 +305,13 @@ class Layers:
     async def _ready(self) -> _Machine:
         """A machine with what the save has, if there is one. If it ends on the way, this starts again with another one,
         because nobody has worked on it yet."""
-        spec = self._spec("default")
+        spec = self._spec()
         self._settings = await in_thread(_settings_of, spec)
         if self._saved:
+            goes_on = self._saved[1] == self._settings and not self.home.reads_only
             try:
-                machine, safe = await self._new_machine(spec, self._saved[0])
-                if self.home.reads_only or self._saved[1] == self._settings:
+                machine, safe = await self._new_machine(spec, self._saved[0], views=goes_on)
+                if self.home.reads_only or goes_on:
                     self._commits, self._safe = {*safe}, safe
                     return machine
                 try:  # The history goes on with a machine that has the new ones (F9).
@@ -281,25 +323,30 @@ class Layers:
             except SaveGone:
                 if self.home.reads_only:
                     raise
-        return (await self._new_machine(spec, None))[0]
+        return (await self._new_machine(spec, None, views=True))[0]
 
     def _files_of(self, commits: Collection[CommitId]) -> list[File]:
         store = self.home.store
         return [file for id in commits if store.has(id) for file in store.read(id)[1].values() if file]
 
-    async def _new_machine(self, spec: SandboxSpec, saved: str | None) -> tuple[_Machine, list[CommitId]]:
-        """A machine that is ready, and the commits that it has."""
+    async def _new_machine(
+        self, spec: SandboxSpec, saved: str | None, *, views: bool
+    ) -> tuple[_Machine, list[CommitId]]:
+        """A machine that is ready, and the commits that it has. Without `views`, it only reads what is `saved`."""
+        if not self.home.reads_only:  # `fetch` has an image that can read a save as it is.
+            spec = _with_tools(spec)
+        machine = _Machine(await _create(self._provider, replace(spec, saved=saved, kept=PLACE if views else None)))
         try:
-            sandbox = await self._provider.create(replace(spec, setup=SETUP + spec.setup, saved=saved))
-            machine = _Machine(sandbox)
-            try:
-                self._on_machine(sandbox.id, True)
-                return machine, await machine.prepare()
-            except BaseException:
-                await to_the_end(self._stop(machine))
-                raise
-        except FileProblem as problem:  # It is about the settings, and no agent can change those.
-            raise SettingsError(f"sandbox.default: `build` does not build: {problem.reason}") from problem
+            self._on_machine(machine.sandbox.id, True)
+            safe = await machine.prepare(views, bool(saved))
+            if views and (new := [id for id in safe if not self.home.store.has(id)]):
+                # The last run was killed before it heard of them.
+                for id, commit in (await machine.ask("describe", commits=new))["commits"].items():
+                    await in_thread(self.home.store.add, id, commit)
+            return machine, safe
+        except BaseException:
+            await to_the_end(self._stop(machine))
+            raise
 
     async def _stop(self, machine: _Machine, limit_s: float = STOP_LIMIT_S) -> None:
         with suppress(MinicombError, TimeoutError):  # Then the record goes on naming it.
@@ -307,15 +354,36 @@ class Layers:
                 await self.home.repeat(machine.sandbox.stop)
                 self._on_machine(machine.sandbox.id, False)
 
-    def _save_soon(self) -> None:
+    def save_soon(self) -> None:
         """Save the machine in the background, once it is quiet. If a save is under way, another one follows it (F2)."""
-        self._is_saved = not self._provider.saves
-        if not self._is_saved and not self._saving:
+        self._asked_at = time.monotonic()
+        self._asked += 1
+        self._start_saving()
+
+    def _start_saving(self) -> None:
+        if self._covered < self._asked and not self._saving and not self.home.is_over:
             self._saving = self._context.run(asyncio.create_task, self._save())
+
+    @asynccontextmanager
+    async def saving_now_and_then(self) -> AsyncIterator[None]:
+        """Save also what is in no commit yet, while something goes on that takes long."""
+
+        async def ask() -> None:
+            while not self.home.is_over:
+                if (wait_s := self._asked_at + WORKING_SAVE_S - time.monotonic()) > 0:
+                    await asyncio.sleep(wait_s)
+                else:
+                    self.save_soon()
+
+        asking = asyncio.create_task(ask())
+        try:
+            yield
+        finally:
+            asking.cancel()
 
     async def _save(self) -> None:
         try:
-            while not self._is_saved:
+            while self._covered < self._asked:
                 machine = await self.running()
                 latest = time.monotonic() + MOST_UNSAVED_S
                 while not self._ending.is_set():
@@ -325,20 +393,21 @@ class Layers:
                         break
                     with suppress(TimeoutError):
                         await asyncio.wait_for(self._ending.wait(), wait_s)
-                self._is_saved = True
+                asked = self._asked
                 safe = (await self.ask("name_safe", commits=[*self._commits]))["commits"]
                 try:
-                    saved, seconds = await self.home.repeat(machine.save)
+                    saved, seconds = await self.home.repeat(partial(machine.save, self.home.lost))
                 except SandboxEnded:
                     raise
-                except MinicombError as error:  # The save before is still there, and the next commit tries again.
-                    self._is_saved = False
+                except MinicombError as error:  # The save before is still there, and whoever asks next tries again.
                     self.home.on_unsaved(str(error))
-                    return
+                    if self._asked == asked:
+                        return
+                    continue
                 self._next_save = time.monotonic() + SAVE_PAUSE * seconds
                 self._on_saved(saved, self._settings, seconds)
-                older, self._saved, self._safe = self._saved, (saved, self._settings), safe
-                if older:
+                older, self._saved, self._safe, self._covered = self._saved, (saved, self._settings), safe, asked
+                if older and older[0] != saved:
                     with suppress(MinicombError, TimeoutError):  # It ends by itself after KEPT_S.
                         async with asyncio.timeout(STOP_LIMIT_S):
                             await self._provider.forget(older[0])
@@ -372,6 +441,11 @@ class _View:
         self._lock = asyncio.Lock()
         self._is_closed = False
 
+    def is_open(self, id: str, at: CommitId, over: int, memo: Any) -> None:
+        """Note what the machine says of the view, which may be one that came with a save."""
+        self.id, self.at, self.memo = id, at, memo
+        self._leave(over)
+
     async def exec(
         self,
         command: str,
@@ -391,7 +465,9 @@ class _View:
         machine = await self._layers.running()
         box = self._box
         try:
-            result, is_over = await machine.run(stdin, on_output, view=self.id, box=box, **given)
+            # Only a view with a name is of any use to the next machine.
+            async with self._layers.saving_now_and_then() if self._spec.name else nullcontext():
+                result, is_over = await machine.run(stdin, on_output, view=self.id, box=box, **given)
         except SandboxEnded as error:
             await self._home.lose(error)
         except TransientError:
@@ -415,34 +491,51 @@ class _View:
     def _leave(self, box: int) -> None:
         self._box = max(self._box, box + 1)
 
-    async def commit(self, id: CommitId) -> Committed:
-        return await self._home.do(to_the_end(self._commit(id)))
+    async def commit(self, id: CommitId, memo: Any = None) -> Committed:
+        return await self._home.do(to_the_end(self._commit(id, memo)))
 
-    async def _commit(self, id: CommitId) -> Committed:
+    async def _commit(self, id: CommitId, memo: Any) -> Committed:
         async with self._lock:
             box = self._box
             self._leave(box)
-            said = await self._layers.ask("commit", view=self.id, id=id, box=box, keys=self._home.secrets.forms)
+            keys = self._home.secrets.forms
+            said = await self._layers.ask(
+                "commit", view=self.id, id=id, box=box, keys=keys, memo=memo, known=self._layers.known
+            )
             done = Committed(**{name: _names(some) for name, some in said["done"].items()})
             if said["made"]:
                 await in_thread(self._home.store.add, id, said["made"])
                 self._layers.note(id)
+            elif memo is not None:  # The agent has said something, which only a save keeps.
+                self._layers.save_soon()
             return done
 
-    async def move(self, to: CommitId) -> None:
-        await self._home.do(to_the_end(self._move(to)))
+    async def move(self, to: CommitId, memo: Any = None) -> None:
+        await self._home.do(to_the_end(self._move(to, memo)))
 
-    async def _move(self, to: CommitId) -> None:
+    async def _move(self, to: CommitId, memo: Any) -> None:
         async with self._lock:
             trees.check_folder(await in_thread(self._home.store.tree, to), self._spec.folder)
             box = self._box
             self._leave(box)
-            await self._layers.ask_about([to], "move", view=self.id, to=to, box=box)
+            await self._layers.ask_about(
+                [to], "move", view=self.id, to=to, box=box, memo=memo, known=self._layers.known
+            )
 
     async def close(self) -> None:
         if not self._is_closed and not self._home.is_over:
             self._is_closed = True
             await self._home.do(self._layers.ask("close", view=self.id))
+            if self._spec.name:  # Otherwise the next machine would find it again.
+                self._layers.save_soon()
+
+    async def leave(self) -> None:
+        if not self._spec.name:
+            await self.close()
+        elif not self._is_closed and not self._home.is_over:
+            self._is_closed = True
+            await self._home.do(self._stop(self._box))
+            self._layers.save_soon()
 
 
 def _names(some: Any) -> Any:
@@ -496,16 +589,19 @@ class _Machine:
             await self.sandbox.upload(source, f"{PLACE}/uploads/{name}")
 
     async def download(self, name: str, target: Path) -> None:
-        """Bring the folder `name` of `work/` here."""
+        """Bring a folder here that `lay_out` has made."""
         async with self._copying():
-            await self.sandbox.download(f"{PLACE}/work/{name}", target)
+            await self.sandbox.download(f"{PLACE}.helper/out/{name}", target)
 
-    async def save(self) -> tuple[str, float]:
+    async def save(self, lost: asyncio.Event) -> tuple[str, float]:
         """Save the history, and say how many seconds that took. No folder is on its way meanwhile, because at Sail a
-        save cuts it off."""
+        save cuts it off. After a loss, none begins: a machine with a full disk still answers, but its save must not
+        replace the last good one (F2)."""
         self._no_save.clear()
         try:
             await self._no_copy.wait()
+            if lost.is_set():
+                raise SandboxEnded("it was lost before this save began")
             started = time.monotonic()
             async with asyncio.timeout(SAVE_LIMIT_S):
                 return await self.sandbox.save(PLACE, KEPT_S), time.monotonic() - started
@@ -514,8 +610,8 @@ class _Machine:
         finally:
             self._no_save.set()
 
-    async def prepare(self) -> list[CommitId]:
-        """Bring the helper there, and let it make the machine ready. Return the commits that it has."""
+    async def prepare(self, views: bool, is_saved: bool) -> list[CommitId]:
+        """Bring the helper there, and let it make the machine ready, for `views` too. Return the commits it has."""
         if (await self.sandbox.exec(CHECK_PYTHON, timeout_s=ASK_LIMIT_S)).exit_code:
             raise _unfit("has no Python 3.9 or newer")
         with tempfile.TemporaryDirectory() as folder:
@@ -524,8 +620,8 @@ class _Machine:
                 shutil.copy(Path(__file__).parents[1] / f"{module}.py", f"{folder}/minicomb/{module}.py")
             for package in ("minicomb", "minicomb/engine"):
                 (Path(folder) / package / "__init__.py").touch()
-            await self.sandbox.upload(Path(folder), f"{PLACE}/helper")
-        return (await self.ask("prepare"))["commits"]
+            await self.sandbox.upload(Path(folder), f"{PLACE}.helper")
+        return (await self.ask("prepare", views=views, is_saved=is_saved))["commits"]
 
     async def ask(self, do: str, **arguments: Any) -> dict[str, Any]:
         """Asking again is always fine."""
@@ -542,8 +638,8 @@ class _Machine:
                 raise _unfit(answer["text"])
             case "machine":
                 raise SettingsError(
-                    f"sandbox.default: a view does not start on its machine: {answer['text']}\nIt has to be a virtual "
-                    "machine with a new Linux, as those of Modal and Sail are"
+                    f"sandbox.default: a view does not start on its machine: {answer['text']}\nIt needs Linux 6.8 or "
+                    "newer, on which root may mount file systems and make networks and control groups"
                 )
             case "lost":
                 raise TransientError(answer["text"])

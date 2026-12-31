@@ -20,6 +20,7 @@ model = "vercel:google/gemini-4-neon"
 model = "vercel:google/gemini-4-neon"
 
 [agent.solver]  # tries to solve the tasks. Harbor runs it, in its own agent called `pi`
+service = "harbor"
 harness = "pi"
 model = "vercel:deepseek/deepseek-v4.1-flash-1214"
 reply_timeout_s = 1800
@@ -31,10 +32,9 @@ reasoning_effort = "high"
 context_window = 1048576
 max_output_tokens = 131072
 
-[trials]
-use = "harbor"
+[service.harbor]
 pass_env = ["SAIL_API_KEY"]
 
-[trials.options]
+[service.harbor.options]
 environment = { type = "sail" }
 retry = { max_retries = 2, min_wait_sec = 10 }

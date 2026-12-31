@@ -8,9 +8,8 @@ import asyncio
 import pytest
 
 from minicomb import Agent, check, step
-from minicomb.engine.record import open_record
+from minicomb.engine.record import Record
 from minicomb.harbor import solve
-from tests.support.world import only_layers
 
 
 async def test_a_lost_machine_costs_no_call_that_had_finished(world):
@@ -54,22 +53,22 @@ async def test_a_loop_that_loses_its_machine_goes_on_from_the_last_reply_it_fini
         return (await Agent("writer").work(ws, "Write draft.md.", until=[three_lines], attempts=3)).attempts
 
     def writer(reply):
-        if (reply.session, reply.number) == (1, 2):
+        count = len(world.replies("writer"))
+        if count == 2:
             world.lose_machines()
-        reply.write("draft.md", (reply.read("draft.md") if reply.exists("draft.md") else "") + f"line-{reply.session} ")
+        reply.write("draft.md", (reply.read("draft.md") if reply.exists("draft.md") else "") + f"line-{count} ")
 
     world.agent("writer", writer)
     item = await world.run_one(pipeline)
 
-    assert item.files == {"draft.md": "line-1 line-2 line-2 "}, item.reason
+    assert item.files == {"draft.md": "line-1 line-3 line-4 "}, item.reason
     assert item.value == 3
     replies = world.replies("writer")
-    assert [(reply.session, reply.number) for reply in replies] == [(1, 1), (1, 2), (2, 1), (2, 2)]
-    assert "Write draft.md." in replies[2].message, "the new session knows nothing yet"
+    assert len(replies) == 4
+    assert "Write draft.md." in replies[2].message, "a new session would know nothing yet"
     assert "draft.md has 1 lines and needs 3" in replies[2].message
 
 
-@only_layers
 @pytest.mark.parametrize("saved", [0, 1])
 async def test_a_loop_goes_on_from_the_last_reply_that_a_save_holds(world, saved):
     @check
@@ -84,7 +83,7 @@ async def test_a_loop_goes_on_from_the_last_reply_that_a_save_holds(world, saved
 
     async def scout(reply):
         if saved and len(world.replies("scout")) == 2:
-            while not open_record(world.out).item("item").kept.save:
+            while not Record(world.out).item("item").kept.save:
                 await asyncio.sleep(0.01)
             world.may_save.clear()
         facts = reply.read("facts.md") if reply.exists("facts.md") else ""
@@ -156,7 +155,7 @@ async def test_an_item_gives_up_only_when_new_machines_do_not_help(world):
     world.agent("writer", writer)
     goes_on = await world.run_one(pipeline, {"pages.json": "4"})
     pages = len(world.replies("writer"))
-    world.out = world.folder / "another"
+    world.records = world.folder / "another"
     gives_up = await world.run_one(pipeline, {"pages.json": "1"})
 
     assert goes_on.status == "done", goes_on.reason

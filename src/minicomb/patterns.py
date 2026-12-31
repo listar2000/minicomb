@@ -58,6 +58,29 @@ def names_in(patterns: Patterns) -> tuple[str, ...]:
     return tuple(pattern.rstrip("/") for pattern in _positive(patterns or ()) if "*" not in pattern)
 
 
+def folder_alone(patterns: Patterns, name: str) -> str:
+    """The innermost folder around `name` that a pattern such as `*/` or `tasks/*/` matches. Each of these folders
+    stands alone. Empty if there is none."""
+    each = tuple(p.rstrip("/") for p in _positive(patterns) if "*" in p and p.endswith("/"))
+    while each and (name := name.rpartition("/")[0]):
+        if covers(each, name):
+            return name
+    return ""
+
+
+def excluded(patterns: Patterns, name: str, *, but_for: str = "") -> bool:
+    """Whether a pattern with `!` leaves this file out, without those that leave out the whole folder `but_for`."""
+
+    def leaves_out(pattern: str, name: str) -> bool:
+        return bool(_compiled((pattern,))[1].fullmatch(name))
+
+    def is_for_all_of(pattern: str, folder: str) -> bool:
+        return ("*" not in pattern or pattern.endswith(("/", _ANY))) and leaves_out(pattern, f"{folder}/")
+
+    refusing = [pattern for pattern in patterns or () if pattern.startswith("!")]
+    return any(leaves_out(some, name) and not (but_for and is_for_all_of(some, but_for)) for some in refusing)
+
+
 def overlap(one: Patterns, other: Patterns) -> bool:
     """Whether there could be a file that both cover."""
     if one == () or other == ():
@@ -118,6 +141,8 @@ def _is_within(pattern: str, limit: str) -> bool:
     if limit == _ANY or pattern == limit:
         return True
     if "*" in limit:  # Only one that goes on for ever covers what may be in a folder of that name.
+        if limit.startswith("!"):  # Here it belongs to a name, and `covers` would leave out what follows.
+            return False
         return "*" not in pattern and limit.endswith(("/", _ANY)) and covers((limit,), pattern.rstrip("/"))
     return f"{pattern.rstrip('/')}/".startswith(f"{limit.rstrip('/')}/")
 
@@ -138,17 +163,16 @@ def _expression(patterns: Iterable[str]) -> re.Pattern[str]:
 @functools.lru_cache(1000)
 def _ways(pattern: str) -> tuple[tuple[str, ...], ...]:
     """The pattern as lists of characters and of the two tokens. There are several where a part may be missing."""
-    # A name stands for a folder and all that is in it, and so does a pattern with `/` at its end.
-    is_whole = "*" not in pattern or pattern.endswith("/")
     ways: list[tuple[str, ...]] = [()]
     for piece in re.split(r"((?<![^/])\*\*/|\*\*|\*)", pattern.rstrip("/")):
         if piece == "**/":  # Any folders, or none.
             ways += [(*way, _ANY, "/") for way in ways]
         else:
             ways = [(*way, *([piece] if piece in (_ANY, _PART) else piece)) for way in ways]
-    if is_whole:
-        ways += [(*way, "/", _ANY) for way in ways]
-    return tuple(ways)
+    below = [(*way, "/", _ANY) for way in ways]
+    if "*" not in pattern:  # A name stands for a file, or for a folder and all that is in it.
+        return (*ways, *below)
+    return tuple(below if pattern.endswith("/") else ways)
 
 
 def _meet(one: Sequence[str], other: Sequence[str]) -> bool:

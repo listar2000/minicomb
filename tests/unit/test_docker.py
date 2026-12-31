@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SettingsError, TransientError
+from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SaveGone, SettingsError, TransientError
 from minicomb.plugins.sandboxes.docker import DockerProvider, DockerSandbox
 from minicomb.protocols import ExecResult, SandboxSpec
 
@@ -93,6 +93,37 @@ async def test_a_build_that_fails_is_a_problem_unless_docker_could_not_fetch_som
     assert type(caught.value) is expected
 
 
+@pytest.mark.parametrize(
+    ("said", "expected"),
+    [
+        ("Error response from daemon: get minicomb-1: no such volume", SaveGone),
+        ("Error response from daemon: get minicomb-1: error looking up volume plugin x: no such volume", MinicombError),
+        ("Error response from daemon: get minicomb-1: no such volume driver", MinicombError),
+        ("permission denied while trying to connect to the docker API at unix:///var/run/docker.sock", MinicombError),
+        ("Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is it running?", TransientError),
+    ],
+)
+async def test_a_save_is_gone_only_if_docker_says_so_of_its_volume(docker, said, expected):
+    """Otherwise all calls of the item would be made and paid for again."""
+    docker(f"[[ $1 != volume ]] || {{ echo '{said}' >&2; exit 1; }}")
+    with pytest.raises(MinicombError) as caught:
+        await DockerProvider().create(SandboxSpec(image="nest", saved="minicomb-1:/mc", kept="/mc"))
+    assert type(caught.value) is expected
+
+
+@pytest.mark.parametrize("label", ["", "false"])
+async def test_a_volume_that_lost_its_label_is_refused_and_not_replaced(docker, tmp_path, label):
+    """Somebody may have brought it back from a backup. As a save that is gone, it would be removed."""
+    docker(f"echo $1 $2 >> '{tmp_path}/calls'; [[ $1 != volume ]] || echo '{label}'")
+    saved = f"minicomb-{'0' * 32}:/mc"
+    with pytest.raises(MinicombError, match=r"0 lacks the label minicomb\.save") as caught:
+        await DockerProvider().create(SandboxSpec(image="nest", saved=saved, kept="/mc"))
+    assert type(caught.value) is MinicombError
+    await DockerProvider().forget(saved)
+    calls = (tmp_path / "calls").read_text()
+    assert "volume rm" not in calls and "run" not in calls
+
+
 async def test_a_setup_that_fails_may_work_later_and_leaves_no_image(docker, tmp_path):
     images = tmp_path / "images"
     images.mkdir()
@@ -109,7 +140,7 @@ async def test_a_setup_that_fails_may_work_later_and_leaves_no_image(docker, tmp
 
 
 async def test_a_container_that_cannot_be_used_is_removed(docker, tmp_path):
-    docker(f"echo $1 >> '{tmp_path}/calls'; [[ $1 != exec ]] || {{ echo 'no bash' >&2; exit 1; }}")
+    docker(f"echo $1 | tee -a '{tmp_path}/calls'; [[ $1 != exec ]] || {{ echo 'no bash' >&2; exit 1; }}")
     with pytest.raises(MinicombError, match="no bash"):
         await DockerProvider().create(SandboxSpec(image="nest"))
     assert "rm" in (tmp_path / "calls").read_text().split()
@@ -164,6 +195,7 @@ async def test_no_container_is_left_however_often_creating_it_is_cancelled(docke
                 set -m
                 (touch '{container}.starting'; sleep 0.3; touch '{container}') &> /dev/null &
                 wait ;;
+            ps) echo it ;;
             rm) rm '{container}' 2> /dev/null || {{ echo 'No such container' >&2; exit 1; }} ;;
         esac
     """)

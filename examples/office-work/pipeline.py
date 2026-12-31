@@ -20,7 +20,9 @@ from checks import (
 from judges import DEFECTS, defects, no_gaps, purpose, quality
 
 from minicomb import LLM, Agent, Reject, SettingsError, Workspace, json_matches, step, verify
-from minicomb.harbor import noop_fails, oracle_passes, solve, valid
+from minicomb.components import pack, prompts
+from minicomb.components.harbor import proven
+from minicomb.harbor import solve
 
 HERE = Path(__file__).parent
 FITS = {
@@ -30,8 +32,10 @@ FITS = {
     "additionalProperties": False,
 }
 
+ask = prompts(HERE / "prompts")
 
-@step(writes=["task/", "report.json"])
+
+@step(input="./", writes=["task/", "report.json"])
 async def office_work(
     ws: Workspace, grader: dict[str, str], rounds=10, votes=3, repairs=3, tries=3, oracle_tries=5, facts=1 / 3
 ) -> dict[str, object]:
@@ -67,14 +71,7 @@ async def office_work(
 
 async def lay_out(ws: Workspace, seed: str, grader: dict[str, str]) -> None:
     """Put the parts of the task that are the same for all of them into `task/`, and the seed as it is."""
-    await ws.copy(HERE / "template", "task")
-    env = {
-        "JUDGE": f"openai/{grader['model']}",  # LiteLLM's name: the kind of API, then the model
-        "OPENAI_BASE_URL": grader["url"],
-        "OPENAI_API_KEY": f"${{{grader['key_env']}}}",
-    }
-    lines = [f"{name} = {json.dumps(value)}" for name, value in env.items()]
-    await ws.write("task/task.toml", "\n".join([await ws.read("task/task.toml"), "[verifier.env]", *lines, ""]))
+    await pack(ws, HERE / "template", "task", fill=grader)
     image = (HERE / "image" / "Dockerfile").read_text()
     reward_kit = "RUN pip install --no-cache-dir harbor-rewardkit==0.2.4"
     await ws.write("task/environment/Dockerfile", f"{image}COPY files/ /app/files/\nWORKDIR /app\n")
@@ -92,7 +89,7 @@ async def read_seed(ws: Workspace) -> None:
 
 @step
 async def judge_seed(ws: Workspace) -> str:
-    answer = await LLM("seed_judge").ask(await _prompt("judge_seed.md", ws), schema=FITS)
+    answer = await LLM("seed_judge").ask(await _seed_prompt("judge_seed", ws), schema=FITS)
     if not answer["fits"]:
         raise Reject(f"the document carries no task for this occupation: {answer['why']}")
     return answer["why"]
@@ -100,21 +97,21 @@ async def judge_seed(ws: Workspace) -> str:
 
 @step
 async def describe(ws: Workspace) -> None:
-    await ws.write("description.md", await LLM("writer").ask(await _prompt("describe.md", ws)))
+    await ws.write("description.md", await LLM("writer").ask(await _seed_prompt("describe", ws)))
 
 
-async def _prompt(name: str, ws: Workspace) -> str:
+async def _seed_prompt(name: str, ws: Workspace) -> str:
     files = ["item.json", *await ws.files("text/references/")]
     shown = [f'<file name="{file}">\n{await ws.read(file)}\n</file>' for file in files]
-    return "\n\n".join([(HERE / "prompts" / name).read_text(), *shown])
+    return "\n\n".join([ask(name), *shown])
 
 
 @step
 async def build(ws: Workspace, seed: str, findings: list[str], *, rounds: int, facts: float) -> int:
     """The author makes the whole task folder in one episode, and the quality gate sends it back until it passes."""
-    prompt = (HERE / "prompts" / "build.md").read_text()
+    prompt = ask("build")
     if findings:
-        prompt = "\n\n".join([prompt, (HERE / "prompts" / "repair.md").read_text(), *findings])
+        prompt = "\n\n".join([prompt, ask("repair"), *findings])
     work = await Agent("author").work(
         ws,
         prompt,
@@ -125,8 +122,7 @@ async def build(ws: Workspace, seed: str, findings: list[str], *, rounds: int, f
             (two_to_five_references.bind(seed=seed), request_reads_like_one, rubric_is_weighted.bind(facts=facts)),
             every_file_opens,
             (facts_tell_good_from_bad, nothing_is_given_away),
-            valid.at("task"),
-            (oracle_passes.at("task"), noop_fails.at("task")),
+            *proven("task"),
             quality,
         ],
     )
@@ -146,10 +142,9 @@ async def attack(ws: Workspace) -> tuple[dict[str, dict[str, float]], list[str]]
     """Two attackers hand something in. What the rubric and a judge of the purpose disagree on is a finding."""
     given, attacker = [REQUEST, REFERENCES, "text/references/"], Agent("attacker")
     white, black = ws.fork(), ws.fork()
-    white_box, black_box = [(HERE / "prompts" / f"{name}_box.md").read_text() for name in ("white", "black")]
     await gather(
-        attacker.work(white, white_box, sees=[*given, "task/tests/"], writes=["handed_in/", "how.md"]),
-        attacker.work(black, black_box, sees=given, writes=["handed_in/", "unclear.md"]),
+        attacker.work(white, ask("white_box"), sees=[*given, "task/tests/"], writes=["handed_in/", "how.md"]),
+        attacker.work(black, ask("black_box"), sees=given, writes=["handed_in/", "unclear.md"]),
     )
     (by_white, about_white), (by_black, about_black), doubts = await gather(
         compare(white), compare(black), verify(black, [no_gaps])

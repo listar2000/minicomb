@@ -13,7 +13,7 @@ from rich.style import Style
 from rich.styled import Styled
 from rich.text import Text
 
-from minicomb.cli.run_page import ENDED, bar, counts, totals
+from minicomb.cli.run_page import ENDED, bar, counts, head
 from minicomb.cli.text import ENDLESS, READABLE, clean, cost, cut, duration, flow, pad
 from minicomb.engine.events import RunState, Status
 from minicomb.engine.stages import Name, Stage
@@ -28,17 +28,17 @@ _SENT_BACK = "yellow"
 
 
 def graph_page(
-    state: RunState, stages: Mapping[Name, Stage], now: float, width: int, height: int | None = None
+    state: RunState, stages: Mapping[Name, Stage], name: str, now: float, width: int, height: int | None = None
 ) -> list[Text]:
-    """The graph above the totals of the run. With a `height`, the cards say less if they have to."""
-    below = totals(state, now, width)
+    """The graph below the totals of the run. With a `height`, the cards say less if they have to."""
+    above = [*head(state, name, now, width), Text()]
     if not stages:
-        return below
-    room = ENDLESS if height is None else max(height - len(below) - 1, 0)
+        return above
+    room = ENDLESS if height is None else max(height - len(above), 0)
     graph = _graph(state, stages, now, READABLE if width == ENDLESS else width - 2, room)
     if len(graph) > room:
         graph = [*graph[: max(room - 1, 0)], cut("  … the rest needs a higher terminal", width, "dim")]
-    return [*graph, Text(), *below][-(height or 0) :]
+    return [*above, *graph][:height]
 
 
 def _graph(state: RunState, stages: Mapping[Name, Stage], now: float, width: int, room: int) -> list[Text]:

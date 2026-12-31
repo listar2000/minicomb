@@ -92,9 +92,6 @@ LATE_S = 12
 
 
 class ModalProvider:
-    mounts = True
-    saves = True
-
     def check(self, spec: SandboxSpec) -> None:
         _policy(spec)
 
@@ -239,9 +236,6 @@ class ModalSandbox(ShellSandbox):
         async with self._errors():
             image = await self._sandbox.snapshot_directory.aio(folder, timeout=SAVE_LIMIT_S, ttl=math.ceil(keep_s))
         return f"{image.object_id}:{folder}"
-
-    async def restart(self) -> None:
-        raise MinicombError("A Modal sandbox cannot be started again.")
 
     async def stop(self) -> None:
         with _modal_errors():

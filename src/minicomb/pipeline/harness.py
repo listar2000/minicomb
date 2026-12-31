@@ -59,14 +59,12 @@ class HarnessSession:
             "MODEL_KEY": endpoint.key or "",
             "MODEL_OPTIONS": json.dumps(dict(agent.options)),
         }
-        self._remembered = 0
-        """How many replies the session remembers."""
 
     async def reply(self, message: str, *, limit_s: float, on_event: Callable[[ReplyEvent], None]) -> str:
         """Send a message, wait until the agent stops, and return its last message.
 
-        Raise `TimeIsUp` after `limit_s`. The session remembers such a reply, as far as it got. It forgets one that was
-        cancelled or that failed. Raise `TransientError` when a failed one may work if it is sent again.
+        Raise `TimeIsUp` after `limit_s`, and `TransientError` when one that failed may work if it is sent again.
+        The session remembers a reply as far as it got, however it ended.
         """
         output = _Output()
         running = asyncio.create_task(
@@ -91,11 +89,8 @@ class HarnessSession:
             reading.cancel()
             await asyncio.gather(running, reading, return_exceptions=True)
         if len(done) < 2 or ended.exit_code == TIMED_OUT:
-            self._remembered += 1
             raise TimeIsUp
-        reply = self._reply(ended.exit_code, ended.stderr, reading.result())
-        self._remembered += 1
-        return reply
+        return self._reply(ended.exit_code, ended.stderr, reading.result())
 
     async def entries(self) -> list[Mapping[str, Any]]:
         """Everything in the session so far, as the program keeps it."""
@@ -109,14 +104,9 @@ class HarnessSession:
 
     def _command(self, limit_s: float) -> str:
         """The command for a reply. `timeout` interrupts the program and all that it started, as Ctrl-C does."""
-        before = f"{MEMORY}.before-{self._remembered}"
         script = f"MEMORY={MEMORY}\nexport -n {' '.join(self._variables)}\n{self._harness.run}"
         return f"""\
-if [[ -e {before} ]]; then  # The same reply failed earlier.
-    rm -rf {MEMORY} && cp -a {before} {MEMORY}
-else
-    mkdir -p {MEMORY} && rm -rf {MEMORY}.* && cp -a {MEMORY} {MEMORY}.copy && mv {MEMORY}.copy {before}
-fi || exit
+mkdir -p {MEMORY} || exit
 timeout --signal=INT {limit_s} bash -c {shlex.quote(script)}
 exit  # With that, a program that a signal ended has the exit code that bash gives it."""
 

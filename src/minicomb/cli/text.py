@@ -6,9 +6,8 @@ from __future__ import annotations
 import json
 import re
 import shlex
-import time
 import unicodedata
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +16,10 @@ from rich.text import Text
 
 from minicomb.engine.events import ItemState, Spent, Status
 from minicomb.engine.shortfall import Shortfall
+from minicomb.settings import SOURCE
+
+REPOSITORY = f"https://github.com/listar2000/minicomb/blob/{SOURCE}"
+"""The files as they were in this version."""
 
 MARKS: dict[Status, tuple[str, str]] = {
     "done": ("✓", "green"),
@@ -30,9 +33,14 @@ MARKS: dict[Status, tuple[str, str]] = {
 ENDLESS = 100_000
 """The width of what is not a terminal. A program that reads the output wants each line whole."""
 READABLE = 100
-"""The widest that a text of several lines gets, also in a wider terminal."""
+"""The widest that a page gets where that is up to us, also in a wider terminal."""
+_PROSE = 76
+"""The same for what someone wrote in whole sentences."""
 _LONGEST = 300
 """How much of a text a page shows on one line, where another page has all of it."""
+
+_A_FEW_WORDS = 50
+"""How much a page of many items says about one of them."""
 
 _LAYOUT = Console(width=ENDLESS)
 """Only for `Text.wrap`, which wants one."""
@@ -40,19 +48,6 @@ _LAYOUT = Console(width=ENDLESS)
 
 def many(count: int, thing: str) -> str:
     return f"{count} {thing}{'' if count == 1 else 's'}"
-
-
-def listed(names: Mapping[str, Any], most: int = 5) -> str:
-    """The names of files in an event `committed`, or the first of them and how many more there are."""
-    first = names["first"][:most]
-    more = names["count"] - len(first)
-    return ", ".join(map(clean, first)) + (f" and {more} more" if more else "")
-
-
-def who(agent: str, call: str | None) -> str:
-    """An agent, with the number of its loop in a step that has several."""
-    _, number, n = (call or "").partition("#")
-    return f"{clean(agent)}{number}{n}"
 
 
 def inner_step(step: str) -> str:
@@ -67,29 +62,33 @@ def duration(seconds: float) -> str:
     return f"{hours}:{minutes:02}:{seconds:02}" if hours else f"{minutes}:{seconds:02}"
 
 
-def when(at: float) -> str:
-    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(at))
-
-
-def tokens(count: int) -> str:
-    for size, unit in ((1_000_000_000, "B"), (1_000_000, "M"), (1_000, "k")):
-        if count >= size:
-            return f"{count / size:.1f}{unit}"
-    return str(count)
+def listed(names: Mapping[str, Any], most: int = 5) -> str:
+    """The names of files in an event `committed`, or the first of them and how many more there are."""
+    first = names["first"][:most]
+    more = names["count"] - len(first)
+    return ", ".join(map(clean, first)) + (f" and {more} more" if more else "")
 
 
 def cost(spent: Spent) -> str:
     """What something cost, with a plus when it may be more because nobody knows the cost of a part, and with `≈` when
-    a part of it comes from public prices.
-
-    It is short even when no cost is known, so that the columns stay where they are during a run. Less than ten cents
-    get a third digit, because items that cost little should not all look the same.
-    """
+    a part of it comes from public prices. Less than ten cents get a third digit, because items that cost little should
+    not all look the same."""
     usd = spent.cost_usd
     if spent.some_cost_unknown and not usd:
         return "$ ?"
+    about = "≈" if spent.some_cost_estimated else ""
+    if 0 < usd < 0.0005 and not spent.some_cost_unknown:
+        return f"{about}<$0.001"
     digits = 3 if 0.0005 <= usd < 0.0995 else 2
-    return f"{'≈' if spent.some_cost_estimated else ''}${usd:,.{digits}f}{'+' if spent.some_cost_unknown else ''}"
+    return f"{about}${usd:,.{digits}f}{'+' if spent.some_cost_unknown else ''}"
+
+
+def costs(column: Iterable[Spent]) -> list[str]:
+    """The cells of a column, with the decimal points below each other. What spent nothing is empty."""
+    told = [cost(each) if each.tokens or each.cost_usd or each.some_cost_unknown else "" for each in column]
+    tails = [len(text.partition(".")[2]) for text in told]
+    longest = max(tails, default=0)
+    return [text + " " * (longest - tail) for text, tail in zip(told, tails, strict=True)]
 
 
 def clean(text: str) -> str:
@@ -106,13 +105,6 @@ def as_json(value: Any, *, indent: int | None = None) -> str:
     """A value as JSON. An agent may have written the text in it, so nothing in it can change the terminal."""
     text = json.dumps(value, ensure_ascii=False, indent=indent, default=str)
     return "".join(c if c.isprintable() or c == "\n" else json.dumps(c)[1:-1] for c in text)
-
-
-def briefly(value: Any) -> str:
-    """A value on one line. The fields of an object are easier to read without the signs that JSON needs."""
-    if isinstance(value, dict) and value:
-        return ", ".join(f"{clean(str(name))}: {as_json(each)}" for name, each in value.items())
-    return as_json(value)
 
 
 # A value from another command, such as `$(ls | wc -l)`, is a part of what the agent does. `${A:-a b}` may hold spaces.
@@ -154,37 +146,9 @@ def without_setting_up(tool: str) -> str:
 # Problems
 
 
-def name_of(problem: str) -> str:
-    """What a problem is called in a list of several: its criterion, or if no rubric found it, its first line."""
-    short = Shortfall.read(problem)
-    first, _, more = problem.strip().partition("\n")
-    return clean(_title(short) if short else f"{first} …" if more else first)
-
-
-def finding(problem: str) -> tuple[str, str]:
-    """The name of a problem, which is empty if no rubric found it, and what is wrong."""
-    short = Shortfall.read(problem)
-    return (clean(_title(short)), clean(short.why)) if short else ("", clean(problem))
-
-
-def _title(short: Shortfall) -> str:
-    """The points say something only where there are more than two answers."""
-    return short.criterion if short.of == 1 else f"{short.criterion} {short.points}/{short.of}"
-
-
 def those_that_stop(problems: Sequence[str]) -> list[str]:
     """Without the criteria that have what they need."""
     return [problem for problem in problems if not ((short := Shortfall.read(problem)) and short.enough)]
-
-
-def needed_in_all(item: ItemState) -> str:
-    """What a rubric says that the last checks asked, when each criterion has the points that it needs by itself, so
-    that no problem says what is missing."""
-    shorts = [Shortfall.read(problem) for problem in item.problems]
-    if not shorts or any(short is None or short.needs for short in shorts):
-        return ""
-    notes = (points_of(result) for result in item.checks if set(result["problems"]) & set(item.problems))
-    return next((note for note in notes if " in all" in note), "")
 
 
 def points_of(result: Mapping[str, Any]) -> str:
@@ -204,13 +168,20 @@ def reason_of(item: ItemState) -> str:
     return reason
 
 
-def in_short(problems: Sequence[str]) -> str:
-    """All of them on one line, with their number first, because the end may be cut. One that is a sentence says
-    enough by itself."""
-    problems = those_that_stop(problems)
-    if len(problems) == 1 and not Shortfall.read(problems[0]):
-        return name_of(problems[0])
-    return f"{many(len(problems), 'problem')}: {', '.join(map(name_of, problems))}"
+def in_short(item: ItemState) -> str:
+    """What the last checks of an item found, by the names of the criteria and the checks. A problem that no check found
+    stands for itself."""
+    found = [(result["name"], problem) for result in item.checks for problem in result["problems"]]
+    if [problem for _, problem in found] != [*item.problems]:
+        found = [(problem, problem) for problem in item.problems]
+    told = [(name, Shortfall.read(problem)) for name, problem in found]
+    names = [short.criterion if short else name for name, short in told if not (short and short.enough)]
+    return clean(", ".join(dict.fromkeys(names)))
+
+
+def stopped_by(item: ItemState) -> str:
+    """Why an item was rejected or failed, in a few words. Its own page has all of them."""
+    return cut(in_short(item) or clean(item.reason or ""), _A_FEW_WORDS).plain
 
 
 # Lines and columns
@@ -237,6 +208,17 @@ def wrap(text: str, width: int) -> list[str]:
     return [line.plain.rstrip() for line in Text(text).wrap(_LAYOUT, max(width, 1))] or [""]
 
 
+def paragraphs(text: str, width: int) -> list[str]:
+    """What someone wrote, wrapped, with its own lines. In a pipe, each of them stays whole."""
+    width = width if width > READABLE * 100 else min(width, _PROSE)
+    return [line for each in text.strip().splitlines() for line in wrap(clean(each), width)]
+
+
+def whole(text: str) -> Text:
+    """A cell that is not wrapped, for what someone may copy."""
+    return Text(text, no_wrap=True, overflow="ignore")
+
+
 def pad(text: Text | str, width: int, *, right: bool = False) -> Text:
     """`text` with spaces up to `width`, before it if it belongs to the `right`. A longer one stays whole."""
     text = Text(text) if isinstance(text, str) else text.copy()
@@ -255,40 +237,50 @@ def flow(parts: Sequence[Text], width: int) -> list[Text]:
     return lines
 
 
-def in_columns(*rows: Sequence[str | Text] | Text, width: int, right: Collection[int] = ()) -> list[Text]:
-    """Rows of cells that line up, an empty line for a row without cells, and a line of its own for a row that is one
-    text. The columns in `right` line up there.
+def in_columns(
+    *rows: Sequence[str | Text] | Text,
+    width: int,
+    names: Sequence[str] = (),
+    right: Collection[int] = (),
+    indent: int = 0,
+) -> list[Text]:
+    """Rows of cells that line up, below the `names` of the columns, and a line of its own for a row that is one text.
+    The columns in `right` line up there, and one without anything in it is left out.
 
     The last cell of a row is wrapped beside the others, or below them when they leave it too little room.
     """
-    table = [
-        row if isinstance(row, Text) else [Text(cell) if isinstance(cell, str) else cell for cell in row]
-        for row in rows
-    ]
-    in_cells = [row for row in table if row and not isinstance(row, Text)]
-    widths = [max(cell.cell_len for cell in column) for column in zip(*in_cells, strict=True)]
-    indent = sum(widths[:-1]) + 3 * len(widths[:-1])
-    below = width - indent < min(widths[-1], 24)
-    if below:
-        indent = 4
+    table = [row if isinstance(row, Text) else [*map(_cell, row)] for row in rows]
+    in_cells = [row for row in table if not isinstance(row, Text)]
+    used = [n for n, column in enumerate(zip(*in_cells, strict=True)) if any(cell.plain.strip() for cell in column)]
+    if names:
+        table.insert(0, header := [Text(name, "dim") for name in names])
+        in_cells.append(header)
+    widths = [max(row[n].cell_len for row in in_cells) for n in used]
+    start = indent + sum(widths[:-1]) + 3 * len(widths[:-1])
+    below = bool(widths) and width - start < min(widths[-1], 24)
+    start = indent + 4 if below else start
 
     lines = []
     for row in table:
         if isinstance(row, Text):
             lines.append(row)
             continue
-        cells = [pad(cell, size, right=n in right) for n, (cell, size) in enumerate(zip(row, widths, strict=False))]
-        start = Text("   ").join([*cells[:-1], Text()])
+        cells = [pad(row[n], size, right=n in right) for n, size in zip(used, widths, strict=True)]
+        line = Text(" " * indent) + Text("   ").join([*cells[:-1], Text()])
         last = cells[-1] if cells else Text()
         last.rstrip()  # Otherwise a short cell would be cut in the space behind it.
         if below and last:
-            lines.append(start)
-            start = Text(" " * indent)
-        first, *others = last.wrap(_LAYOUT, width - indent) or [Text()]
-        lines += [start + first, *(Text(" " * indent) + other for other in others)]
+            lines.append(line)
+            line = Text(" " * start)
+        first, *others = last.wrap(_LAYOUT, max(width - start, 1)) or [Text()]
+        lines += [line + first, *(Text(" " * start) + other for other in others)]
     for line in lines:
         line.rstrip()
     return lines
+
+
+def _cell(cell: str | Text) -> Text:
+    return Text(cell) if isinstance(cell, str) else cell
 
 
 # What someone may type
@@ -297,17 +289,8 @@ def in_columns(*rows: Sequence[str | Text] | Text, width: int, right: Collection
 def typed(text: str) -> Text:
     """Colour what is typed as it stands. The rest stands for something else."""
     colored = Text(text)
-    colored.highlight_regex(r"\bminicomb [a-z]+|--[a-z-]+( rejected)?", "bold cyan")
+    colored.highlight_regex(r"\bminicomb [a-z]+|--[a-z-]+", "bold cyan")
     return colored
-
-
-def offered(offers: Sequence[tuple[str, str]], width: int) -> list[Text]:
-    """What one may want to do next, each with its command on lines of its own, so that it can be copied. One that is
-    wider than the page goes on in the next line, as a shell reads it."""
-    lines = []
-    for does, command in offers:
-        lines += [Text(f"{does}:"), *(typed(f"  {line}") for line in in_shell_lines(command, width - 2))]
-    return lines
 
 
 _SHELL_WORD = re.compile(r"""(?:[^\s'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+""")
@@ -331,11 +314,3 @@ def path_here(path: Path) -> str:
     """A path as one would type it here."""
     path = path.absolute()
     return shlex.quote(str(path.relative_to(Path.cwd()) if path.is_relative_to(Path.cwd()) else path))
-
-
-def only_option(id: str) -> Sequence[str]:
-    return [f"--only={id}"] if id.startswith("-") else ["--only", id]
-
-
-def as_argument(id: str) -> str:
-    return f"-- {shlex.quote(id)}" if id.startswith("-") else shlex.quote(id)

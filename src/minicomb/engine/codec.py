@@ -20,12 +20,12 @@ from minicomb.workspace import Version, Workspace
 # from a file that an agent wrote, goes into a `$dict`, so that it can never pass for one of ours.
 
 
-def encode(value: Any, save: Callable[[Version], Any]) -> Any:
+def encode(value: Any, save: Callable[[Version], Any], locate: Callable[[Path], Any] = str) -> Any:
     """`value` as JSON. It may be made of:
 
     - JSON values, which includes dictionaries whose keys are text, and tuples;
     - versions of a workspace, for which `save` returns JSON;
-    - paths, but not the files there;
+    - paths, but not the files there, for which `locate` returns JSON;
     - dataclasses, such as an `Agent` or an `LLM`, by their fields;
     - checks, which means anything with a `judge` method, by their attributes. One whose class is not minicomb's own
       also counts as changed when the source of its class changes, or of one that this inherits from;
@@ -38,32 +38,32 @@ def encode(value: Any, save: Callable[[Version], Any]) -> Any:
     Compare two results as JSON text with sorted keys, because Python says that `1 == True`.
     """
     try:
-        return _encode(value, save, "value")
+        return _encode(value, save, locate, "value")
     except RecursionError:
         raise TypeError("minicomb cannot save a value that contains itself or is nested this deeply") from None
 
 
-def _encode(value: Any, save: Callable[[Version], Any], place: str) -> Any:
+def _encode(value: Any, save: Callable[[Version], Any], locate: Callable[[Path], Any], place: str) -> Any:
     kind = type(value)
     if value is None or kind in (bool, int, float, str):
         return value
     if kind in (list, tuple):
-        items = [_encode(item, save, f"{place}[{number}]") for number, item in enumerate(value)]
+        items = [_encode(item, save, locate, f"{place}[{number}]") for number, item in enumerate(value)]
         return items if kind is list else {"$tuple": items}
     if kind is dict:
         for key in value:
             if type(key) is not str:
                 raise TypeError(f"minicomb cannot save {place}, because its key {key!r} is not text")
-        encoded = {key: _encode(item, save, f"{place}[{key!r}]") for key, item in value.items()}
+        encoded = {key: _encode(item, save, locate, f"{place}[{key!r}]") for key, item in value.items()}
         return {"$dict": encoded} if any(key.startswith("$") for key in value) else encoded
     if kind is Version:
         return {"$version": save(value)}
     if kind is Workspace:
         raise TypeError(f"minicomb cannot save {place}, because a workspace can still change. Use its `version`.")
     if kind is type(Path()):
-        return {"$path": str(value)}
+        return {"$path": locate(value)}
     if kind is FunctionType:
-        held = {name: _encode(item, save, f"{place}: {name}") for name, item in _held_by(value).items()}
+        held = {name: _encode(item, save, locate, f"{place}: {name}") for name, item in _held_by(value).items()}
         return {**_encode_function(value, place), "holds": held}
     if _comes_back(kind):
         attributes = _attributes(value)
@@ -76,7 +76,7 @@ def _encode(value: Any, save: Callable[[Version], Any], place: str) -> Any:
         encoded = {
             name: _encode_function(item, f"{place}.{name}")
             if type(item) is FunctionType and _is_check(kind) and _is_ours(kind)
-            else _encode(item, save, f"{place}.{name}")
+            else _encode(item, save, locate, f"{place}.{name}")
             for name, item in attributes.items()
         }
         return {"$object": _name_of(kind), "shape": _shape(kind), "attributes": encoded}
@@ -110,8 +110,9 @@ def _held_by(function: FunctionType) -> dict[str, Any]:
     return held
 
 
-def decode(encoded: Any, load: Callable[[Any], Version]) -> Any:
-    """The value that `encode` got. `load` returns the version for which `save` returned this JSON.
+def decode(encoded: Any, load: Callable[[Any], Version], find: Callable[[Any], Path] = Path) -> Any:
+    """The value that `encode` got. `load` and `find` return the version and the path for which
+    `save` and `locate` returned this JSON.
 
     Fields and attributes are set without calling `__init__`. An object that was in the value twice comes back as two.
 
@@ -120,13 +121,13 @@ def decode(encoded: Any, load: Callable[[Any], Version]) -> Any:
     """
     match encoded:
         case list():
-            return [decode(item, load) for item in encoded]
+            return [decode(item, load, find) for item in encoded]
         case {"$tuple": items}:
-            return tuple(decode(items, load))
+            return tuple(decode(items, load, find))
         case {"$version": saved}:
             return load(saved)
         case {"$path": path}:
-            return Path(path)
+            return find(path)
         case {"$function": name}:
             # Under the function's name is what its decorator made of it, such as a `Check`.
             return _find(name, inspect.isfunction)
@@ -136,12 +137,12 @@ def decode(encoded: Any, load: Callable[[Any], Version]) -> Any:
                 raise LookupError(f"{name} has changed")
             value = object.__new__(kind)
             for attribute, item in attributes.items():
-                object.__setattr__(value, attribute, decode(item, load))  # The class may be frozen.
+                object.__setattr__(value, attribute, decode(item, load, find))  # The class may be frozen.
             return value
         case {"$dict": items}:
-            return {key: decode(item, load) for key, item in items.items()}
+            return {key: decode(item, load, find) for key, item in items.items()}
         case dict():
-            return {key: decode(item, load) for key, item in encoded.items()}
+            return {key: decode(item, load, find) for key, item in encoded.items()}
     return encoded
 
 
@@ -152,10 +153,12 @@ def versions_in(value: Any) -> list[Version]:
     return found
 
 
-def encode_rejection(rejection: Reject, save: Callable[[Version], Any]) -> tuple[str, Any]:
+def encode_rejection(
+    rejection: Reject, save: Callable[[Version], Any], locate: Callable[[Path], Any]
+) -> tuple[str, Any]:
     """The name of its class, and its attributes as JSON. Raise `TypeError` for one that minicomb cannot save, or could
     not read back, as when its class was defined in a function."""
-    kind, attributes = _name_of(type(rejection)), encode(vars(rejection), save)
+    kind, attributes = _name_of(type(rejection)), encode(vars(rejection), save, locate)
     try:
         if _find(kind, _is_rejection) is not type(rejection):
             raise LookupError(f"{kind} is another class")
@@ -164,12 +167,12 @@ def encode_rejection(rejection: Reject, save: Callable[[Version], Any]) -> tuple
     return kind, attributes
 
 
-def decode_rejection(name: str, attributes: Any, load: Callable[[Any], Version]) -> Reject:
+def decode_rejection(name: str, attributes: Any, load: Callable[[Any], Version], find: Callable[[Any], Path]) -> Reject:
     """What `encode_rejection` got. Raise `LookupError` as `decode` does."""
     kind = _find(name, _is_rejection)
     # Without `__init__`, because a pipeline's own class may take any arguments.
     rejection = kind.__new__(kind)
-    vars(rejection).update(decode(attributes, load))
+    vars(rejection).update(decode(attributes, load, find))
     rejection.args = (rejection.reason,)
     return rejection
 
@@ -186,6 +189,11 @@ def source_of(function: Callable[..., Any]) -> str:
     if id(code) not in _sources:
         _sources[id(code)] = code, inspect.getsource(code) + _place_in_line(code)
     return _sources[id(code)][1]
+
+
+def sources_of(kind: type) -> list[str]:
+    """The source of a class and of those that it inherits from."""
+    return [source_of(kind), *(_source_or_name(base) for base in kind.__mro__[1:])]
 
 
 def _place_in_line(code: Any) -> str:
@@ -233,7 +241,7 @@ def _comes_back(kind: Any) -> bool:
 def _shape(kind: type) -> list[str] | None:
     """What must stay the same about a class for a saved object to fit it."""
     if _is_check(kind) and not _is_ours(kind):
-        return [source_of(kind), *(_source_or_name(base) for base in kind.__mro__[1:])]
+        return sources_of(kind)
     return sorted(field.name for field in fields(kind)) if is_dataclass(kind) else None
 
 

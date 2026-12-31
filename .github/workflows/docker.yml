@@ -6,24 +6,17 @@ name: Docker
 on:
   push:
     branches: [main]
+    # Whole items run in these tests, so nearly every part of minicomb matters to them.
     paths: &paths
       - .github/workflows/docker.yml
-      - src/minicomb/archive.py
-      - src/minicomb/errors.py
-      - src/minicomb/pipeline/harness.py
-      - src/minicomb/plugins/endpoint.py
-      - src/minicomb/plugins/harnesses/**
-      - src/minicomb/plugins/sandboxes/docker.py
-      - src/minicomb/protocols.py
-      - src/minicomb/providers.py
-      - src/minicomb/settings.py
-      - src/minicomb/waiting.py
-      - tests/live/conftest.py
-      - tests/live/needs.py
-      - tests/live/scripted_model.py
-      - tests/live/test_docker.py
-      - tests/live/test_harness.py
-      - tests/live/test_sandbox.py
+      - src/minicomb/**
+      - "!src/minicomb/cli/**"
+      - src/minicomb/cli/commands.py
+      - "!src/minicomb/components/**"
+      - tests/conftest.py
+      - tests/live/**
+      - tests/support/**
+      - pyproject.toml
       - uv.lock
   # Not `pull_request_target`, because this runs the code of the pull request.
   pull_request:
@@ -44,20 +37,87 @@ env:
   UV_PYTHON: "3.12"
 
 jobs:
-  docker-live:
+  # With the oldest Docker that is supported and the newest. In a pull request, each test runs on one of them. After the
+  # merge and for a release, all tests run on both.
+  docker:
+    strategy:
+      fail-fast: false  # So that one run shows all failures.
+      matrix:
+        include:
+          - { docker: 26.1.4, part: 1/6, of-all: 1/3 }
+          - { docker: 26.1.4, part: 2/6, of-all: 2/3 }
+          - { docker: 26.1.4, part: 3/6, of-all: 3/3 }
+          - { docker: 29.10.2, part: 4/6, of-all: 1/3 }
+          - { docker: 29.10.2, part: 5/6, of-all: 2/3 }
+          - { docker: 29.10.2, part: 6/6, of-all: 3/3 }
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      MINICOMB_SECONDS: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - &uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
-      - run: uv sync --locked
-      # Without a running Docker, the tests would be skipped and the job would pass.
-      - run: docker version
-      - name: Allow the boxes in which the tests run
+      - &docker
+        name: Start this version of Docker instead of the one of the runner
+        # As https://docs.docker.com/engine/install/binaries/ says. docker/setup-docker-action takes 13 seconds longer.
+        shell: bash  # With `pipefail`.
+        run: |
+          sudo systemctl stop docker.socket docker containerd
+          curl -fsSL --proto "=https" --retry 5 "https://download.docker.com/linux/static/stable/x86_64/docker-$VERSION.tgz" |
+            sudo tar -xzC /opt
+          echo /opt/docker >> "$GITHUB_PATH"
+          sudo PATH="/opt/docker:$PATH" nohup dockerd --group docker --data-root /mnt/docker > dockerd.log 2>&1 &
+          timeout 30 bash -c 'until /opt/docker/docker info > /dev/null 2>&1; do sleep 0.1; done' ||
+            { cat dockerd.log; exit 1; }
+        env:
+          VERSION: ${{ matrix.docker }}
+      - &sync
+        run: uv sync --locked
+      - &boxes
+        name: Allow the boxes in which the tests run
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: uv run pytest tests/live/test_sandbox.py tests/live/test_docker.py tests/live/test_harness.py -k docker -v
+      - &version
+        name: Check that this is the version of Docker
+        run: test "$(docker version -f '{{.Client.Version}} {{.Server.Version}}')" = "$VERSION $VERSION"
+        env:
+          VERSION: ${{ matrix.docker }}
+      - run: >
+          uv run pytest -n 4 --durations 10 -k docker -m "not alone"
+          --part ${{ github.event_name == 'pull_request' && matrix.part || matrix.of-all }}
+          tests/live/test_history.py tests/live/test_fetch.py tests/live/test_docker.py tests/live/test_sandbox.py
+
+  docker-alone:
+    strategy:
+      fail-fast: false
+      matrix:
+        docker: [26.1.4, 29.10.2]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *uv
+      - *docker
+      - *sync
+      - *boxes
+      - *version
+      - run: >
+          uv run pytest --durations 10 -k docker -m alone
+          tests/live/test_history.py tests/live/test_fetch.py tests/live/test_docker.py tests/live/test_sandbox.py
+
+  # The programs of the harnesses don't depend on the version of Docker, so these run only with the one of the runner.
+  docker-harnesses:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *uv
+      - *sync
+      - *boxes
+      - run: uv run pytest -n 8 --durations 10 -k docker tests/live/test_harness.py  # They mostly wait.

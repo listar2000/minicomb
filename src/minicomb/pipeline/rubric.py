@@ -65,6 +65,16 @@ class Rubric:
     An LLM gets the files in its message, so they must be text and at most 256 KiB in all. Otherwise the item fails, and
     the reason names the file that does not fit. `sees` are patterns for the only files that the judge gets, and one
     that covers nothing is a problem.
+
+    ```python
+    quality = Rubric(
+        LLM("editor"),
+        {"clear": "A newcomer can follow page.md.", "complete": "page.md covers every topic in outline.json."},
+        points=5,
+        minimum_each=3,
+        sees=["page.md", "outline.json"],
+    )
+    ```
     """
 
     name: str
@@ -110,10 +120,12 @@ class Rubric:
 
     @property
     def sees(self) -> Patterns:
+        """The patterns for the only files that the judge gets."""
         return below(self._folder, self._sees)
 
     async def judge(self, ws: Workspace) -> CheckResult:
-        """Minicomb passes a workspace that holds only what this `sees`, so the judge can find nothing else."""
+        """Ask the judge. Minicomb calls this, with a workspace that holds only what the rubric `sees`, and a pipeline
+        uses `verify`."""
         given = ws.at(self._folder)
         try:
             missing = await self._missing(given)
@@ -133,6 +145,7 @@ class Rubric:
         return self._failed(problems, scores, reasons, self._note(scores, reasons))
 
     def at(self, folder: str) -> Rubric:
+        """The same rubric for a subfolder. Each of its problems begins with the folder."""
         moved = copy.copy(self)
         moved._folder = str(PurePosixPath(folder, self._folder))
         return moved

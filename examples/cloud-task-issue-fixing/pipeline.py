@@ -38,7 +38,7 @@ WORK = ["task/", "notes/", "workbench/**"]
 """What the author makes and the steward revises. The checks say which files have to be in it."""
 
 
-@step(writes=["task/", "notes/", "history/", "record.json"])
+@step(input="./", writes=["task/", "notes/", "history/", "record.json"])
 async def issue_fixing(
     ws: Workspace,
     solver_model: str,

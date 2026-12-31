@@ -17,21 +17,22 @@ model = "vercel:google/gemini-4-neon"
 options = { defaultThinkingLevel = "medium" }
 
 [agent.solver]  # an agent of Harbor, which tries the finished task
+service = "harbor"
 harness = "pi"
 model = "vercel:deepseek/deepseek-v4.1-flash-1214"
 reply_timeout_s = 3600
 options = { version = "1.11.0", model_api = "openai-completions", reasoning_effort = "high", context_window = 1048576, max_output_tokens = 131072 }
 
 [agent.attacker]  # the same, but it looks for a leak
+service = "harbor"
 harness = "pi"
 model = "vercel:deepseek/deepseek-v4.1-flash-1214"
 reply_timeout_s = 1800
 options = { version = "1.11.0", model_api = "openai-completions", reasoning_effort = "high", context_window = 1048576, max_output_tokens = 131072 }
 
-[trials]
-use = "harbor"
+[service.harbor]
 pass_env = ["SAIL_API_KEY"]
 
-[trials.options]
+[service.harbor.options]
 environment = { type = "sail" }
 retry = { max_retries = 2, min_wait_sec = 10 }

@@ -33,11 +33,12 @@ You need a Bedrock key, and Docker with at least 4 CPUs, 8 GB of memory and 30 G
 
 ```sh
 export AWS_BEARER_TOKEN_BEDROCK=...
-minicomb run pipeline.py:issue_fixing inputs/ --out runs/first
-minicomb show runs/first
+minicomb run pipeline.py:issue_fixing inputs/*/
+minicomb show
+minicomb export --to tasks
 ```
 
-The result is in `runs/first/results/<item>/`: the task in `task/`, and how it ended in `record.json`. A run with one round took us 15 minutes and about $1, and one with three rounds 41 minutes and about $2.50.
+`tasks/` then has a folder for each item: the task in `task/`, and how it ended in `record.json`. A run with one round took us 15 minutes and about $1, and one with three rounds 41 minutes and about $2.50.
 
 ## Source
 

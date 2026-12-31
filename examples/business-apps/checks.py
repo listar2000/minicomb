@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 from minicomb import check
+from minicomb.components import pack
 
 HERE = Path(__file__).parent
 MOST_SHOWN = 20
@@ -101,15 +102,13 @@ def scripts_run(ws):
 
 
 @check(writes="task/")
-def packaged(ws):
-    """It judges nothing. It puts the Harbor task together in task/, for the checks after it to try out."""
-    ws.copy(HERE / "task", "task")
-    ws.copy("app", "task/environment/app")
-    ws.copy("solution", "task/solution")
-    ws.copy("tests/verify.py", "task/tests/verify.py")
-    about = ws.json("about.json") | {"request": ws.read("request.md").strip()}
-    for file in ("task/task.toml", "task/instruction.md"):
-        text = ws.read(file)
-        for name, value in about.items():
-            text = text.replace(f"{{{name}}}", value)
-        ws.write(file, text)
+async def packaged(ws):
+    """Put the Harbor task together in task/, for the checks after this one to try out."""
+    about = await ws.json("about.json")
+    await pack(
+        ws,
+        HERE / "task",
+        "task",
+        fill={**about, "request": (await ws.read("request.md")).strip()},
+        files={"environment/app": "app", "solution": "solution", "tests/verify.py": "tests/verify.py"},
+    )

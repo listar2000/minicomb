@@ -16,17 +16,18 @@ from contextlib import contextmanager
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from typing import Any, NoReturn, Protocol
+from typing import Any, NoReturn
 
 from minicomb.engine import trees
-from minicomb.engine.history import Bring, Change, Copy, Reading, Remove, View, Views, ViewSpec, Write
+from minicomb.engine.delivery import delivery
+from minicomb.engine.history import Bring, Change, Copy, Reading, Remove, View, ViewSpec, Write
+from minicomb.engine.layers import Layers
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.store import Store, copy_file
 from minicomb.engine.trees import CommitId, Committed, File, Tree, new_id
-from minicomb.errors import FileProblem, SandboxEnded, SaveGone, TransientError
+from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SaveGone, TransientError
 from minicomb.folders import copy_folder, files_and_links, new_folder
-from minicomb.patterns import Patterns
-from minicomb.protocols import SandboxProvider, SandboxSpec
+from minicomb.patterns import Patterns, covers
 from minicomb.waiting import Repeat, in_thread, to_the_end
 
 _SMALL = 64_000
@@ -35,26 +36,13 @@ _SMALL = 64_000
 _MOST_NEIGHBOURS = 200
 
 
-class Kind(Protocol):
-    def __call__(
-        self,
-        home: Home,
-        *,
-        provider: SandboxProvider,
-        spec: Callable[[str], SandboxSpec],
-        saved: str | None,
-        on_machine: Callable[[str, bool], None],
-        on_saved: Callable[[str, float], None],
-    ) -> Views: ...
-
-
 class _Ended(Exception):
     """A sandbox has ended, so nothing is to be repeated in it."""
 
 
 class Home:
-    """What both kinds of views share: the store of the item on this computer, and what happens when a sandbox is
-    lost."""
+    """What the history and its views share: the store of the item on this computer, and what happens when the machine
+    is lost."""
 
     def __init__(
         self,
@@ -213,7 +201,6 @@ class History:
 
     def __init__(
         self,
-        kind: Kind,
         *,
         folder: Path,
         secrets: Secrets,
@@ -228,12 +215,13 @@ class History:
         self._first = folder / "first"
         self._run = new_id()
         self._bringing = asyncio.Lock()
-        self._views = kind(self._home, **others)
+        self._views = Layers(self._home, **others)
 
-    async def begin(self, files: Path | None, id: CommitId) -> CommitId:
-        """The first commit, with what is in `files`, or empty. An item that goes on gets the one it had if it began
-        with the same files, and `id` is not used."""
-        return await self._home.do(in_thread(self._begin, files, id))
+    async def begin(self, files: Path | None, id: CommitId, place: str = ".", *, may_differ: bool = True) -> CommitId:
+        """The first commit, with the file or the folder `files` at `place`, or empty. An item that goes on gets the one
+        it had if it began with the same files there, and `id` is not used. If they are others, it gets a new one, or
+        unless they `may_differ`, this raises `MinicombError` and changes nothing."""
+        return await self._home.do(in_thread(self._begin, files, id, place, may_differ))
 
     async def has(self, commits: Sequence[CommitId]) -> Sequence[bool]:
         """Which of these commits are there, for an item that goes on."""
@@ -273,10 +261,22 @@ class History:
         """Put the files of `folder` that `patterns` cover into the empty local folder `to`. What this computer has
         already does not travel again. A link that leads out of `folder` is left out, because Python would follow it on
         this computer."""
+        await self._fetch(lambda: {f.name: f for f in trees.fetched(self._store.tree(at), patterns, folder)}, to)
 
+    async def deliver(self, at: CommitId, patterns: Patterns, to: Path) -> None:
+        """Put what `patterns` deliver into the empty local folder `to`, as `delivery` says. No link leads out of it.
+        Raise `FileProblem` when a new name or link has a key in it."""
+
+        def chosen() -> Tree:
+            files = delivery(self._store.tree(at), patterns)
+            self._check([*files, *(file.link for file in files.values() if file.link)])
+            return files
+
+        await self._fetch(chosen, to)
+
+    async def _fetch(self, choose: Callable[[], Tree], to: Path) -> None:
         async def fetch() -> None:
-            tree = await in_thread(self._store.tree, at)
-            files = {file.name: file for file in await in_thread(trees.fetched, tree, patterns, folder)}
+            files = await in_thread(choose)
             await self._bring(files.values())
             await in_thread(partial(self._home.lay_out, files, to, is_read_only=False))
 
@@ -312,8 +312,22 @@ class History:
         `end`, or would be where another one needs a folder."""
         return await self._home.do(in_thread(self._land, onto, base, end, id, only, folder))
 
+    async def shows_same(self, one: CommitId, other: CommitId, spec: ViewSpec) -> bool:
+        """Whether a view shows the same of two commits, except for what the checks wrote. That may differ each time
+        that they run, such as in how long they took."""
+
+        def is_same() -> bool:
+            shown = [
+                trees.shown_by(trees.inside(self._store.tree(at), spec.folder), spec.sees, spec.writes, spec.evidence)
+                for at in (one, other)
+            ]
+            written = [some for some in spec.evidence if some is not None]
+            return all(any(covers(some, name) for some in written) for name in trees.difference(*shown))
+
+        return await self._home.do(in_thread(is_same))
+
     async def open(self, at: CommitId, spec: ViewSpec) -> View:
-        """A new view of a commit."""
+        """A new view of a commit, or the one with the same name that came with a save."""
 
         async def open() -> View:
             tree = await in_thread(self._store.tree, at)
@@ -334,7 +348,7 @@ class History:
         self._store.close()
 
     @property
-    def views(self) -> Views:
+    def views(self) -> Layers:
         """For the tests."""
         return self._views
 
@@ -375,22 +389,32 @@ class History:
         if missing := await in_thread(self._home.missing, files):
             await self._views.bring(missing)
 
-    def _begin(self, files: Path | None, id: CommitId) -> CommitId:
-        new = self._take_in(files and files.resolve())  # So its contents are here in any case.
-        if self._first.exists() and self._store.tree(before := self._first.read_text()) == new:
-            return before
+    def _begin(self, files: Path | None, id: CommitId, place: str, may_differ: bool) -> CommitId:
+        new: dict[str, File] = {}
+        if files:
+            taken = self._take_in(files.resolve())  # So its contents are here in any case.
+            trees.put(new, place, taken if files.is_dir() else taken["file"])
+            self._check(new)  # The place has a name too.
+        if self._first.exists():
+            if self._store.tree(before := self._first.read_text()) == new:
+                return before
+            if not may_differ:
+                raise MinicombError(
+                    f"{files} or `input=` in the pipeline has changed since the item started; undo that, or start a "
+                    "new run"
+                )
         self._store.make(id, None, new)
         with self._store.work() as work:
             (work / "first").write_text(id)
             (work / "first").replace(self._first)
         return id
 
-    def _take_in(self, source: Path | None) -> dict[str, File]:
+    def _take_in(self, source: Path) -> dict[str, File]:
         """What is in a folder now, or this file as `file`."""
         with aside() as copy:  # Somebody may change it at any time.
-            if source and source.is_dir() and not source.is_symlink():
+            if source.is_dir() and not source.is_symlink():
                 copy_folder(source, copy)
-            elif source:
+            else:
                 shutil.copy2(source, copy / "file", follow_symlinks=False)
             files = self._store.take_in(copy, self._home.secrets)
         self._check(files)

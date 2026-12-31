@@ -1,23 +1,23 @@
 The request, the database and the query below make a task for data analysts, who write a query of their own. A script runs their query and compares its rows with those of the right query. With so few rows, a wrong query can return the right rows by luck, so it is also run on a second copy of the database, which the analysts never see. Write that second copy so that it finds out each mistake that a hasty analyst could make.
 
 The request:
-{request}
+$request
 
 What the analysts are told about the result:
-{deliverable}
+$deliverable
 
 The first copy of the database:
-{database}
+$database
 
 The right query:
-{query}
+$query
 
 Give two things.
 
 `wrong_queries`: three to six queries, each of which misses one rule of the right query and is right otherwise. Each has a `mistake` that names the rule in a few words, returns the same columns, and runs without an error. Go through the right query and what the analysts are told, and take the rules that are easiest to miss:
 
-* The first query takes the odd values as they stand: {data_quality_concept}.
-* The second misses what the request only implies: {knowledge_concept}.
+* The first query takes the odd values as they stand: $data_quality_concept.
+* The second misses what the request only implies: $knowledge_concept.
 * Then each decision under `settled`, and what the request says in passing: that a chain goes on at any depth (the wrong query stops after two levels), what decides between equals (it leaves that out), how many rows are wanted, or that one person can have several rows (it keeps one).
 
 Do not list a mistake that contradicts the plain words of the request, because nobody makes it. A query that reads the request in another defensible way is not wrong, so do not list one either.

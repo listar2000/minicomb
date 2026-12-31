@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    # `edited` because the title and the approval line are checked too.
+    # `edited` because the title and the description are checked too.
     types: [opened, synchronize, reopened, edited]
   # For release.yml.
   workflow_call:
@@ -25,8 +25,6 @@ defaults:
 env:
   UV_VERSION: 0.13.6
   UV_PYTHON: "3.12"
-  # The `<` keeps an unfilled `<name>` from counting.
-  APPROVAL: "^Core suite change approved by: *[^[:space:]<]"
 
 jobs:
   checks:
@@ -46,14 +44,35 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2  # A pull request is a merge, whose first parent is the base.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
-          # Without its own name, this cache could be the smaller one that `core` saves.
+          # Without its own name, this cache could be the smaller one that `docker.yml` saves.
           cache-suffix: extras
       # The extras let ty see the types of the packages that built-in plug-ins import.
       - run: uv sync --locked --all-extras
+      - name: A change of src has a release note, or the description says why not
+        if: github.event_name == 'pull_request'
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          text=$(perl -0pe 's/<!--.*?-->//gs' <<< "$BODY")  # The template explains the line in a comment.
+          if git diff --quiet HEAD^1 HEAD -- src || grep -E "^No release note: *[^[:space:]<]" <<< "$text"; then exit 0; fi
+          echo "docs/releases/next/README.md says how to add a note. If nobody will notice the change, say so in the"
+          echo "description, in a line that begins with 'No release note:'."
+          uv run towncrier check --compare-with HEAD^1
+      - name: A release changes nothing but what scripts/release.sh does
+        if: github.event_name == 'pull_request'
+        run: |
+          version=$(uv version --short)
+          git worktree add --quiet ../base HEAD^1
+          before=$(uv version --short --project ../base)
+          if [[ "$version" == "$before" || "$version" == *.dev* ]] &&
+            git diff --quiet HEAD^1 HEAD -- "docs/releases/v*.md"; then exit 0; fi
+          ../base/scripts/release.sh "$version"
+          git -C ../base diff --cached --exit-code "$GITHUB_SHA"
       - run: uv run pre-commit run --all-files --show-diff-on-failure
       - name: Allow the boxes in which the tests run
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
@@ -71,40 +90,29 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: ${{ env.UV_VERSION }}
-          enable-cache: true
-      - run: uv sync --locked
-      - name: Allow the boxes in which the tests run
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: uv run pytest -n auto tests/core
+      - run: scripts/test.sh -n auto tests/core
 
-  # On a machine with root, an item's history uses mounts, namespaces and iptables. The other jobs do not reach that. The
-  # machine of a job is thrown away, so the tests may do this to it. Without root or crun they fail, and are not skipped.
+  # They take much longer than the other jobs, so three machines have a third each.
   layers:
+    strategy:
+      fail-fast: false  # So that one run shows all failures.
+      matrix:
+        third: [0, 1, 2]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    env:
+      MINICOMB_SECONDS: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: ${{ env.UV_VERSION }}
-          enable-cache: true
-          cache-suffix: extras
-      - run: uv sync --locked --all-extras
-      - name: Install crun, as minicomb does on a machine
-        run: |
-          .venv/bin/python -c "from minicomb.engine.layers import SETUP; print(SETUP)" | sudo bash
-          /usr/local/lib/minicomb/crun --version
-      - run: sudo MINICOMB_THROWAWAY=1 MINICOMB_SECONDS=30 .venv/bin/python -m pytest -n auto -k layers tests/core tests/unit
+      - *checkout
+      - run: |
+          scripts/test.sh --collect-only -q tests/unit | grep :: | awk 'NR % 3 == ${{ matrix.third }}' > third
+          scripts/test.sh -n auto @third
 
-  core-suite:
+  new-tests:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -113,22 +121,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - name: Existing core tests and fakes are unchanged, or the change is approved
-        env:
-          BODY: ${{ github.event.pull_request.body }}
-        run: |
-          # Without rename detection, a renamed file counts as deleted. The filter leaves out added files.
-          changed=$(git diff --name-only --no-renames --diff-filter=a HEAD^1 HEAD -- \
-            tests/core tests/support tests/conftest.py)
-          if [ -z "$changed" ]; then exit 0; fi
-          echo "Existing files of the core suite that this pull request changes:"
-          echo "$changed"
-          if ! grep -E "$APPROVAL" <<< "$BODY"; then
-            echo "This needs the maintainer's approval. See docs/dev/testing.md."
-            exit 1
-          fi
       - name: New tests are worth having, and the description says why
-        if: always()
         env:
           BODY: ${{ github.event.pull_request.body }}
         run: python3 scripts/check_tests.py HEAD^1

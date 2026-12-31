@@ -1,7 +1,6 @@
 """What the docs promise about themselves."""
 
 import json
-import os
 import re
 import sys
 from dataclasses import replace
@@ -13,6 +12,7 @@ from typing import Any
 import pytest
 
 from minicomb import Agent, MinicombError, TransientError, step
+from minicomb.cli.api_page import reference
 from minicomb.engine.runner import load_pipeline
 from minicomb.protocols import Completion, CompletionRequest, Message, Usage
 from minicomb.settings import AgentSettings, RunSettings, SandboxSettings, load_plugin, load_settings
@@ -46,10 +46,22 @@ def test_every_link_to_a_file_or_a_heading_leads_somewhere():
     for page in [*ROOT.glob("*.md"), *DOCS.rglob("*.md"), *(ROOT / "examples").rglob("*.md")]:
         for link in re.findall(r"\]\((?!https?:)([^)\s]+)\)", page.read_text()):
             file, _, heading = link.partition("#")
-            target = page.parent / file if file else page
-            if not target.exists() or (heading and heading not in headings(target)):
+            target = (ROOT / file[1:] if file.startswith("/") else page.parent / file) if file else page
+            moves = page.name.startswith("+") and not file.startswith("/")  # A release note ends up on another page.
+            if moves or not target.exists() or (heading and heading not in headings(target)):
                 broken.append(f"{page.relative_to(ROOT)}: {link}")
     assert not broken
+
+
+def test_every_public_name_says_what_it_is_for():
+    found = [each for entries in reference().values() for entry in entries for each in (entry, *entry.parts)]
+    assert [each.name for each in found if (each.module or each.short) and not each.text] == []
+
+
+def test_the_next_release_can_use_every_note():
+    notes = [file for file in (DOCS / "releases/next").iterdir() if file.name != "README.md"]
+    named = re.compile(r"\+[a-z0-9-]+\.(breaks|new|fixed)\.md")
+    assert [file.name for file in notes if not named.fullmatch(file.name) or not file.read_text().strip()] == []
 
 
 def test_the_page_of_examples_lists_them_all():
@@ -145,20 +157,19 @@ print("Saved.")
 
 async def test_the_harness_in_the_guide_works(world, save_example, tmp_path, monkeypatch):
     save_example("harnesses/custom.md")
-    (tmp_path / "mini").write_text(MINI)
-    (tmp_path / "mini").chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
-    world.agent("writer", harness="my_plugins:MiniSweAgent", options={"effort": "low"})
+    path = {"PATH": "/workspace/bin:/usr/bin:/bin"}
+    world.agent("writer", harness="my_plugins:MiniSweAgent", options={"effort": "low"}, env=path)
 
     @step
     async def pipeline(ws):
+        await ws.run("chmod +x bin/mini", writes="bin/")
         session = Agent("writer").session(ws)
         return [await session.say("Swim."), await session.say("Then rest.")]
 
-    item = await world.run_one(pipeline)
+    item = await world.run_one(pipeline, {"bin/mini": MINI})
 
     assert item.value == ["I wrote it."] * 2, item.reason
-    assert item.files == {"plan.md": "Swim.\nThen rest."}
+    assert item.files["plan.md"] == "Swim.\nThen rest."
     assert (world.state.tokens, world.state.cost_usd) == (68, 1.0)
 
 

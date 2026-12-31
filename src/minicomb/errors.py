@@ -12,14 +12,26 @@ if TYPE_CHECKING:
 
 
 class MinicombError(Exception):
-    """The base of every error minicomb raises. One that escapes a pipeline makes the item `failed`."""
+    """The base of every error minicomb raises. One that escapes a pipeline makes the item `failed`, unless it is a
+    `Reject`."""
 
 
 class Reject(MinicombError):
     """Give this item up: its content is not good enough. One that escapes a pipeline makes the item `rejected`.
 
     `problems` are the problems still open, if checks found any. A text is one problem. `version` has the files of the
-    last attempt when a loop ran out of attempts, so a pipeline can catch the rejection and keep some of the work.
+    last attempt when a loop ran out of attempts, so a pipeline can catch the rejection and keep some of the work. A
+    check, or your own code, can give one too. Otherwise it is None. This one keeps the draft:
+
+    ```python
+    try:
+        await writer.work(ws, "Write draft.md.", writes="draft.md", until=[quality])
+    except Reject as rejection:
+        last = rejection.version
+        if last is None or not await last.exists("draft.md"):
+            raise
+        await ws.copy("draft.md", of=last)
+    ```
     """
 
     def __init__(self, reason: str, *, problems: Sequence[str] = (), version: Version | None = None) -> None:
@@ -34,7 +46,7 @@ class FileProblem(Reject):
     """A workspace file is missing or unreadable, a Dockerfile in it does not build, or a sandbox lacks a folder to
     download.
 
-    Inside a check it counts as a problem the check found.
+    Inside a check it counts as a problem the check found. In a step it rejects the item, as any `Reject` does.
     """
 
 

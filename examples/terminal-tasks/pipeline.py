@@ -18,6 +18,7 @@ from checks import (
 )
 
 from minicomb import Agent, Reject, Version, Work, Workspace, step, verify
+from minicomb.components import prompts
 from minicomb.harbor import noop_fails, oracle_passes, solve, valid
 
 HERE = Path(__file__).parent
@@ -34,8 +35,10 @@ author = Agent("author")
 solver = Agent("solver")
 investigator = Agent("investigator")
 
+prompt = prompts(HERE / "prompts")
 
-@step(writes=["task/", "variants/", "difficulty.json"])
+
+@step(input="./", writes=["task/", "variants/", "difficulty.json"])
 async def terminal_task(ws: Workspace, tries: int = 4, rounds: int = 2) -> dict:
     if missing := unfit(await annotate(ws)):
         raise Reject(f"annotation: {'; '.join(missing)}")
@@ -148,10 +151,6 @@ async def harden(ws: Workspace, trials: Version, remarks: str) -> None:
     """Every solver got through, so have the author make the specification harder. Then all is built again from it."""
     until = [is_rewritten.bind(before=await ws.read("spec.md"))]
     await author.work(ws, prompt("harden") + remarks, writes="spec.md", until=until, reading={"trials": trials})
-
-
-def prompt(name: str) -> str:
-    return (HERE / "prompts" / f"{name}.md").read_text()
 
 
 def source(thread: dict) -> str:

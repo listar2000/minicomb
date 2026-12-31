@@ -7,13 +7,27 @@ gets no arguments, because an agent's `options` are for the program that it runs
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, runtime_checkable
 
-if TYPE_CHECKING:
-    from minicomb.settings import AgentSettings
+__all__ = [
+    "MEMORY",
+    "READING",
+    "WORKSPACE",
+    "Completion",
+    "CompletionRequest",
+    "Endpoint",
+    "ExecResult",
+    "Harness",
+    "Message",
+    "ReplyEvent",
+    "Sandbox",
+    "SandboxProvider",
+    "SandboxSpec",
+    "Usage",
+]
 
 WORKSPACE = "/workspace"
 """Where an agent's sandbox holds the workspace. It is the agent's working folder."""
@@ -66,13 +80,21 @@ class SandboxSpec:
     lifetime_s: float = 6 * 3600
     """The provider stops the sandbox after this long, even if minicomb has died."""
     saved: str | None = None
-    """What `Sandbox.save` returned, to start with the folder that it saved. Only for a provider that has `saves`. The
-    provider may then keep the image, size and network of the sandbox that was saved. Raise `SaveGone` when there is no
-    such save."""
+    """What `Sandbox.save` returned, to start with the folder that it saved. The provider may then keep the image,
+    size and network of the sandbox that was saved. Raise `SaveGone` when there is no such save."""
+    kept: str | None = None
+    """The folder that `Sandbox.save` will be called with. Only the machine of an item has one, on which all its
+    agents work. So there, root has to be able to do all that root may do on a Linux machine, such as mount file systems
+    and make networks and control groups. A sandbox with only `saved` is to read the save, maybe while the machine that
+    made it still runs."""
+    privileged: bool = False
+    """Whether an agent in it is to have all rights on it, so that Docker works there. Only given to `check`."""
 
 
 @dataclass(frozen=True)
 class ExecResult:
+    """How a command ended."""
+
     exit_code: int
     stdout: str
     stderr: str
@@ -105,8 +127,8 @@ class Sandbox(Protocol):
 
         A nonzero exit is a result, not an error. On timeout the command is killed and the exit code is 124. When the
         call is cancelled, the command is killed too. In both cases, everything else that runs in the sandbox may end
-        with it. `on_output` receives standard output as it arrives. Secrets belong in `env` or `stdin`, never in
-        `command`.
+        with it, but not in one with `SandboxSpec.kept`. `on_output` receives standard output as it arrives. Secrets
+        belong in `env` or `stdin`, never in `command`.
 
         The call returns soon after the command itself has ended, even if a process that it left in the background
         holds the output open. That process goes on running, but what it still prints may be lost, and printing may end
@@ -117,7 +139,8 @@ class Sandbox(Protocol):
         ...
 
     async def upload(self, source: Path, target: str) -> None:
-        """Make the sandbox folder `target` equal the local folder `source`, removing files `source` lacks."""
+        """Make the sandbox folder `target` equal the local folder `source`, removing files `source` lacks. File
+        modes and links are kept."""
         ...
 
     async def download(self, source: str, target: Path) -> None:
@@ -129,13 +152,8 @@ class Sandbox(Protocol):
 
     async def save(self, folder: str, keep_s: float) -> str:
         """Keep a copy of a folder at the provider for this long, and return what `SandboxSpec.saved` takes. Commands go
-        on running meanwhile. A file that did not change since `sync` is whole in the copy. Only called when the
-        provider has `saves`."""
-        ...
-
-    async def restart(self) -> None:
-        """End everything that runs in the sandbox, and keep its files. Its `lifetime_s` may start again. Only called
-        when the provider has no `mounts`."""
+        on running meanwhile. A file that did not change since `sync` is whole in the copy. If a save is no copy, but
+        the disk with which the sandbox goes on working, the provider has `saves_in_place = True`."""
         ...
 
     async def stop(self) -> None:
@@ -146,12 +164,6 @@ class Sandbox(Protocol):
 @runtime_checkable
 class SandboxProvider(Protocol):
     """A platform that creates sandboxes, such as Docker or Modal."""
-
-    mounts: bool
-    """Whether root in its sandboxes may do all that root may do on a Linux machine, such as mount file systems and make
-    networks and control groups. Then one sandbox can hold all views of an item."""
-    saves: bool
-    """Whether it has `Sandbox.save`. Otherwise an item starts again from nothing when its sandbox is lost."""
 
     async def create(self, spec: SandboxSpec) -> Sandbox:
         """Start a sandbox.
@@ -184,6 +196,8 @@ class Message:
 
 @dataclass(frozen=True)
 class CompletionRequest:
+    """What an endpoint is asked: the messages of a session, of which the last one wants a reply."""
+
     model: str
     messages: tuple[Message, ...]
     schema: Mapping[str, Any] | None = None
@@ -194,6 +208,8 @@ class CompletionRequest:
 
 @dataclass(frozen=True)
 class Completion:
+    """What an endpoint answers."""
+
     text: str
     usage: Usage = Usage()
     cut: bool = False
@@ -273,9 +289,9 @@ class Harness(Protocol):
 
     They are not exported, so the program and the agent's commands see only what the script passes on.
 
-    The session has to go on where the last reply ended, so whatever that takes belongs in `$MEMORY`. A reply that fails
-    is forgotten: minicomb puts the folder back as it was before. To stop a reply, minicomb interrupts the program as
-    Ctrl-C does. The program has ten seconds to save what it did, because the session remembers such a reply. Then
+    The session has to go on where the last reply ended, so whatever that takes belongs in `$MEMORY`. The last reply may
+    have broken off at any point, so the program has to cope with what that left in the folder, such as half a line. To
+    stop a reply, minicomb interrupts the program as Ctrl-C does. The program has ten seconds to save what it did. Then
     everything that the reply started is killed.
     """
 
@@ -292,62 +308,5 @@ class Harness(Protocol):
 
         When neither a `done` nor a `failed` comes of it, the reply has failed, and the error shows the end of what the
         program printed as standard error.
-        """
-        ...
-
-
-# Trials
-
-
-@dataclass(frozen=True)
-class Trial:
-    """One graded try at a Harbor task.
-
-    A trial is valid when it has a reward. `error` says why a trial has none.
-    """
-
-    reward: float | None
-    folder: Path
-    """The folder Harbor made for it: `result.json`, `agent/` with what the solver did, `verifier/` with what the tests
-    printed, and `artifacts/`. If the task has steps, each has its own three folders in `steps/<name>/`."""
-    error: str | None = None
-    usage: Usage | None = None
-    """What the solver spent. None, or a `cost_usd` of None, means that it is unknown, never that it is zero."""
-
-    @property
-    def valid(self) -> bool:
-        return self.reward is not None
-
-    @property
-    def passed(self) -> bool:
-        return self.reward is not None and self.reward >= 1
-
-
-@runtime_checkable
-class TrialRunner(Protocol):
-    """Runs Harbor tasks: a solver works in the task's environment, then the task's tests grade it."""
-
-    async def run(
-        self,
-        task: Path,
-        solver: AgentSettings | None,
-        endpoint: Endpoint | None,
-        *,
-        times: int,
-        out: Path,
-        on_ended: Callable[[int], None] | None = None,
-    ) -> Sequence[Trial]:
-        """Run `times` trials at once and return one `Trial` for each, with their folders under `out`.
-
-        `solver` is the agent that tries the task, and `endpoint` the service that has its model. docs/settings.md says
-        what each of its settings means here. Both are None to run the task's own `solution/solve.sh`. `tests/` is for
-        grading, so a solver must not find it.
-
-        Call `on_ended` with the number of trials that have ended, each time it changes, so that a person sees how far
-        they are. A runner that does not know the number need not call it.
-
-        Give no reward to a trial that the solver's service spoiled, even if the tests graded it. Repeating a trial
-        that the platform spoiled is the runner's own work. Raise `TransientError` only when there are no results to
-        return; minicomb then runs all the trials again.
         """
         ...

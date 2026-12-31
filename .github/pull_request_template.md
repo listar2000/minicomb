@@ -25,14 +25,12 @@ comments. See docs/dev/writing.md.
 <!-- Only if they apply. See docs/dev/testing.md.
 - `test_name`: what would break without this new test, for each, if there are more new ones than removed ones
 Tests grew: why, if they grew by more than 100 lines and by more than the code
+No release note: <why>, if `src` changed and nobody who uses minicomb will notice. Otherwise, add a note to
+docs/releases/next/
 Real run: which item ran and how it ended, or why none was needed, if an example or the code that runs agents changed
 -->
 
 ## Left out or unsure
 
-<!-- What a reviewer should look at twice, what the specification left open, and what you noticed but did not fix.
-Write "Nothing" if there is nothing.
-
-If the maintainer approved a change to an existing core test or fake, add this line, with their name:
-Core suite change approved by: <name>
--->
+<!-- What a reviewer should look at twice, and what you noticed but did not fix.
+Write "Nothing" if there is nothing. -->

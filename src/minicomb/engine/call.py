@@ -6,13 +6,16 @@ import asyncio
 import hashlib
 import json
 import shutil
+import sys
 import time
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager, nullcontext, suppress
 from contextvars import ContextVar
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, is_dataclass
+from functools import partial
 from itertools import count
+from pathlib import Path
 from typing import Any, Literal
 from weakref import WeakKeyDictionary
 
@@ -32,18 +35,18 @@ from minicomb.engine.line import (
     version_at,
 )
 from minicomb.engine.plugins import Plugins
-from minicomb.engine.record import ItemWriter, KeptSession, RecordWriter
+from minicomb.engine.record import ItemWriter, KeptSession, OwnPath, RecordWriter
 from minicomb.engine.trees import CommitId, Committed
-from minicomb.errors import MinicombError, Reject, SettingsError
+from minicomb.errors import MinicombError, Reject, SettingsError, TransientError
 from minicomb.folders import new_folder, scratch
 from minicomb.patterns import Patterns
 from minicomb.protocols import Message
-from minicomb.settings import Settings
+from minicomb.settings import AgentSettings, Settings
 from minicomb.waiting import in_thread, to_the_end
 from minicomb.workspace import KeptFolder, Version, Workspace, kept_version
 
 type Reuse = Literal["always", "until_again", "never"]
-"""How long a finished call is reused: always, until `--again rejected` starts its item again, or never. One that is
+"""How long a finished call is reused: always, until `--rejected` starts its item again, or never. One that is
 never reused is not saved."""
 
 
@@ -66,9 +69,10 @@ class Run:
         *,
         call: str | None = None,
         reply: int | None = None,
+        at: float | None = None,
         **data: Any,
     ) -> None:
-        event = self.record.add(Event(kind, time.time(), item, step, data, call, reply))
+        event = self.record.add(Event(kind, at or time.time(), item, step, data, call, reply))
         if self.on_event:
             self.on_event(event)
 
@@ -82,6 +86,8 @@ class Life:
     """The one that the pipeline got."""
     left: Workspace | Version | None = None
     """Where the pipeline's own step works, or what it left. It has also what the step does not write."""
+    replies_found: int = 0
+    """How many replies the last save had that the record does not have as those of a loop."""
     lost: bool = False
     settled: asyncio.Event = field(default_factory=asyncio.Event)
     """Whether the machine is lost, and nothing goes on any more that can do without it."""
@@ -132,8 +138,6 @@ class Call:
     run: Run
     life: Life
     name: str = ""
-    place: str = ""
-    """Where it is in the item, such as `field_guide/draft#2/writer.work`."""
     step: str | None = None
     """The steps around it, and itself if it is one. `Event.step` says how they are written."""
     outer: str | None = None
@@ -146,13 +150,27 @@ class Call:
     """Its arguments by name, which may not change while it runs."""
     key: str = ""
     """What `SavedCall.key` says, once it is known that this call may be saved."""
+    scope: str = ""
+    """Which step this is, for the keys of the calls in it: a hash of its name, its folder, its arguments and the steps
+    around it, and its number among equal steps. It has neither the source nor the files, so an edit of a step keeps
+    what is saved in it."""
+    has_key: asyncio.Event = field(default_factory=asyncio.Event)
+    """Whether `key` is set, or never will be."""
+    before: Call | None = None
+    """The call of the same name that started before this one in the same call, until this one has its key."""
+    last: dict[str, Call] = field(default_factory=dict)
+    """The call in this one that started last, for each name."""
     saved: SavedCall | None = None
     """What the record has of this call so far."""
     replies: list[SavedReply] = field(default_factory=list)
     """Those of a loop, also from earlier runs."""
     has_calls: bool = False
     """Whether it made a call that keeps it from being saved as one. A command does not."""
+    has_saved: bool = False
+    """Whether the record has a result of a call in it."""
     ended: bool = False
+    may_go_on: bool = False
+    """Whether it ended because it was stopped, or by an error that may pass. Then its agents can go on later."""
     names: Counter[str] = field(default_factory=Counter)
     uses: set[str] = field(default_factory=set)
     """The settings tables it depends on, such as `agent.writer`."""
@@ -184,7 +202,6 @@ class Call:
             self.run,
             self.life,
             name,
-            place=f"{self.place}/{numbered}" if self.place else numbered,
             step=self.step if not is_step else f"{self.step}/{numbered}" if self.step else numbered,
             outer=None if is_step else self.outer or numbered,
             around=self,
@@ -215,6 +232,9 @@ class Call:
     ) -> T:
         """Do the work of this call, or reuse a saved one, as `saved_call` says. What it changed lands only where `only`
         covers it."""
+        assert self.around
+        if self.around.saves_inner:
+            self.before, self.around.last[self.name] = self.around.last.get(self.name), self
         await self.life.goes_on(self)
         try:
             if ws:
@@ -222,23 +242,29 @@ class Call:
                 check_own(ws, self.life.workspace)
             with claiming(ws, *writes) if ws else nullcontext():
                 mine = await branch(ws, may_change=only) if ws else None
-                if self.around and self.around.around is None:
+                if self.around.around is None:
                     self.life.left = mine
                 return await self._make(ws, mine, arguments, body, sees, only, reuse)
         finally:
+            self.has_key.set()
+            self.around.has_saved |= self.saved is not None
             self.life.has_finished(self)
 
     async def _make(self, ws: Any, mine: Any, arguments: Any, body: Any, sees: Any, only: Any, reuse: Any) -> Any:
         start = None
         if self.around and self.around.saves_inner:
-            self.key = await self._key(mine, arguments, sees)
-            self.saved = self.item.claim(self.key, self.place, lambda saved: saved.uses == self._versions(saved.uses))
+            await to_the_end(self._take_key(mine, arguments, sees))
+            same = (saved for saved in self.item.kept.calls.values() if saved.key == self.key)
+            self.saved = next(
+                (it for it in same if it.scope in ("", self.scope) and it.uses == self._versions(it.uses)), None
+            )
         if self.saved and self.saved.outcome == "cut off":
             self.replies = [*self.saved.replies]
             self.uses |= self.saved.uses.keys()
             self.steps |= {*self.saved.steps}
-            start = self.replies[-1]
-            await land_commits(mine, start.base, start.commit)
+            if self.replies:
+                start = self.replies[-1]
+                await land_commits(mine, start.base, start.commit)
         elif self.saved:
             try:
                 result = self._load(self.saved)
@@ -277,17 +303,60 @@ class Call:
             self.emit_commit(await land(mine, ws, only=only))
         return value
 
-    async def _key(self, mine: Workspace | None, arguments: Mapping[str, Any], sees: Sequence[Patterns]) -> str:
-        """A hash of all that the result depends on, except for the settings."""
-        given = dict(arguments)
-        contents = {id(version): await digest(version, None) for version in versions_in(given)}
-        seen = {patterns: await digest(mine, patterns) for patterns in dict.fromkeys(sees)} if mine else {}
-        encoded = encode(given, lambda version: contents[id(version)])
-        return _hash([self.name, mine and mine.folder, encoded, [seen[patterns] for patterns in sees if mine]])
+    async def _take_key(self, mine: Any, arguments: Any, sees: Any) -> None:
+        """Set `key` and `scope`. Equal calls are numbered in the order in which they started, which is the same in a
+        later run."""
+        assert self.around
+        alike, scope = await self._hashes(mine, arguments, sees)
+        while self.before:  # One that ended without a key says nothing of those before it.
+            await self.before.has_key.wait()
+            self.before = None if self.before.key else self.before.before
+        self.key = self.around.numbered(alike)
+        if self.is_step:
+            self.scope = self.around.numbered(scope)
+        self.has_key.set()
 
-    def _load(self, saved: SavedCall) -> Any:
+    def numbered(self, alike: str) -> str:
+        """A name for something in this call. Those that are `alike` get different ones, by their order."""
+        name = _hash([self.scope, alike])
+        self.names[name] += 1
+        return f"{name}-{self.names[name]}"
+
+    async def _hashes(
+        self, mine: Workspace | None, arguments: Mapping[str, Any], sees: Sequence[Patterns]
+    ) -> tuple[str, str]:
+        """A hash of all that the result depends on, except for the settings, and one for `scope`."""
+        given, contents = dict(arguments), {}
+        for version in versions_in(given):
+            source = version.source
+            if isinstance(source, KeptFolder) and source.by_service and self.item.path_of(source.path) is None:
+                told = "was made for another item; copy what you need of it into the workspace first, with `ws.copy`"
+                raise TypeError(f"{source.path} {told}")
+            contents[id(version)] = await digest(version, None)
+        seen = {patterns: await digest(mine, patterns) for patterns in dict.fromkeys(sees)} if mine else {}
+        locate = partial(self._locate, given=True)
+        encoded, own = (
+            encode(some, lambda version: contents[id(version)], locate) for some in (given, dict(self.given))
+        )
+        whole = [self.name, mine and mine.folder, encoded, [seen[patterns] for patterns in sees if mine]]
+        return _hash(whole), _hash([self.name, mine and mine.folder, own])
+
+    def name_session(self, agent: AgentSettings, about: Any) -> str:
+        """A name for a session with an agent. When the item starts again, it gets the same one if the same agent begins
+        in the same call with the same (`about`). Those that are alike there are numbered in the order of this call."""
+        call = self
+        while call.around and not call.key:  # In a check, it is the call that is checked, after so many replies.
+            call = call.around
+        attempt = None if call is self else len(call.replies)
+        of_agent = [agent.name, agent.harness, agent.model, agent.options, agent.privileged]
+        alike = _hash([self.item.kept.redone, call.key, attempt, of_agent, about])
+        call.names[alike] += 1
+        return _hash([alike, call.names[alike]])[:32]
+
+    def _load(self, saved: SavedCall, *, must_exist: bool = True) -> Any:
         """The value that it returned, or the `Reject` that it raised. Raise `LookupError` when a class or a function in
-        it is not in the code any more, or when a folder of the record is gone."""
+        it is not in the code any more, or when a folder of the item is gone. With `must_exist`, also when
+        what a path there led to is."""
 
         def load(told: Mapping[str, str]) -> Version:
             if "path" in told:
@@ -295,15 +364,20 @@ class Call:
             assert self.life.workspace
             return version_at(self.life.workspace, told["commit"], told["folder"])
 
+        def find(told: str | Mapping[str, Any]) -> Path:
+            if isinstance(told, str):
+                return Path(told)
+            return self.item.path_at(OwnPath(*told["in_item"]), must_exist=must_exist)
+
         if saved.rejection:
-            return decode_rejection(saved.rejection, saved.result, load)
-        return decode(saved.result, load)
+            return decode_rejection(saved.rejection, saved.result, load, find)
+        return decode(saved.result, load, find)
 
     def _as_saved(self, value: Any) -> Any:
         """A value or a `Reject` as a later run gets it, which is without keys, so that both do the same with it."""
         assert self.saved
         with suppress(LookupError):  # Then no later run reuses it.
-            return self._load(self.saved)
+            return self._load(self.saved, must_exist=False)
         return value
 
     def _given_now(self) -> dict[str, str]:
@@ -339,7 +413,7 @@ class Call:
                 ) from error
 
     def _versions(self, uses: Iterable[str]) -> dict[str, str | None]:
-        return {table: _version(self.run.settings, table) for table in sorted(uses)}
+        return {table: _version(self.run.plugins, table) for table in sorted(uses)}
 
     def _is_whole(self) -> bool:
         """Whether to save this call, with everything it did. A step with calls in it runs again and reuses those."""
@@ -350,6 +424,18 @@ class Call:
         if self.key:
             self.replies.append(SavedReply(*commits(mine), attempts, text))
             await self._save("cut off")
+
+    async def save_start(self, value: Any) -> None:
+        """Save what the same call needs to go on if it is cut off after this, or None if it has to start anew."""
+        if self.key:
+            await self._save("cut off", value)
+
+    def started(self) -> Any:
+        """What `save_start` saved last, also in an earlier run, or None."""
+        if self.saved and self.saved.outcome == "cut off" and not self.replies:
+            with suppress(LookupError):
+                return self._load(self.saved)
+        return None
 
     async def _save_rejection(self, rejection: Reject, left: tuple[CommitId, CommitId] | None) -> Reject:
         """Save it, and return what a later run gets."""
@@ -375,18 +461,18 @@ class Call:
             told[id(version)] = self._place_of(version)
         rejection, problems = None, ()
         if isinstance(result, Reject):
-            rejection, encoded = encode_rejection(result, lambda version: told[id(version)])
+            rejection, encoded = encode_rejection(result, lambda version: told[id(version)], self._locate)
             problems = result.problems
         else:
-            encoded = encode(result, lambda version: told[id(version)])
+            encoded = encode(result, lambda version: told[id(version)], self._locate)
         base, end = changed if changed and changed[0] != changed[1] else (None, None)
         folder = self.saved.folder if self.saved else self.item.new_call(self.name)
         call = SavedCall(
             folder,
             self.name,
             self.step or "",
-            self.place,
             self.key,
+            self.scope if self.has_saved else "",
             self._versions(self.uses),
             outcome,
             until_again,
@@ -414,7 +500,15 @@ class Call:
             return {"commit": commit_of(version), "folder": version.folder}
         if path := self.item.path_of(version.source.path):
             return {"path": path, "folder": version.folder}
-        raise TypeError(f"minicomb cannot save a version of {version.source.path}, which is not in the record")
+        raise TypeError(
+            f"minicomb cannot save a version of {version.source.path}, which is not in the item's folder of the record"
+        )
+
+    def _locate(self, path: Path, *, given: bool = False) -> str | dict[str, Any]:
+        """How the record names a path. One in the item's folder starts there, so that the record can be moved. In an
+        argument (`given`) only its name counts, because a step may make the file that it is given."""
+        own = self.item.own_path(path)
+        return str(path) if own is None else {"in_item": own.name if given else [*own]}
 
     @asynccontextmanager
     async def running(self) -> AsyncIterator[None]:
@@ -435,6 +529,8 @@ class Call:
         except SystemExit as error:  # A command-line library may raise it, and it would end the whole run.
             errors.append(MinicombError(f"sys.exit({error.code!r}) was called").with_traceback(error.__traceback__))
         finally:
+            why = errors[0] if errors else sys.exception()
+            self.may_go_on = may_pass(why)
             try:
                 errors += await to_the_end(self._end())
             finally:
@@ -492,11 +588,11 @@ class Call:
             return
         if kind != "usage":  # It can come in the middle of a text, and then the next piece may complete a key.
             self._write_rest(text)
-        if kind in ("reply_started", "solve_started"):
+        if kind in ("reply_started", "service_started"):
             text = self._new_text(next(self.run.replies))
             _text.set(text)
         self.publish(kind, reply=text.reply, **data)
-        if kind in ("reply_ended", "solve_ended"):
+        if kind in ("reply_ended", "service_ended"):
             _text.set(self._new_text())
 
     def emit_commit(self, made: Committed) -> None:
@@ -541,14 +637,26 @@ def _hash(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def _version(settings: Settings, table: str) -> str | None:
+def _version(plugins: Plugins, table: str) -> str | None:
     """A hash of what a saved call depends on in a table such as `agent.writer`, or None if there is none for it."""
     kind, _, name = table.partition(".")
     try:
-        used = settings.agent(name) if kind == "agent" else settings.llm(name)
-    except SettingsError:
+        if kind == "service":
+            service = plugins.get("service", name)
+            options = service.options
+            return _hash([service._source, asdict(options) if is_dataclass(options) else options])
+        used = plugins.settings.agent(name) if kind == "agent" else plugins.settings.llm(name)
+    except (SettingsError, KeyError):  # The pipeline has no such service any more.
         return None
-    return _hash([getattr(used, "harness", None), used.model, used.options])
+    limit = used.reply_timeout_s if isinstance(used, AgentSettings) and used.service else None
+    return _hash([getattr(used, "harness", None), used.model, used.options, limit])
+
+
+def may_pass(error: BaseException | None) -> bool:
+    """Whether it was a stop, or an error after which the same can work later."""
+    if isinstance(error, ExceptionGroup):
+        error = unwrapped(error)
+    return isinstance(error, asyncio.CancelledError | TransientError)
 
 
 def unwrapped(group: ExceptionGroup[Exception]) -> Exception:

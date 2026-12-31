@@ -7,11 +7,12 @@ from dataclasses import replace
 import pytest
 
 from minicomb import Agent, Rubric, check, open_sandbox, step
-from minicomb.engine.runner import check_run, run_pipeline
+from minicomb.engine.inputs import Entry
+from minicomb.engine.runner import check_run
 from minicomb.errors import MinicombError, SettingsError
-from minicomb.harbor import solve
-from minicomb.protocols import ReplyEvent, Trial
-from minicomb.settings import TrialSettings
+from minicomb.harbor import Trial, solve
+from minicomb.protocols import ReplyEvent
+from minicomb.settings import ServiceSettings
 from tests.support.fakes import FakeHarness
 from tests.support.world import KEY, score, write_files
 
@@ -150,7 +151,7 @@ async def test_the_record_has_the_session_of_each_agent_without_keys(world, monk
     item = await world.run_one(pipeline, {"page.md": "It rains."})
 
     assert item.status == "done", item.reason
-    sessions = sorted(world.out.glob("items/item/calls/*/sessions/*"))
+    sessions = sorted(world.out.glob("item/calls/*/sessions/*"))
     assert [path.name for path in sessions] == ["01-deployer.jsonl", "02-judge.jsonl", "03-judge.jsonl"]
     deployer, judge, _ = [[json.loads(line) for line in path.read_text().splitlines()] for path in sessions]
     hidden, none = "[secret]", "none"
@@ -171,42 +172,44 @@ async def test_a_session_is_there_when_the_item_fails_after_the_reply(world):
     item = await world.run_one(pipeline)
 
     assert item.status == "failed"
-    (session,) = world.out.glob("items/item/calls/*/sessions/*")
+    (session,) = world.out.glob("item/calls/*/sessions/*")
     assert "[secret]" in session.read_text()
 
 
-@pytest.mark.parametrize("table", ["agent.deployer", "trials"])
+@pytest.mark.parametrize("table", ["agent.deployer", "service.harbor"])
 async def test_a_run_does_not_start_while_a_key_is_missing(world, monkeypatch, table):
     @step
     async def pipeline(ws):
         pass
 
-    settings = replace(world.settings, trials=TrialSettings(pass_env=[NAME]))
-    if table != "trials":
+    settings = replace(world.settings, services={"harbor": ServiceSettings("harbor", pass_env=[NAME])})
+    if table != "service.harbor":
         world.agent("deployer", pass_env=[NAME])
         settings = world.settings
     monkeypatch.delenv(NAME)
 
     with pytest.raises(SettingsError, match=rf"{table}: .*{NAME}"):
-        await check_run(pipeline, None, settings)
+        await check_run(pipeline, [Entry()], world.records, settings)
     with pytest.raises(SettingsError, match=rf"{table}: .*{NAME}"):
-        await run_pipeline(pipeline, None, world.out, settings)
-    assert not world.out.exists()
+        await world.start_run(pipeline, settings=settings)
+    assert not world.records.exists()
 
 
 @pytest.mark.parametrize("setting", [{"pass_env": [NAME]}, {"env": {"BIRDS_REGION": "north"}}])
-async def test_a_solver_with_what_only_an_agent_can_have_is_an_error_before_any_trial(world, setting):
+async def test_a_solver_with_what_only_an_agent_can_have_is_an_error_before_the_run(world, setting):
     @step
     async def pipeline(ws):
         await solve(ws, Agent("solver"), times=1)
 
     world.agent("solver", **setting)
-    item = await world.run_one(pipeline)
 
-    assert item.status == "failed"
-    assert "agent.solver: a solver cannot have" in item.reason
-    assert f"`{next(iter(setting))}`" in item.reason
-    assert world.trial_runs == []
+    with pytest.raises(SettingsError, match=r"agent\.solver: it cannot have `env`, `pass_env` or `privileged`"):
+        await world.run_one(pipeline)
+
+
+@pytest.fixture
+def telling(monkeypatch):
+    monkeypatch.setattr("minicomb.harbor._runner_class", lambda: TellingTrials)
 
 
 class TellingTrials:
@@ -215,7 +218,11 @@ class TellingTrials:
     def __init__(self, *, env):
         self._env = env
 
-    async def run(self, task, solver, endpoint, *, times, out, on_ended):
+    async def check(self, *_): ...
+
+    def check_place(self): ...
+
+    async def run(self, task, solver, endpoint, *, times, out, forget, on_ended):
         told = f"{self._env[NAME]} and {endpoint.key}"
         write_files(out, {"trial/agent.log": told})
         if (task / "broken").exists():
@@ -226,30 +233,31 @@ class TellingTrials:
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root may read every file")
-async def test_an_item_fails_if_a_key_may_be_left_in_a_folder_that_cannot_be_read(world):
+async def test_an_item_fails_if_a_key_may_be_left_in_a_folder_that_cannot_be_read(world, telling):
     @step
     async def pipeline(ws):
         await ws.write("locked", "")  # As a folder of root, which Docker leaves when Harbor is killed.
         await solve(ws, Agent("solver"), times=1, allow_fewer=True)
 
     world.agent("solver")
-    settings = replace(world.settings, trials=TrialSettings(f"{__name__}:TellingTrials", pass_env=[NAME]))
-    await run_pipeline(pipeline, None, world.out, settings)
+    settings = replace(world.settings, services={"harbor": ServiceSettings("harbor", pass_env=[NAME])})
+    await world.start_run(pipeline, settings=settings)
 
     [item] = world.outcomes().values()
-    [folder] = world.out.glob("harbor/*/trial")
+    [folder] = world.out.glob("item/services/harbor/*/jobs/*/trial")
     folder.chmod(0o700)
     assert item.status == "failed"
-    assert f"{folder.parent} may still hold a key" in item.reason
+    assert f"{folder.parents[2]} may still hold a key" in item.reason
 
 
-async def test_the_keys_that_trials_got_are_gone_from_what_a_pipeline_and_the_record_get(world, monkeypatch):
-    later = "tok-9876543210-fedcba"
+async def test_the_keys_that_trials_got_are_gone_from_what_a_pipeline_and_the_record_get(world, telling, monkeypatch):
+    later, got = "tok-9876543210-fedcba", []
 
     @step
     async def pipeline(ws):
         monkeypatch.setenv(NAME, later)  # The record would not know this one.
         trials = await solve(ws, Agent("solver"), times=1, allow_fewer=True)
+        got.append(trials.trials[0].error)  # It is not saved, because no trial is valid.
         await ws.write("told.txt", trials.trials[0].error)
         broken = ws.fork()
         await broken.write("broken", "")
@@ -258,11 +266,11 @@ async def test_the_keys_that_trials_got_are_gone_from_what_a_pipeline_and_the_re
         return await trials.logs.read("trial-1/agent.log")
 
     world.agent("solver")
-    settings = replace(world.settings, trials=TrialSettings(f"{__name__}:TellingTrials", pass_env=[NAME]))
-    await run_pipeline(pipeline, None, world.out, settings)
+    settings = replace(world.settings, services={"harbor": ServiceSettings("harbor", pass_env=[NAME])})
+    await world.start_run(pipeline, settings=settings)
 
     [item] = world.outcomes().values()
-    assert item.value == "[secret] and [secret]", item.reason
+    assert (item.value, got) == ("[secret] and [secret]", ["[secret] and [secret]"]), item.reason
     assert item.files == {"told.txt": "[secret] and [secret]"}
     written = [path for path in world.out.rglob("*") if path.is_file()]
     assert len({path.parent for path in written if path.name == "agent.log"}) > 2, "also of the trial that broke off"

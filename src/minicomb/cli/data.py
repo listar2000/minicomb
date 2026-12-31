@@ -8,7 +8,7 @@ from dataclasses import asdict, fields, is_dataclass
 from pathlib import Path
 from typing import Any
 
-from minicomb.cli.output import Phase, asked_for, kept_of, to_resume
+from minicomb.cli.output import Phase, kept_of
 from minicomb.cli.text import MARKS
 from minicomb.engine.events import ItemState, RunState
 from minicomb.engine.parts import Part, Parts, spent_by_agent
@@ -18,18 +18,18 @@ from minicomb.engine.stages import Stage, Stages
 
 
 def run_data(record: Record, phase: Phase, state: RunState, stages: Stages, now: float) -> dict[str, Any]:
-    left = phase != "live" and any(state.items[id].status in ("waiting", "failed") for id in asked_for(state))
-    last = state.last_run(now)
     return {
+        "run": record.path.name,
         "record": _plain(record.path),
         "phase": phase,
-        **_plain(state),
+        "pipeline": state.pipeline,
+        "started_at": _plain(state.started_at),
+        "models": state.models,
+        "without_price": state.without_price,
         "seconds": _plain(state.seconds(now)),
         **_plain(state.spent),
-        "last_run": last and {"seconds": _plain(last[0]), **_plain(last[1])},
         "counts": {status: state.count(status) for status in MARKS},
         "stages": [_stage(stage, now) for stage in stages.read(state.items).values()],
-        "resume": to_resume(record, state) if left and record.command else None,
         "sandboxes_left": {} if phase == "live" else _left_behind(state),
         "items": [item_data(record, item, now) for item in state.items.values()],
     }
@@ -40,7 +40,8 @@ def _left_behind(state: RunState) -> dict[str, dict[str, str]]:
 
 
 def item_data(record: Record, item: ItemState, now: float) -> dict[str, Any]:
-    more = {"seconds": item.seconds(now), "folders": record.folders(item.id)}
+    given = record.entry(item.id).as_json()
+    more = {"input": given, "seconds": item.seconds(now), "folders": record.folders(item.id)}
     return _plain(item) | _plain(more) | {"returned": item.ended.get("value")}
 
 
@@ -57,7 +58,7 @@ def history_data(record: Record, item: ItemState, history: Parts, now: float) ->
 
 def attempt_data(record: Record, history: Parts, part: Part) -> dict[str, Any]:
     """An attempt with all that its agents did."""
-    kept: dict[str, list[Path]] = {"messages": [], "sessions": [], "trials": []}
+    kept: dict[str, list[Path]] = {"messages": [], "sessions": [], "service": []}
     for name, path in kept_of(record, history, part):
         kept[name].append(path)
     return {"item": history.id, **_plain(part), "kept": _plain(kept)}
@@ -71,7 +72,7 @@ def _stage(stage: Stage, now: float) -> dict[str, Any]:
     return _plain(stage) | _plain(more) | {"then": to(stage.then), "back": to(stage.back)}
 
 
-_LEFT_OUT = ("parts", "ended", "kept")
+_LEFT_OUT = ("parts", "ended", "kept", "queued_by")
 """What a stage has of its items, which is in their history, and what an item has for the next run."""
 
 

@@ -1,5 +1,5 @@
 """Bringing back the files of a version that are only in a save at the sandbox provider. That this works is for the core
-suite, which does it on real layers too. Here is what can be wrong with a save, and what happens to the sandbox."""
+suite. Here is what can be wrong with a save, and what happens to the sandbox."""
 
 import asyncio
 import os
@@ -14,12 +14,12 @@ from minicomb import Agent, MinicombError, step
 from minicomb.cli import main
 from minicomb.engine.fetch import fetch
 from minicomb.engine.layers import Layers
-from minicomb.engine.record import Record, open_record
+from minicomb.engine.record import Record
 from minicomb.errors import SaveGone
-from tests.support import fakes, this_machine
+from tests.support import fakes
 from tests.support.world import add_event, read_files
 
-USE = "tests.support.this_machine:WorldMachines"
+USE = "tests.support.fakes:FakeSandboxProvider"
 TOMORROW = time.time() + 86_400
 DAY = time.strftime("%Y-%m-%d", time.localtime(TOMORROW))
 
@@ -34,21 +34,18 @@ async def one_page(ws):
 @pytest.fixture
 def record(world, monkeypatch, tmp_path) -> Record:
     """Of a run whose item has the contents of its files at the provider only."""
-    if not this_machine.is_ready():
-        pytest.skip("needs a machine that may be lost")
     monkeypatch.setenv("COLUMNS", "200")
     monkeypatch.chdir(tmp_path)
-    world.history = "layers"
     world.agent("writer", lambda reply: reply.write("page.md", "Rain."))
     asyncio.run(world.run_one(one_page))
-    assert not [*(world.out / "items/item/history/data").iterdir()]
-    note_save(open_record(world.out), until=TOMORROW)
-    return open_record(world.out)
+    assert not [*(world.out / "item/history/data").iterdir()]
+    note_save(Record(world.out), until=TOMORROW)
+    return Record(world.out)
 
 
 def note_save(record: Record, **change: object) -> None:
     if not change:
-        events = record.path / "events.jsonl"
+        events = record.folder("item") / "events.jsonl"
         return events.write_text("".join(line for line in events.open() if '"machine_saved"' not in line))
     save = record.item("item").kept.save
     about = {"save": save.id, "settings": save.settings, "until": save.until, **save.machine._asdict(), **change}
@@ -115,6 +112,10 @@ class Slow:
         self.stops += 1
 
 
+def of_all_runs(record: Record) -> list[str]:
+    return ["--records", str(record.path.parents[1])]
+
+
 def test_ctrl_c_stops_the_sandbox_that_was_started(record, monkeypatch, capsys):
     started = []
 
@@ -122,9 +123,9 @@ def test_ctrl_c_stops_the_sandbox_that_was_started(record, monkeypatch, capsys):
         started.append(Slow(f"sandbox-{len(started)}"))
         return started[-1]
 
-    monkeypatch.setattr(this_machine.WorldMachines, "create", create)
+    monkeypatch.setattr(fakes.FakeSandboxProvider, "create", create)
     version = record.versions("item")[-1].id[:7]
-    assert main(["fetch", str(record.path), "item", version, "--to", "files"]) == 1
+    assert main(["export", "item", "--version", version, "--to", "files", *of_all_runs(record)]) == 1
     assert [sandbox.stops for sandbox in started] == [1]
     assert capsys.readouterr().out == ""
 
@@ -138,24 +139,23 @@ def test_a_sandbox_that_cannot_be_stopped_is_named(record, monkeypatch, capsys):
 
     monkeypatch.setattr(Layers, "holds", leaves_one)
     version = record.versions("item")[-1].id[:7]
-    assert main(["fetch", str(record.path), "item", version, "--to", "files"]) == 0
+    assert main(["export", "item", "--version", version, "--to", "files", *of_all_runs(record)]) == 0
     told = capsys.readouterr()
-    assert told.out == "The files of item are in files/\n"
+    assert told.out == "The files of item are in files/item/\n"
     assert "sb-7 could not be stopped; it stops by itself within an hour" in told.err
 
 
 def test_a_command_that_lacks_something_says_how_to_write_it(record, capsys):
-    out, version = str(record.path), record.versions("item")[-1].id[:7]
+    version = record.versions("item")[-1].id[:7]
     for command, problem in (
-        (["item", version], "Missing option '--to'"),
-        (["item", "f00", "--to", "files"], 'item has no version "f00"; there are'),
-        (["itme", version, "--to", "files"], 'has no item "itme"'),
+        (["item", "--version", version], "Missing option '--to'"),
+        (["item", "--version", "f00", "--to", "files"], 'item has no version "f00"; there are'),
+        (["itme", "--version", version, "--to", "files"], 'there is no run or item "itme"; did you mean "item"?'),
     ):
-        assert main(["fetch", out, *command]) == 2
+        assert main(["export", *command, *of_all_runs(record)]) == 2
         assert problem in capsys.readouterr().err
 
 
-@pytest.mark.skipif(not this_machine.is_ready(), reason="needs a machine that may be lost")
 async def test_what_was_lost_with_a_machine_is_told_apart_from_what_a_save_has(world, monkeypatch, tmp_path):
     @step
     async def pipeline(ws):
@@ -167,12 +167,11 @@ async def test_what_was_lost_with_a_machine_is_told_apart_from_what_a_save_has(w
             world.lose_machines()
         reply.write("page.md", "Rain.")
 
-    world.history = "layers"
     world.may_save.clear()
     world.agent("scout", lambda reply: reply.write("facts.md", f"Facts {len(world.replies('scout'))}."))
     world.agent("writer", writer)
     await world.run_one(pipeline)
-    record = open_record(world.out)
+    record = Record(world.out)
     lost, again, page = [version for version in record.versions("item") if version.by == "reply"]
 
     with pytest.raises(MinicombError, match="it was lost with the machine that held it"):

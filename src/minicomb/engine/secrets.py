@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import stat
@@ -11,9 +13,29 @@ from typing import Any
 
 from minicomb.folders import pieces_of
 
-_SECRET = "[secret]"
+SECRET = "[secret]"
+"""What stands in the place of a key."""
 _SHORTEST = 8
 """A shorter key is a placeholder, such as the `none` that a local service wants. Replacing it would damage files."""
+
+
+def trace_of(keys: str) -> str:
+    """What the record may hold of some keys, to compare them later. It has a random salt and a slow hash, so that
+    trying out guesses is slow too."""
+    salt = os.urandom(16)
+    return f"{salt.hex()} {_slow_hash(keys, salt)}"
+
+
+def is_trace_of(trace: str, keys: str) -> bool:
+    try:
+        salt, noted = trace.split()
+        return noted.isascii() and hmac.compare_digest(noted, _slow_hash(keys, bytes.fromhex(salt)))
+    except ValueError:
+        return False
+
+
+def _slow_hash(keys: str, salt: bytes) -> str:
+    return hashlib.scrypt(keys.encode(), salt=salt, n=2**14, r=8, p=1).hex()
 
 
 class Secrets:
@@ -33,7 +55,7 @@ class Secrets:
         """`value` with the keys in all its texts replaced. It is made of JSON values, tuples and mappings."""
         if isinstance(value, str):
             for key in self.forms:
-                value = value.replace(key, _SECRET)
+                value = value.replace(key, SECRET)
             return value
         if isinstance(value, Mapping):
             return {self.clean(name): self.clean(each) for name, each in value.items()}
@@ -44,7 +66,7 @@ class Secrets:
     def clean_content(self, content: bytes) -> bytes:
         """The content of a file, with the keys in it replaced."""
         for key in self.forms:
-            content = content.replace(key.encode(), _SECRET.encode())
+            content = content.replace(key.encode(), SECRET.encode())
         return content
 
     def clean_start(self, text: str) -> tuple[str, str]:

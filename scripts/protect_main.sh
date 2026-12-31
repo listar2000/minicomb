@@ -3,18 +3,6 @@
 # It needs administrator rights. `gh` fills in {owner} and {repo} from the repository of the current folder.
 set -euo pipefail
 
-# A pull request's title and text become its commit, so main only gets titles that `checks` has checked.
-gh api --silent --method PATCH 'repos/{owner}/{repo}' --input - <<'JSON'
-{
-  "allow_squash_merge": true,
-  "allow_merge_commit": false,
-  "allow_rebase_merge": false,
-  "squash_merge_commit_title": "PR_TITLE",
-  "squash_merge_commit_message": "PR_BODY",
-  "delete_branch_on_merge": true
-}
-JSON
-
 # Create the ruleset, or update it if it exists.
 method=POST
 path='repos/{owner}/{repo}/rulesets'
@@ -25,7 +13,8 @@ if [ -n "$id" ]; then
 fi
 
 # No `bypass_actors`: the rules hold for everyone.
-# Integration 15368 is GitHub Actions, so nobody can set a status by hand.
+# GitHub merges a pull request by itself when these pass, so each job of ci.yml is here. Integration 15368 is GitHub
+# Actions, so nobody can set a status by hand.
 # The branch need not be up to date with main: with many pull requests open, each merge would send all the others back
 # for an update and a new review.
 gh api --silent --method "$method" "$path" --input - <<'JSON'
@@ -55,12 +44,29 @@ gh api --silent --method "$method" "$path" --input - <<'JSON'
         "required_status_checks": [
           { "context": "checks", "integration_id": 15368 },
           { "context": "core", "integration_id": 15368 },
-          { "context": "core-suite", "integration_id": 15368 },
+          { "context": "layers (0)", "integration_id": 15368 },
+          { "context": "layers (1)", "integration_id": 15368 },
+          { "context": "layers (2)", "integration_id": 15368 },
+          { "context": "new-tests", "integration_id": 15368 },
           { "context": "review", "integration_id": 15368 }
         ]
       }
     }
   ]
+}
+JSON
+
+# A pull request's title and text become its commit, so main only gets titles that `checks` has checked.
+# This comes after the rules, because auto-merge waits only for what they name.
+gh api --silent --method PATCH 'repos/{owner}/{repo}' --input - <<'JSON'
+{
+  "allow_squash_merge": true,
+  "allow_merge_commit": false,
+  "allow_rebase_merge": false,
+  "squash_merge_commit_title": "PR_TITLE",
+  "squash_merge_commit_message": "PR_BODY",
+  "delete_branch_on_merge": true,
+  "allow_auto_merge": true
 }
 JSON
 

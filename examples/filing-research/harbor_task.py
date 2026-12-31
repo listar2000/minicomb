@@ -1,9 +1,11 @@
 """Write the finished Harbor task. All of it is ours or copied: the agents only wrote the question and its evidence."""
 
-import string
 from pathlib import Path
 
 import corpus
+
+from minicomb import step
+from minicomb.components import pack
 
 HERE = Path(__file__).parent
 
@@ -14,31 +16,34 @@ ANSWER_FORMAT = {
 }
 
 
-def task_files(found: dict) -> dict:
-    """What goes into the workspace, by name: text, a value for a JSON file, or the path of a file or folder."""
+@step
+async def package(ws, found: dict) -> None:
+    """Build the task and a wrong solution that cites the right chunks but stops at the first answer."""
     last = found["hops"][-1]
+    await pack(
+        ws,
+        HERE / "task",
+        "task",
+        fill={
+            "clues": found["clues"],
+            "question": found["question"],
+            "answer_format": ANSWER_FORMAT[last["kind"]],
+            "companies": len(corpus.COMPANIES),
+        },
+        files={
+            "environment/filings/all/chunks.jsonl": corpus.EVERYONE / "all.jsonl",
+            "environment/filings/tool/filings.py": corpus.TOOL / "filings.py",
+            "tests/grade.py": HERE / "grade.py",
+        },
+    )
+
     facts = [fact["chunks"] for hop in found["hops"] for fact in hop["facts"]]
     stating = {chunk_id for fact in last["facts"] if fact["states_truth"] for chunk_id in fact["chunks"]}
-    instruction = string.Template((HERE / "task/instruction.md").read_text()).substitute(
-        clues=found["clues"],
-        question=found["question"],
-        answer_format=ANSWER_FORMAT[last["kind"]],
-        companies=len(corpus.COMPANIES),
+    await ws.write_json(
+        "task/tests/expected.json",
+        {"truth": last["truth"], "kind": last["kind"], "facts": facts, "answer_chunks": sorted(stating)},
     )
     right = [fact[0] for fact in facts]
-    return {
-        "task": HERE / "task",
-        "task/instruction.md": instruction,
-        "task/environment/filings/all/chunks.jsonl": corpus.EVERYONE / "all.jsonl",
-        "task/environment/filings/tool/filings.py": corpus.TOOL / "filings.py",
-        "task/solution/answer.json": {"answer": last["truth"], "chunks": right},
-        "task/tests/grade.py": HERE / "grade.py",
-        "task/tests/expected.json": {
-            "truth": last["truth"],
-            "kind": last["kind"],
-            "facts": facts,
-            "answer_chunks": sorted(stating),
-        },
-        "wrong/first-answer/solve.sh": HERE / "task/solution/solve.sh",
-        "wrong/first-answer/answer.json": {"answer": found["hops"][0]["truth"], "chunks": right},
-    }
+    await ws.write_json("task/solution/answer.json", {"answer": last["truth"], "chunks": right})
+    await ws.copy("task/solution/solve.sh", "wrong/first-answer/solve.sh")
+    await ws.write_json("wrong/first-answer/answer.json", {"answer": found["hops"][0]["truth"], "chunks": right})

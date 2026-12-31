@@ -24,10 +24,10 @@ class Did:
 
 @dataclass
 class Reply(Spent):
-    """One reply of an agent or an LLM, or all trials of a `solve`."""
+    """One reply of an agent or an LLM, or one call of a service."""
 
     agent: str
-    """For a `solve`, its solver."""
+    """For a service, the agent that it runs, or its own name."""
     started_at: float
     model: str = ""
     message: str = ""
@@ -36,17 +36,17 @@ class Reply(Spent):
     did: list[Did] = field(default_factory=list)
     error: str | None = None
     """Why it has no whole reply."""
-    trials: Mapping[str, int] | None = None
-    """How many trials it has and how many `ended`, or once all have, how many `passed` and how many are `valid`."""
+    told: str = ""
+    """What a service said last about how it went."""
     folders: list[str] = field(default_factory=list)
-    """Where in the record its trials are."""
+    """Where in the item's folder a service wrote."""
     files: Mapping[str, Any] | None = None
     """What became of the files, as the event `committed` gives it, or None if it changed none."""
 
 
 @dataclass
 class Part(Spent):
-    """An attempt of a loop with its checks. Outside a loop, it is a reply, a `verify`, or a `solve`. A step in which
+    """An attempt of a loop with its checks. Outside a loop, it is a reply, a `verify`, or a service. A step in which
     nothing of this happened is one too, but has no number."""
 
     number: int
@@ -149,7 +149,6 @@ class Parts:
         """The replies that go on."""
         self._checking: set[_Key] = set()
         """The calls whose checks run."""
-        self._last_at = 0.0
         for event in events:
             self.apply(event)
 
@@ -170,15 +169,9 @@ class Parts:
         return [Part(0, self._run, step, at) for step, at in self._steps.items() if "/" in step]
 
     def apply(self, event: Event) -> None:
-        if event.item == self.id:
-            self._read(event)
-        elif event.kind == "run_ended":
-            self._stop(event.at)
-        elif event.kind == "run_started":
-            self._stop(self._last_at)  # The run before it may have died, and then it has no end.
-        self._last_at = event.at
-
-    def _read(self, event: Event) -> None:
+        """Update the parts, unless the event is about another item."""
+        if event.item != self.id:
+            return
         step, data = event.step or "", event.data
         here = step, event.call or event.reply
         part, reply = self._open.get(here), self._replies.get((step, event.reply))
@@ -195,6 +188,8 @@ class Parts:
                 self._ended = False
             case "item_ended":
                 self._ended = True
+            case "item_stopped":
+                self._stop(event.at)
             case "step_started":
                 self._steps.pop(step.rpartition("/")[0], None)
                 self._steps[step] = event.at
@@ -210,7 +205,7 @@ class Parts:
                     self.found.append(Part(0, self._run, step, *times, event.call, part.agent))
             case "attempt_started":
                 self._begin(event, data["agent"], data["attempt"], data["attempts"])
-            case "reply_started" | "solve_started":
+            case "reply_started" | "service_started":
                 if not part or part.is_reply:
                     part = self._begin(event, data["agent"])
                 self._replies[step, event.reply] = Reply(
@@ -223,19 +218,17 @@ class Parts:
                 reply.files = data
             case "committed" if not event.call and data["put_back"]["count"]:
                 self.put_back[step] = data["put_back"]
-            case "trials_started" if reply:
+            case "service_files" if reply:
                 reply.folders.append(data["folder"])
-            case "trials_ended" if reply and data["trials"]:
-                reply.trials = data
+            case "service_told" if reply:
+                reply.told = data["text"]
             case "usage":
                 for spent in filter(None, (part, reply)):
                     spent.add(spent_in(data))
-            case "reply_ended" | "solve_ended" if reply:
+            case "reply_ended" | "service_ended" if reply:
                 del self._replies[step, event.reply]
                 reply.ended_at = event.at
-                if event.kind == "solve_ended":
-                    reply.trials = {name: data[name] for name in ("passed", "valid", "trials")}
-                else:
+                if event.kind == "reply_ended":
                     reply.error = data["error"]
                 if part and part.is_reply:
                     _end(part, event.at)
@@ -284,7 +277,7 @@ class Parts:
         )
 
     def _stop(self, at: float) -> None:
-        """The run ends. What an item did when it was cut off did not fail, although each step says so."""
+        """The item was cut off. What it did then did not fail, although each step says so."""
         if self._ended:
             return
         for part in self._parts:

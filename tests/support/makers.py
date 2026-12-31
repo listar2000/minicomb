@@ -1,4 +1,4 @@
-"""How the tests get a history of each implementation, and break its machine."""
+"""How the tests get a history, and break its machine."""
 
 from __future__ import annotations
 
@@ -16,24 +16,10 @@ from tests.support.twice import KEY, repeat
 
 
 class Machines:
-    """A `Maker` for an implementation whose views are in sandboxes of `provider`.
+    """A `Maker` whose machines are sandboxes of `provider`."""
 
-    `crash` is a command that kills what works for the history there, if anything does.
-    """
-
-    def __init__(
-        self,
-        kind: Callable[..., object],
-        provider: SandboxProvider,
-        spec: SandboxSpec,
-        *,
-        own_system: bool,
-        crash: str | None = None,
-    ) -> None:
-        self._kind, self._provider, self._spec, self._kill = kind, provider, spec, crash
-        self.own_system = own_system
-        self.keeps = not crash or provider.saves
-        self.crash = self._crash if crash else None
+    def __init__(self, provider: SandboxProvider, spec: SandboxSpec) -> None:
+        self._provider, self._spec = provider, spec
         self._records: dict[History, Path] = {}
         self._running: dict[History, list[str]] = {}
         """The IDs of its sandboxes that are not stopped yet."""
@@ -51,10 +37,9 @@ class Machines:
                 running.remove(id)
 
         history = History(
-            self._kind,
             folder=record,
             provider=self._provider,
-            spec=lambda name: self._spec,
+            spec=lambda: self._spec,
             secrets=Secrets([KEY]),
             repeat=repeat,
             saved=self._saves[record][:2] if record in self._saves else None,
@@ -73,15 +58,7 @@ class Machines:
         return self._saves.get(self._records[history], ("", "", 0.0))[2]
 
     async def outside(self, history: History, command: str) -> str:
-        if self.crash:
-            return (await history.views.machine.exec(command)).stdout
-        process = await asyncio.create_subprocess_shell(command, stdout=asyncio.subprocess.PIPE)
-        try:
-            return (await process.communicate())[0].decode()
-        finally:
-            if process.returncode is None:
-                process.kill()
-                await process.wait()
+        return (await history.views.machine.exec(command)).stdout
 
     async def stop_all(self) -> None:
         """Stop every machine and delete every save. Whoever makes one of these calls it at the end."""
@@ -91,6 +68,6 @@ class Machines:
             for save, *_ in self._saves.values():
                 group.create_task(repeat(partial(self._provider.forget, save)))
 
-    async def _crash(self, history: History) -> None:
+    async def crash(self, history: History) -> None:
         if history.views.machine:
-            await history.views.machine.exec(self._kill)
+            await history.views.machine.exec("pkill -9 -f /mc.helper")

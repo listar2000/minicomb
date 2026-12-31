@@ -13,3 +13,8 @@ build_timeout_sec = 1800
 [verifier]
 environment_mode = "separate"
 timeout_sec = 900
+
+[verifier.env]
+JUDGE = "openai/$model"  # LiteLLM names the kind of API first, then the model.
+OPENAI_BASE_URL = "$url"
+OPENAI_API_KEY = "$${$key_env}"
