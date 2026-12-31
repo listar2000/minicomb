@@ -15,4 +15,6 @@ A model's ID has the company in front. [Vercel's list](https://vercel.com/ai-gat
 
 It works with every built-in [harness](../harnesses/README.md).
 
+Several companies may run the same model. The gateway chooses one for each session, which then [stays with it](README.md#one-company-for-each-session).
+
 The cost of an LLM is what the gateway says about each request. The cost of an agent is what [its harness works out](../harnesses/README.md) from its own list of prices. In our tries with Pi and with Claude models in Claude Code, that was the same.

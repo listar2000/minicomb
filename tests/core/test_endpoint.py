@@ -147,11 +147,13 @@ async def test_the_session_is_sent_in_the_services_format(service):
             Message("user", "List them."),
             Message("assistant", "Which ones?"),
         ),
+        session="one",
     )
 
     [request] = service.requests
     assert request["path"] == "/v1/chat/completions"
     assert request["headers"]["Authorization"] == f"Bearer {KEY}"
+    assert request["headers"]["X-Session-Id"] == "one"
     assert request["body"]["model"] == "some/model"
 
     system, user, assistant = request["body"]["messages"]

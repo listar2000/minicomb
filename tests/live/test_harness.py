@@ -8,6 +8,7 @@ import json
 import os
 from collections.abc import AsyncIterator
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -23,7 +24,7 @@ from minicomb.plugins.endpoint import OpenAIEndpoint
 from minicomb.protocols import MEMORY, WORKSPACE, ReplyEvent, Sandbox, SandboxProvider, SandboxSpec, Usage
 from minicomb.providers import ProviderSettings
 from minicomb.settings import AgentSettings, SandboxSettings, Settings, load_plugin
-from tests.live import scripted_model
+from tests.live import relay, scripted_model
 from tests.live.needs import BEDROCK, CLOUDS, SERVICES, Service, needs
 from tests.live.scripted_model import Answer, breaks_off, refuses, runs, says
 from tests.support.world import write_files
@@ -37,8 +38,8 @@ URL = f"http://127.0.0.1:{scripted_model.PORT}/v1"
 PAID = Usage(scripted_model.INPUT_TOKENS, scripted_model.OUTPUT_TOKENS, scripted_model.COST_USD)
 THINKS_HARD = {"pi": {"defaultThinkingLevel": "high"}, "claude-code": {"effortLevel": "high"}}
 """A setting of each program that changes its requests."""
-SESSION = {"pi": "x-session-id", "claude-code": "x-claude-code-session-id"}
-"""The header in which each program says to which session a request belongs. CLIProxyAPI knows both."""
+PI_KNOWS = {"providers": {"vercel-ai-gateway": {"baseUrl": URL.removesuffix("/v1")}, "openrouter": {"baseUrl": URL}}}
+"""A `models.json` with which Pi calls the script, or the relay, where it would call a service that it knows."""
 CONFIGURING = {
     "CLAUDE.md": "Mention the heron.",
     "AGENTS.md": "Mention the heron.",
@@ -62,15 +63,17 @@ def name(request: pytest.FixtureRequest) -> str:
 class Scripted:
     """An agent in a sandbox without a network, where its model is a script."""
 
-    def __init__(self, name: str, sandbox: Sandbox, *, use: str = "proxy", model: str = "some/model") -> None:
+    def __init__(
+        self, name: str, sandbox: Sandbox, *, use: str = "proxy", model: str = "some/model", key: str = KEY
+    ) -> None:
         self.sandbox = sandbox
         self.events: list[ReplyEvent] = []
         self.name = name
         options = THINKS_HARD.get(name, {})
         agent = AgentSettings("writer", harness=name, model=model, options=options)
         provider = ProviderSettings("scripted", use=use, url=URL)
-        harness, endpoint = load_plugin("harness", name, {}), OpenAIEndpoint(URL, KEY)
-        self.session = HarnessSession(harness, sandbox, agent, provider, endpoint, Secrets([KEY]))
+        harness, endpoint = load_plugin("harness", name, {}), OpenAIEndpoint(URL, key)
+        self.session = HarnessSession(harness, sandbox, agent, provider, endpoint, Secrets([key]))
 
     async def reply(self, message: str, *answers: Answer, limit_s: float = 120) -> str:
         await self.sandbox.exec("cat > /model/answers.json", stdin=json.dumps(answers))
@@ -87,14 +90,19 @@ async def agent(name: str, provider: SandboxProvider, tmp_path: Path) -> AsyncIt
     setup = setup_of([load_plugin("harness", name, {})])
     sandbox = await provider.create(SandboxSpec(image=IMAGE, setup=setup, network=False, lifetime_s=600))
     try:
-        (tmp_path / "scripted_model.py").write_text(Path(scripted_model.__file__).read_text())
-        await sandbox.upload(tmp_path, "/model")
-        await sandbox.exec(f"mkdir {WORKSPACE}; python3 /model/scripted_model.py /model > /model/log 2>&1 &")
-        ready = f"until (< /dev/tcp/127.0.0.1/{scripted_model.PORT}) 2> /dev/null; do sleep 0.1; done"
-        assert not (await sandbox.exec(ready, timeout_s=30)).exit_code
+        await _start(scripted_model, sandbox, tmp_path)
         yield Scripted(name, sandbox)
     finally:
         await sandbox.stop()
+
+
+async def _start(service: ModuleType, sandbox: Sandbox, folder: Path, url: str = "") -> None:
+    """Start the script, or the relay to `url`, where the program looks for its model."""
+    (folder / "service.py").write_text(Path(str(service.__file__)).read_text())
+    await sandbox.upload(folder, "/model")
+    await sandbox.exec(f"mkdir {WORKSPACE}; python3 /model/service.py /model {url} > /model/log 2>&1 &")
+    ready = f"until (< /dev/tcp/127.0.0.1/{service.PORT}) 2> /dev/null; do sleep 0.1; done"
+    assert not (await sandbox.exec(ready, timeout_s=30)).exit_code
 
 
 async def test_a_reply_uses_the_tools_and_shows_each_step(agent):
@@ -152,20 +160,20 @@ async def test_a_reply_that_failed_or_was_stopped_is_remembered(agent):
     ]
 
 
-async def test_a_proxy_can_tell_sessions_apart_that_begin_in_the_same_way(agent):
-    if agent.name not in SESSION:
-        pytest.skip("nobody knows its header")
-    for session in (agent, Scripted(agent.name, agent.sandbox)):
-        await session.reply("Hello.", says("Hello."))
-        await session.reply("How are you?", says("Fine."))
-        await agent.sandbox.exec(f"rm -rf {MEMORY}*")  # Each agent has a sandbox of its own, which costs time here.
+async def test_a_service_can_tell_sessions_apart_that_begin_in_the_same_way(agent):
+    for use in ("proxy", "vercel", "openrouter"):
+        for _ in range(2):  # Each agent has a sandbox of its own, which costs time here.
+            await agent.sandbox.exec(f"rm -rf {MEMORY}/*; mkdir -p {MEMORY}/pi")
+            await agent.sandbox.exec(f"cat > {MEMORY}/pi/models.json", stdin=json.dumps(PI_KNOWS))
+            session = Scripted(agent.name, agent.sandbox, use=use)
+            await session.reply("Hello.", says("Hello."))
+            await session.reply("How are you?", says("Fine."))
 
     requests = await agent.requests("headers")
     assert not [name for headers in requests for name in headers if "_" in name], "some services refuse such a name"
-    one, still_one, two, still_two = [headers[SESSION[agent.name]] for headers in requests]
-    assert one == still_one
-    assert two == still_two
-    assert one != two
+    sessions = [headers["x-session-id"] for headers in requests]
+    assert sessions[::2] == sessions[1::2]
+    assert len(set(sessions)) == 6
 
 
 async def test_pi_does_not_take_another_model_than_the_one_in_the_settings(agent):
@@ -181,6 +189,30 @@ async def test_pi_does_not_take_another_model_than_the_one_in_the_settings(agent
 async def test_a_service_that_is_down_may_come_back(agent, answer):
     with pytest.raises(TransientError):
         await agent.reply("Hello.", *[answer] * 9)
+
+
+@pytest.mark.timeout(600)
+@pytest.mark.parametrize("service", SERVICES)
+async def test_a_session_stays_with_the_company_that_has_it_in_its_cache(name, service: Service, provider, tmp_path):
+    if service is BEDROCK:
+        pytest.skip("Amazon runs all of its models itself")
+    setup = setup_of([load_plugin("harness", name, {})])
+    sandbox = await provider.create(SandboxSpec(image=IMAGE, setup=setup, lifetime_s=600))
+    try:
+        await _start(relay, sandbox, tmp_path, service.provider.url)
+        await sandbox.exec(f"mkdir -p {MEMORY}/pi; cat > {MEMORY}/pi/models.json", stdin=json.dumps(PI_KNOWS))
+        agent = Scripted(name, sandbox, use=service.provider.name, model=service.model, key=service.key)
+        for word in ("heron", "robin", "wren"):
+            await agent.reply(f"Run `echo {word}`, and then tell me what it printed.")
+        answers = await agent.requests("answers")
+    finally:
+        await sandbox.stop()
+
+    print(*answers, sep="\n")
+    assert len(answers) >= 6
+    assert len({answer["session"] for answer in answers}) == 1
+    assert len({answer["company"] for answer in answers}) == 1
+    assert answers[-1]["cached"] > answers[-1]["input"] / 2
 
 
 @pytest.mark.timeout(600)

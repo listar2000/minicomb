@@ -81,6 +81,14 @@ On a server or in CI, the built-in providers need only their key in the environm
 
 [Settings](../settings.md#what-overrides-what) says in which order minicomb looks.
 
+## One company for each session
+
+Behind Vercel AI Gateway and OpenRouter, several companies may run the same model. Only the one that answered a session's last request has it in its cache, and there, what it has read before costs much less. So you name no company, and a session still stays with the one that it began with. If that one fails, the service takes another.
+
+For this, minicomb and its harnesses send an ID of the session with each request, in the header `x-session-id`. A [proxy](proxy.md) gets it too, and can keep each session on one of your accounts.
+
+Most models cache by themselves. Claude models cache only what a request marks. Pi marks it with the built-in providers, and Claude Code always does. An LLM does not, because most of its sessions are a single question, and marking costs more. If yours are long, turn it on in the LLM's `options`: `{ caching = "auto" }` with Vercel AI Gateway, and `{ cache_control = { type = "ephemeral" } }` with OpenRouter.
+
 ## When a provider stops answering
 
 A plan can be used up in the middle of a run, a key can be withdrawn, or a service can be down for longer than the [retries](../settings.md) take. Each further item would then only fail in the same way. So after three items in a row that failed for the same reason, no more start. Those that run go on as far as they can, and then the run ends with that reason:

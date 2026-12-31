@@ -131,6 +131,7 @@ CompletionRequest(
     messages: tuple[Message, ...],
     schema: Mapping[str, Any] | None = None,
     options: Mapping[str, Any] = {},
+    session: str = "",
 )
 ```
 
@@ -140,6 +141,7 @@ What an endpoint is asked: the messages of a session, of which the last one want
 - `CompletionRequest.messages: tuple[Message, ...]`
 - `CompletionRequest.schema: Mapping[str, Any] | None`: A JSON Schema the reply should match. The endpoint asks for it; minicomb checks the reply itself.
 - `CompletionRequest.options: Mapping[str, Any]`: Extra request fields from the settings, such as `temperature` or `reasoning`.
+- `CompletionRequest.session: str`: An ID that all requests of the session share, and no other session has. A service that has several companies behind it can then keep the session on the one whose cache has it.
 
 ## class Endpoint
 

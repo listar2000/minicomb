@@ -204,6 +204,9 @@ class CompletionRequest:
     """A JSON Schema the reply should match. The endpoint asks for it; minicomb checks the reply itself."""
     options: Mapping[str, Any] = field(default_factory=dict)
     """Extra request fields from the settings, such as `temperature` or `reasoning`."""
+    session: str = ""
+    """An ID that all requests of the session share, and no other session has. A service that has several companies
+    behind it can then keep the session on the one whose cache has it."""
 
 
 @dataclass(frozen=True)

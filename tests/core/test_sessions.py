@@ -72,6 +72,8 @@ async def test_an_llm_session_remembers_and_a_question_does_not(world):
     assert second == [*first, ("assistant", "Good."), ("user", "Where do I live?")]
     assert question == [("user", "And where now?")]
     assert all(request.options == {"temperature": 0} for request in world.requests("editor"))
+    one, still_one, other = [request.session for request in world.requests("editor")]
+    assert one == still_one != other, "a service can keep a session where its cache is"
 
 
 async def test_a_reply_that_was_cut_off_is_never_taken_for_a_whole_one(world):

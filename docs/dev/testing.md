@@ -49,6 +49,14 @@ They need real keys, so put these in `.env`, which Git ignores. A test whose var
 uv run --env-file .env --all-extras pytest tests/live
 ```
 
+When you add a harness or a provider, or take a new version of a harness, look at [which company answers](../providers/README.md#one-company-for-each-session), for each harness with each provider and for LLMs. Services and programs differ in how they name a session, and a wrong name fails nothing: it only costs more. These tests show it for each request, with what came from the cache:
+
+```sh
+uv run --env-file .env --all-extras pytest tests/live -k stays_with_the_company -rP
+```
+
+Choose a model that many companies run, such as GLM 5.3. With only one, the tests always pass.
+
 Some live tests need only Docker, so they need no key and cost nothing: those of the `docker` sandbox provider, and those that run the real program of each harness with a scripted model. The [workflow `Docker`](../../.github/workflows/docker.yml) runs them when a file that matters to them changes. In a pull request, each test of the provider runs on one of two versions of Docker, except the few that run alone, which run on both. On `main` and for every [release](../../.github/workflows/release.yml), all of them run on both. The tests of the harnesses run only on the version that GitHub's machine has. A merge does not wait for this workflow. So when it runs for your pull request, merge or turn on auto-merge only after it has passed on the latest commit.
 
 Mark a test as `long` if it takes ten seconds or more: it then begins before the others, so that they don't wait for it at the end.

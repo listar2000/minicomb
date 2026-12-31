@@ -54,6 +54,10 @@ else
     export ANTHROPIC_BASE_URL=${{url%/v1}}  # It adds `/v1` itself.
     export ANTHROPIC_AUTH_TOKEN=${{MODEL_KEY:-none}}  # Without any token it asks for a login.
     export ANTHROPIC_API_KEY=  # One in the image would be sent along.
+    # Claude Code has a header of its own for the session, but not every service with several companies behind it reads
+    # that one. This one keeps the session on the company whose cache has it.
+    [[ -s $MEMORY/id ]] || cat /proc/sys/kernel/random/uuid > "$MEMORY/id"
+    export ANTHROPIC_CUSTOM_HEADERS="x-session-id: $(< "$MEMORY/id")"
 fi
 export CLAUDE_CODE_MAX_RETRIES=3 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 export CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1  # A reply would wait for a server that the agent left running.

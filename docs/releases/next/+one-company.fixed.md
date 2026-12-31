@@ -1,0 +1,1 @@
+A session stays with [one of the companies](/docs/providers/README.md#one-company-for-each-session) behind Vercel AI Gateway or OpenRouter, so that more of it comes from the cache. Before, Pi did not name the session to Vercel AI Gateway, Claude Code did not to OpenRouter, and LLMs did not to either.

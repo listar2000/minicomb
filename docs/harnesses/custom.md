@@ -68,6 +68,7 @@ It leaves out what a harness needs in the long run. It assumes that the model ca
 ## What to look out for
 
 - **The cost.** Give what the service says, or None. Then minicomb [estimates it](../providers/README.md#what-it-costs) from the tokens, so fill in [`Usage`](../api/plugins.md#class-usage) with care: tokens from the cache cost less, and a sum of several requests looks like a long one.
+- **The session's ID.** Let the program send the header `x-session-id` with each request, with an ID that stays the same until the end of the session and that no other session has. A service with several companies behind it then [keeps the session on one](../providers/README.md#one-company-for-each-session). Without it, the next request may go to a company that does not have the session in its cache, and cost much more. If the program does not know the header but takes others, make an ID in the first reply and keep it in `$MEMORY`.
 - **Files that configure the program.** A workspace may come from anywhere. Settings, hooks or instructions that the program finds there could send the key away, so turn all of that off.
 - **Output word by word.** Let the program print whole messages, or drop the rest in the sandbox with `grep`. With a few hundred agents at once, each word that reaches minicomb keeps your machine busy.
 - **Requests for permission.** Nobody is there to answer.
@@ -86,6 +87,7 @@ They check that:
 - a reply reports each step and its tokens, and no cost that is wrong
 - instructions in the workspace, such as `AGENTS.md`, do not reach the model; add the files that only your program reads to `CONFIGURING` in that test file
 - the session remembers a reply that failed or was stopped, as far as it got
+- each request says to which session it belongs
 - a service that is down counts as a failure that may pass, after at most nine tries
 
 To your harness, the model is behind a [proxy](../providers/proxy.md). The script speaks the chat completions API and Anthropic's Messages API, always as a stream. It expects:
