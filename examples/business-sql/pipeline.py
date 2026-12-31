@@ -60,17 +60,17 @@ async def make_task(ws, tries=4) -> dict:
 
 @step(writes="request.txt")
 async def request(ws):
-    await ws.write("request.txt", (await author.ask(await file_prompt(ws, "request"))).strip())
+    await ws.write("request.txt", (await author.ask(await prompt_with(ws, "request"))).strip())
 
 
 @step(writes="database.sql")
 async def database(ws):
-    await ws.write("database.sql", code(await author.ask(await file_prompt(ws, "database", "request.txt"))))
+    await ws.write("database.sql", code(await author.ask(await prompt_with(ws, "database", "request.txt"))))
 
 
 @step(writes="query.sql")
 async def query(ws):
-    await ws.write("query.sql", code(await author.ask(await file_prompt(ws, "query", "request.txt", "database.sql"))))
+    await ws.write("query.sql", code(await author.ask(await prompt_with(ws, "query", "request.txt", "database.sql"))))
 
 
 def judges(blueprint) -> tuple[Rubric, ...]:
@@ -105,14 +105,14 @@ async def until(draft, ws, check, drafts=3):
 async def deliverable(ws, problems):
     columns, rows = run(await ws.read("database.sql"), await ws.read("query.sql"))
     result = "\n".join(map(str, [columns, *rows]))
-    message = await file_prompt(ws, "deliverable", "request.txt", "database.sql", "query.sql", result=result)
+    message = await prompt_with(ws, "deliverable", "request.txt", "database.sql", "query.sql", result=result)
     message += await correction(ws, "deliverable.json", problems)
     await ws.write_json("deliverable.json", await author.ask(message, schema=SCHEMAS["deliverable"]))
 
 
 @step(writes="second_copy.json")
 async def second_copy(ws, problems):
-    message = await file_prompt(ws, "second_copy", "request.txt", "database.sql", "query.sql", "deliverable.json")
+    message = await prompt_with(ws, "second_copy", "request.txt", "database.sql", "query.sql", "deliverable.json")
     message += await correction(ws, "second_copy.json", problems)
     await ws.write_json("second_copy.json", await author.ask(message, schema=SCHEMAS["second_copy"]))
 
@@ -140,7 +140,7 @@ async def build_task(ws):
     await ws.write("wrong/query.sql", second["wrong_queries"][0]["query"])
 
 
-async def file_prompt(ws, name, *files, **more) -> str:
+async def prompt_with(ws, name, *files, **more) -> str:
     """`prompts/<name>.md` with the blueprint, and with files of the workspace under their names without the ending."""
     texts = {Path(file).stem: await ws.read(file) for file in files}
     return prompt(name, await ws.json("blueprint.json"), **texts, **more)
