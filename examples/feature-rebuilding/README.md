@@ -38,7 +38,7 @@ minicomb show
 minicomb export --to tasks/
 ```
 
-A finished task is then a folder such as `tasks/csvq/rebuild-<feature>/`. With the default models, one input took 42 minutes and about $5.00.
+A finished task is then a folder such as `tasks/csvq/task-<feature>-<id>/`. With the default models, one input took 42 minutes and about $5.00.
 
 ## Source
 

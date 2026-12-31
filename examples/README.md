@@ -14,6 +14,6 @@ If you are new here, start with the cloud task ideas, because that pipeline has 
 | [Terminal tasks](terminal-tasks/README.md) | Tasks in which the solver repairs a machine, from questions on Server Fault. | MiniMax, [M2](https://arxiv.org/abs/2605.26494), and [SETA](https://arxiv.org/abs/2607.10891) |
 | [Office work](office-work/README.md) | Tasks in which a manager asks for a memo or a workbook that rests on a real document. | Reflection AI, [Beam](https://arxiv.org/abs/2611.26358) |
 
-In each folder, `inputs.json` lists the inputs, and `minicomb run pipeline.py:<name> -i inputs.json` starts one item for each. A pipeline picks the names of its tasks, and each task is a folder of its own that needs nothing beside it.
+In each folder, `inputs.json` lists the inputs, and `minicomb run pipeline.py:<name> -i inputs.json` starts one item for each. Each finished task is a folder of its own, `task-<name>-<id>/`, that needs nothing beside it. The ID comes from its files, so you can put the tasks of many runs into one folder.
 
 Each README follows [one template](TEMPLATE.md): what the pipeline makes, a picture of its flow, its roles and their models, what else you can change, how to run it, and the source. It also says how to make more inputs.

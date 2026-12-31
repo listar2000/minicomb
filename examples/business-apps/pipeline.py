@@ -1,7 +1,10 @@
 """Turn the description of a business app into a working copy of it, and into tasks for somebody who operates it."""
 
 import asyncio
+import hashlib
+import json
 import random
+import re
 from datetime import date
 from pathlib import Path
 
@@ -20,7 +23,7 @@ solver = Agent("solver")
 prompt = prompts(HERE / "prompts")
 
 
-@step(input="scenario.json", writes=["*/", "!app/", "report.json"])
+@step(input="scenario.json", writes=["task-*/", "report.json"])
 async def build_app(ws, requests: int = 10, max_failed: float = 0.1, trials: int = 2, at_once: int = 5) -> dict:
     await draw_day_and_names(ws)
     await write_requests(ws, requests)
@@ -36,8 +39,8 @@ async def build_app(ws, requests: int = 10, max_failed: float = 0.1, trials: int
                 made = await make_task(copy, name, request, trials)
         except Reject as rejection:
             return {"name": name, "kept": False, "why": str(rejection)}
-        await ws.copy("task", name, of=copy)
-        return {"name": name, "kept": True, **made}
+        await ws.copy("task", made["name"], of=copy)
+        return {"kept": True, **made}
 
     asked = (await ws.json("requests.json"))["requests"]
     tasks = await asyncio.gather(*(outcome(number, request) for number, request in enumerate(asked, 1)))
@@ -132,8 +135,22 @@ async def make_task(ws, name: str, request: dict, trials: int) -> dict:
         attempts=1,
         check_first=True,
     )
+    folder, settings = await folder_name(ws, name), await ws.read("task/task.toml")
+    await ws.write("task/task.toml", settings.replace(f"business-apps/{name}", f"business-apps/{folder}"))
     tried = await solve(ws.at("task"), solver, times=trials, allow_fewer=True)
-    return {"repaired": repair.attempts > 0, "solver_passed": tried.passes, "solver_trials": tried.valid}
+    return {
+        "name": folder,
+        "repaired": repair.attempts > 0,
+        "solver_passed": tried.passes,
+        "solver_trials": tried.valid,
+    }
+
+
+async def folder_name(ws, title: str) -> str:
+    """The name of the finished task in `task/`. Its end comes from the files, so equal titles do not clash."""
+    words = re.findall(r"[a-z0-9]+", title.lower())
+    files = json.dumps(await ws.at("task").hashes(), sort_keys=True)
+    return "-".join(["task", *words])[:50].rstrip("-") + "-" + hashlib.sha256(files.encode()).hexdigest()[:8]
 
 
 def answer_wanted(report: dict | None) -> list[str]:

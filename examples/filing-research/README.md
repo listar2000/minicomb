@@ -38,7 +38,7 @@ minicomb show
 minicomb export --to tasks/
 ```
 
-A finished task is then in a folder with the tickers of both companies, such as `tasks/encompass-health/ehc-achc/`. With the default models, one input took 8 to 12 minutes and between $0.90 and $2.30.
+A finished task is then in a folder such as `tasks/filings-1/task-filings-<id>/`. A solver may see this name, so it gives no company away. `research.json` beside it has them. With the default models, one input took 8 to 12 minutes and between $0.90 and $2.30.
 
 ## Source
 

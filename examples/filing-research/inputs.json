@@ -1,4 +1,4 @@
 {"items": [
-  {"file": "items/encompass-health.json", "output": "encompass-health"},
-  {"file": "items/getty-realty.json", "output": "getty-realty"}
+  {"file": "items/encompass-health.json", "output": "filings-1"},
+  {"file": "items/getty-realty.json", "output": "filings-2"}
 ]}

@@ -1,5 +1,6 @@
 """Turn a real document and an occupation into a piece of office work, as a Harbor task that a rubric grades."""
 
+import hashlib
 import json
 import re
 from asyncio import gather
@@ -36,7 +37,7 @@ FITS = {
 ask = prompts(HERE / "prompts")
 
 
-@step(input="./", writes=["*/", "!task/", "!text/", "report.json"])
+@step(input="./", writes=["task-*/", "report.json"])
 async def office_work(
     ws: Workspace, grader: dict[str, str], rounds=10, votes=3, repairs=3, tries=3, oracle_tries=5, facts=1 / 3
 ) -> dict[str, object]:
@@ -66,10 +67,17 @@ async def office_work(
         raise Reject(f"{tester} still finds faults after {repairs} repairs", problems=findings)
     solved = await try_out(ws, tries=tries, oracle_tries=oracle_tries)
 
-    await ws.copy("task", re.sub(r"[^a-z0-9]+", "-", item["occupation"]["title"].lower()).strip("-"))
+    await ws.copy("task", await folder_name(ws, item["occupation"]["title"]))
     report = {"filter": filtered, "attacks": attacks, **solved}
     await ws.write_json("report.json", report)
     return {"deliverables": (await ws.json(RUBRIC))["deliverables"], "pass_rate": solved["pass_rate"]}
+
+
+async def folder_name(ws: Workspace, title: str) -> str:
+    """The name of the finished task in `task/`. Its end comes from the files, so equal titles do not clash."""
+    words = re.findall(r"[a-z0-9]+", title.lower())
+    files = json.dumps(await ws.at("task").hashes(), sort_keys=True)
+    return "-".join(["task", *words])[:50].rstrip("-") + "-" + hashlib.sha256(files.encode()).hexdigest()[:8]
 
 
 async def lay_out(ws: Workspace, seed: str, grader: dict[str, str]) -> None:

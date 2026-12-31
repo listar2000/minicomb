@@ -1,5 +1,7 @@
 """Take a working feature out of a codebase, and make building it again a task with hidden tests."""
 
+import hashlib
+import json
 import re
 from asyncio import gather
 from collections import Counter
@@ -35,7 +37,7 @@ attacker, solver, judge = Agent("attacker"), Agent("solver"), Agent("judge")
 prompt = prompts(Path(__file__).parent / "prompts")
 
 
-@step(input="source.json", writes=["rebuild-*/", "audit.json", "measured.json"])
+@step(input="source.json", writes=["task-*/", "audit.json", "measured.json"])
 async def rebuild_feature(ws) -> dict:
     await fetch(ws)
     await design(ws)
@@ -56,8 +58,15 @@ async def rebuild_feature(ws) -> dict:
         raise Reject(f"outcome: {measured['passed']} of {measured['trials']} trials passed, and it has to be mixed")
     if unsettled := await look_at_failures(ws, logs):
         raise Reject(f"failures: the statement does not settle what a test asks for: {unsettled[0]}")
-    await ws.copy("task", "rebuild-" + re.sub(r"[^a-z0-9]+", "-", measured["feature"].lower()).strip("-"))
+    await ws.copy("task", await folder_name(ws, measured["feature"]))
     return {key: measured[key] for key in ("feature", "passed", "trials", "reference_lines", "tests")}
+
+
+async def folder_name(ws, title: str) -> str:
+    """The name of the finished task in `task/`. Its end comes from the files, so equal titles do not clash."""
+    words = re.findall(r"[a-z0-9]+", title.lower())
+    files = json.dumps(await ws.at("task").hashes(), sort_keys=True)
+    return "-".join(["task", *words])[:50].rstrip("-") + "-" + hashlib.sha256(files.encode()).hexdigest()[:8]
 
 
 FETCH = """\

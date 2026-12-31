@@ -43,7 +43,7 @@ minicomb show
 minicomb export --to tasks/
 ```
 
-A finished task is then in a folder with the name of the occupation, such as `tasks/contract-files-audit/accountants-and-auditors/`. `community-bank-peers` took 57 minutes and about $11.70 in one run. In another it took 86 minutes and about $21.60, because the filter sent the first task back.
+A finished task is then in a folder with the name of the occupation, such as `tasks/contract-files-audit/task-accountants-and-auditors-<id>/`. `community-bank-peers` took 57 minutes and about $11.70 in one run. In another it took 86 minutes and about $21.60, because the filter sent the first task back.
 
 ## Source
 

@@ -1,5 +1,6 @@
 """Turn a thread from Server Fault into a terminal task, in the variant that a solver finds hardest."""
 
+import hashlib
 import json
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -16,7 +17,6 @@ from checks import (
     remarks,
     unfit,
 )
-from threads import slug
 
 from minicomb import Agent, Reject, Version, Work, Workspace, step, verify
 from minicomb.components import prompts
@@ -39,7 +39,7 @@ investigator = Agent("investigator")
 prompt = prompts(HERE / "prompts")
 
 
-@step(input="thread.json", writes=["*/", "!task/", "difficulty.json"])
+@step(input="thread.json", writes=["task-*/", "variants/", "difficulty.json"])
 async def terminal_task(ws: Workspace, tries: int = 4, rounds: int = 2) -> dict:
     if missing := unfit(await annotate(ws)):
         raise Reject(f"annotation: {'; '.join(missing)}")
@@ -54,7 +54,9 @@ async def terminal_task(ws: Workspace, tries: int = 4, rounds: int = 2) -> dict:
         if difficulty["chosen"] is None:
             raise Reject("difficulty: solvers failed at each variant because of a flaw in its wording")
         if difficulty["pass_rate"] < 1:
-            await ws.copy("task", slug((await ws.json("thread.json"))["title"]))
+            # A solver may see the name of its task, and the title of the thread can name the cause.
+            files = json.dumps(await ws.at("task").hashes(), sort_keys=True)
+            await ws.copy("task", f"task-terminal-{hashlib.sha256(files.encode()).hexdigest()[:8]}")
             return difficulty
         if number < rounds:
             await harden(ws, trials, remarks(evolved.report))

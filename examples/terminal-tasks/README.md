@@ -39,7 +39,7 @@ minicomb show
 minicomb export --to tasks/
 ```
 
-A finished task is then in a folder with the title of the question, such as `tasks/old-release/nginx-caching-symlinks/`. Beside it, `variants/` has all three requests, and `difficulty.json` how often each was solved. `month-old-mail` took 1 hour 39 minutes and about $10, because its first task was too easy and got a harder version.
+A finished task is then in a folder such as `tasks/old-release/task-terminal-<id>/`. Beside it, `variants/` has all three requests, and `difficulty.json` how often each was solved. `month-old-mail` took 1 hour 39 minutes and about $10, because its first task was too easy and got a harder version.
 
 ## Source
 

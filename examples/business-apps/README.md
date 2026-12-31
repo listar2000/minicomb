@@ -38,7 +38,7 @@ minicomb show
 minicomb export --to tasks/
 ```
 
-Each finished task is then a folder such as `tasks/contracts/03-<name>/`, and `report.json` beside them says how the solver did. With the default models, one app with ten tasks took 23 to 34 minutes and $3 to $3.60.
+Each finished task is then a folder such as `tasks/contracts/task-03-<name>-<id>/`, and `report.json` beside them says how the solver did. With the default models, one app with ten tasks took 23 to 34 minutes and $3 to $3.60.
 
 ## Source
 
