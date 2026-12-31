@@ -41,6 +41,7 @@ async def make_task(ws, tries=4) -> dict:
     report = await verify(ws, [query_runs, judges(blueprint)])
     report.require()
 
+    # From here on it is ours: a task whose tests run the query. These drafts may be corrected.
     await until(deliverable, ws, deliverable_fits)
     await until(second_copy, ws, second_copy_tells_right_from_wrong)
     await build_task(ws)
