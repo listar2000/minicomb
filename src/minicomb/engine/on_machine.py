@@ -575,6 +575,11 @@ def _diagnose(view: str, box: int, commands: Any, error: Any) -> None:  # TEMPOR
     first = subprocess.run(
         ["bash", "-c", f"""date +%T.%N; cd {group} && for f in cgroup.procs cgroup.events cgroup.freeze cgroup.type cgroup.stat memory.max memory.current memory.events memory.swap.max pids.max pids.current pids.events cgroup.controllers cgroup.subtree_control; do echo "$f: $(tr '\\n' ' ' < $f)"; done; ls -d */; echo mc: $(ls {GROUPS}/mc | wc -l) $(cat {GROUPS}/mc/pids.max {GROUPS}/mc/pids.current {GROUPS}/mc/cgroup.subtree_control | tr '\\n' ' ')"""],
         capture_output=True, text=True, check=False).stdout
+    for mount in commands[:-1]:
+        work = os.path.dirname(mount[-1]) + "/work"
+        shutil.rmtree(work, ignore_errors=True)
+        os.mkdir(work)
+    subprocess.run([*CRUN, "delete", "--force", view], capture_output=True, check=False)
     again = [*commands]
     again[-1] = ["strace", "-f", "-s", "300", "-o", f"/tmp/strace-{view}", *commands[-1]]
     made = subprocess.run(["unshare", "--mount", "bash", "-ec", "\n".join(map(shlex.join, again))], capture_output=True, text=True, check=False)
