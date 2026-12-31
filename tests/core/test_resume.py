@@ -4,16 +4,21 @@ An item runs again only if it did not end or it failed, so most tests stop the f
 pipeline and then repair it.
 """
 
+import asyncio
 import os
 import subprocess
 import sys
-from asyncio import gather
+from asyncio import create_task, gather
+from contextlib import suppress
 from dataclasses import dataclass
+from itertools import count
 
 import pytest
 
 from minicomb import LLM, Agent, Reject, Version, check, step, verify
+from minicomb.engine.line import digest
 from minicomb.engine.record import open_record
+from minicomb.errors import WorkspaceBusy
 from minicomb.harbor import solve
 from tests.support.fakes import FakeHarness  # noqa: F401  (a test names it in the settings)
 from tests.support.this_machine import Harness  # noqa: F401  (the same)
@@ -300,6 +305,109 @@ async def test_the_same_call_made_twice_is_two_calls(world):
     assert len(world.replies("writer")) == 3
 
 
+@pytest.mark.parametrize(
+    "case", ["one between them is refused", "one is cancelled", "commands", "a failed command", "a step named run"]
+)
+async def test_equal_calls_keep_their_own_results(world, monkeypatch, case):
+    """Two draw a ticket each, in two runs, and something happens to a call beside them."""
+    tickets, drawn, slow, begun = count(1), [], [], asyncio.Event()
+
+    @step
+    async def draw(ws):
+        return next(tickets)
+
+    @step
+    async def visit(ws):
+        return (await ws.run("od -An -N8 -tu8 /dev/urandom", sees=[])).stdout
+
+    @step
+    async def try_out(ws):
+        with suppress(Reject):
+            await ws.run("false")
+        return next(tickets)
+
+    @step
+    async def run(ws):
+        return await draw(ws)
+
+    async def slow_digest(*about):
+        if slow:
+            begun.set()
+            await asyncio.sleep(slow.pop(0))
+        return await digest(*about)
+
+    @step
+    async def pipeline(ws):
+        is_first, forks = not drawn, [ws.fork(), ws.fork()]
+        if case == "commands":
+            await forks[0].write("id", "a" if is_first else "b")
+            await forks[1].write("id", "b")
+            found = [await visit(fork) for fork in forks]
+        elif case == "a failed command":
+            for name, fork in zip("ab", forks, strict=True):
+                await fork.write("id", name)
+            found = [await try_out(forks[0]) if is_first else None, await try_out(forks[1])]
+        elif case == "a step named run":
+            if not is_first:
+                await ws.run("true")
+            found = [await run(fork) for fork in forks]
+        else:
+            slow[:] = [0.1, 0] if is_first else [0, 0.1]  # Their files are read in another order in the second run.
+            calls = [create_task(draw(forks[0])), create_task(draw(forks[0])), create_task(draw(forks[1]))]
+            if case == "one is cancelled" and is_first:
+                await begun.wait()
+                calls[0].cancel()
+            one, refused, other = await gather(*calls, return_exceptions=True)
+            assert isinstance(one, asyncio.CancelledError) == (case == "one is cancelled" and is_first)
+            assert isinstance(refused, WorkspaceBusy)
+            found = [one, other]
+        drawn.append(found)
+        raise ValueError("a bug that nobody repairs, so the item runs every time")
+
+    monkeypatch.setattr("minicomb.engine.call.digest", slow_digest)
+    await world.run_one(pipeline)
+    await world.run_one(pipeline)
+
+    first, second = drawn
+    assert second[1] == first[1] and second[0] != second[1]
+    assert second[0] == first[0] or case in ("one is cancelled", "a failed command")
+
+
+async def test_an_edited_pipeline_keeps_the_equal_calls_of_each_step_with_the_same_arguments(world):
+    def visit_in(version):
+        if version == 1:
+
+            @step
+            async def visit(ws, city):
+                await Agent("writer").work(ws, "Write note.md.")
+        else:
+
+            @step
+            async def visit(ws, city):
+                """Its source is another one, and nothing else."""
+                await Agent("writer").work(ws, "Write note.md.")
+
+        return visit
+
+    async def notes_of(cities, visit):
+        @step
+        async def pipeline(ws):
+            forks = {city: ws.fork() for city in cities}
+            for city, fork in forks.items():
+                await visit(fork, city)
+            notes.append({city: await fork.read("note.md") for city, fork in forks.items()})
+            raise ValueError("a bug that nobody repairs, so the item runs every time")
+
+        await world.run_one(pipeline)
+        return notes[-1]
+
+    notes = []
+    world.agent("writer", lambda reply: reply.write("note.md", str(len(world.replies("writer")))))
+    assert await notes_of(["Paris", "Rome", "Oslo"], visit_in(1)) == {"Paris": "1", "Rome": "2", "Oslo": "3"}
+    assert await notes_of(["Rome", "Oslo"], visit_in(2)) == {"Rome": "2", "Oslo": "3"}
+    assert await notes_of(["Bonn", "Oslo"], visit_in(2)) == {"Bonn": "4", "Oslo": "3"}, "nobody knows whose it was"
+
+
 async def test_a_rejection_that_was_caught_is_raised_again(world):
     bug = Bug()
 
@@ -419,6 +527,34 @@ async def test_redo_starts_the_items_that_called_the_step_again_even_when_done(w
     assert outcomes["page"].files["page.md"] == "Page 2", outcomes["page"].reason
     assert (len(world.replies("scout")), len(world.replies("writer"))) == (2, 2)
     assert world.state.items["facts"].started_at == started, "it never called the step"
+
+
+async def test_redo_leaves_the_result_of_an_equal_call_in_another_step(world):
+    @step
+    async def report(ws):
+        await ws.write("total", totals[-1])
+
+    @step
+    async def left(ws):
+        await report(ws)
+
+    @step
+    async def right(ws):
+        await report(ws)
+
+    @step
+    async def pipeline(ws):
+        forks = ws.fork(), ws.fork()
+        await left(forks[0])
+        await right(forks[1])
+        return [await fork.read("total") for fork in forks]
+
+    totals = ["wrong"]
+    await world.run_one(pipeline)
+    totals.append("correct")
+    item = await world.run_one(pipeline, redo=["left"])
+
+    assert item.value == ["correct", "wrong"], item.reason
 
 
 @pytest.mark.parametrize("asked", [{"redo": ["write"]}, {"again": ["rejected"]}])

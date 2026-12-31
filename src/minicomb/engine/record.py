@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from minicomb.engine.events import Event, ItemState, RunState, fold
-from minicomb.engine.kept import Kept, SavedCall
+from minicomb.engine.kept import Kept
 from minicomb.engine.parts import ItemVersion, Parts
 from minicomb.engine.secrets import Secrets
 from minicomb.errors import MinicombError, SettingsError, instead, nearest
@@ -31,7 +31,7 @@ from minicomb.protocols import Message
 from minicomb.settings import Settings
 from minicomb.workspace import Version
 
-FORMAT = 6
+FORMAT = 7
 """The number of the record's format. Raise it with any change after which older records cannot be read, or are read
 wrongly."""
 
@@ -157,8 +157,6 @@ class ItemWriter:
         self.history = self._folder / _HISTORY
         """What the history of the item keeps on this computer. Nothing else looks into it."""
         self._results = record.path / "results" / id
-        self._keys: set[str] = set()
-        """Those of the calls that the item has come to since it started."""
         self._numbers = itertools.count(1)
 
     @property
@@ -183,24 +181,7 @@ class ItemWriter:
         for folder in self._folder.glob(f"{CALLS}/*"):
             if folder.name not in calls:
                 shutil.rmtree(folder, ignore_errors=True)
-        self._keys.clear()
         self._numbers = itertools.count(1 + max(map(_number, calls), default=0))
-
-    def claim(self, alike: str, place: str, holds: Callable[[SavedCall], bool]) -> tuple[str, SavedCall | None]:
-        """The `SavedCall.key` for a call with this hash at `place`, and the saved call to use for it, if there is one
-        for which `holds` is true. Equal calls may come in any order. No two get the same key, which also names their
-        sessions, so each goes on with all that one of them had, and three equal calls stay three."""
-        saved = [
-            call
-            for call in self.kept.calls.values()
-            if call.key.startswith(f"{alike}-") and call.key not in self._keys and holds(call)
-        ]
-        # Each should get its own result again.
-        chosen = min(saved, key=lambda call: (call.place != place, call.outcome == "cut off"), default=None)
-        numbered = (f"{alike}-{number}" for number in itertools.count(1))
-        key = chosen.key if chosen else next(key for key in numbered if key not in self._keys)
-        self._keys.add(key)
-        return key, chosen
 
     def new_call(self, name: str) -> str:
         """What `SavedCall.folder` says of a new one."""

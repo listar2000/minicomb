@@ -307,6 +307,30 @@ async def test_a_later_run_goes_on_with_all_that_the_same_agent_had_done(world, 
     assert found[:5] == ["1 ", "1 1 ", "1 1 1 ", "1 1 1 1 ", then], "with another key, only the loop goes on"
 
 
+async def test_a_session_goes_on_when_an_equal_loop_in_another_folder_is_taken_out(world):
+    folders, is_written = ["one", "two"], asyncio.Event()
+
+    @step
+    async def pipeline(ws):
+        for folder in folders:
+            await Agent("writer").work(ws.at(folder), "Write page.md.")
+
+    async def writer(reply):
+        add(reply, "page.md", f"{reply.session} ")
+        if len(world.replies("writer")) == 2:
+            is_written.set()
+            await asyncio.Event().wait()
+
+    world.agent("writer", writer)
+    run = await world.start(pipeline, {"item": {}}, until=is_written)
+    run.cancel()
+    await asyncio.wait([run])
+    folders.remove("one")
+    item = await world.run_one(pipeline)
+
+    assert item.files == {"two/page.md": "2 2 "}, item.reason
+
+
 async def test_equal_loops_side_by_side_do_not_get_the_same_reply(world):
     """The machine is lost while one works, and the replies of the others are in the record already. Then this happens
     again."""

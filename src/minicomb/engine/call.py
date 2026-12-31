@@ -135,8 +135,6 @@ class Call:
     run: Run
     life: Life
     name: str = ""
-    place: str = ""
-    """Where it is in the item, such as `field_guide/draft#2/writer.work`."""
     step: str | None = None
     """The steps around it, and itself if it is one. `Event.step` says how they are written."""
     outer: str | None = None
@@ -149,12 +147,24 @@ class Call:
     """Its arguments by name, which may not change while it runs."""
     key: str = ""
     """What `SavedCall.key` says, once it is known that this call may be saved."""
+    scope: str = ""
+    """Which step this is, for the keys of the calls in it: a hash of its name, its folder, its arguments and the steps
+    around it, and its number among equal steps. It has neither the source nor the files, so an edit of a step keeps
+    what is saved in it."""
+    has_key: asyncio.Event = field(default_factory=asyncio.Event)
+    """Whether `key` is set, or never will be."""
+    before: Call | None = None
+    """The call of the same name that started before this one in the same call, until this one has its key."""
+    last: dict[str, Call] = field(default_factory=dict)
+    """The call in this one that started last, for each name."""
     saved: SavedCall | None = None
     """What the record has of this call so far."""
     replies: list[SavedReply] = field(default_factory=list)
     """Those of a loop, also from earlier runs."""
     has_calls: bool = False
     """Whether it made a call that keeps it from being saved as one. A command does not."""
+    has_saved: bool = False
+    """Whether the record has a result of a call in it."""
     ended: bool = False
     may_go_on: bool = False
     """Whether it ended because it was stopped, or by an error that may pass. Then its agents can go on later."""
@@ -189,7 +199,6 @@ class Call:
             self.run,
             self.life,
             name,
-            place=f"{self.place}/{numbered}" if self.place else numbered,
             step=self.step if not is_step else f"{self.step}/{numbered}" if self.step else numbered,
             outer=None if is_step else self.outer or numbered,
             around=self,
@@ -220,6 +229,9 @@ class Call:
     ) -> T:
         """Do the work of this call, or reuse a saved one, as `saved_call` says. What it changed lands only where `only`
         covers it."""
+        assert self.around
+        if self.around.saves_inner:
+            self.before, self.around.last[self.name] = self.around.last.get(self.name), self
         await self.life.goes_on(self)
         try:
             if ws:
@@ -227,18 +239,21 @@ class Call:
                 check_own(ws, self.life.workspace)
             with claiming(ws, *writes) if ws else nullcontext():
                 mine = await branch(ws, may_change=only) if ws else None
-                if self.around and self.around.around is None:
+                if self.around.around is None:
                     self.life.left = mine
                 return await self._make(ws, mine, arguments, body, sees, only, reuse)
         finally:
+            self.has_key.set()
+            self.around.has_saved |= self.saved is not None
             self.life.has_finished(self)
 
     async def _make(self, ws: Any, mine: Any, arguments: Any, body: Any, sees: Any, only: Any, reuse: Any) -> Any:
         start = None
         if self.around and self.around.saves_inner:
-            alike = await self._hash_of(mine, arguments, sees)
-            self.key, self.saved = self.item.claim(
-                alike, self.place, lambda saved: saved.uses == self._versions(saved.uses)
+            await to_the_end(self._take_key(mine, arguments, sees))
+            same = (saved for saved in self.item.kept.calls.values() if saved.key == self.key)
+            self.saved = next(
+                (it for it in same if it.scope in ("", self.scope) and it.uses == self._versions(it.uses)), None
             )
         if self.saved and self.saved.outcome == "cut off":
             self.replies = [*self.saved.replies]
@@ -285,13 +300,35 @@ class Call:
             self.emit_commit(await land(mine, ws, only=only))
         return value
 
-    async def _hash_of(self, mine: Workspace | None, arguments: Mapping[str, Any], sees: Sequence[Patterns]) -> str:
-        """A hash of all that the result depends on, except for the settings."""
+    async def _take_key(self, mine: Any, arguments: Any, sees: Any) -> None:
+        """Set `key` and `scope`. Equal calls are numbered in the order in which they started, which is the same in a
+        later run."""
+        assert self.around
+        alike, scope = await self._hashes(mine, arguments, sees)
+        while self.before:  # One that ended without a key says nothing of those before it.
+            await self.before.has_key.wait()
+            self.before = None if self.before.key else self.before.before
+        self.key = self.around.numbered(alike)
+        if self.is_step:
+            self.scope = self.around.numbered(scope)
+        self.has_key.set()
+
+    def numbered(self, alike: str) -> str:
+        """A name for something in this call. Those that are `alike` get different ones, by their order."""
+        name = _hash([self.scope, alike])
+        self.names[name] += 1
+        return f"{name}-{self.names[name]}"
+
+    async def _hashes(
+        self, mine: Workspace | None, arguments: Mapping[str, Any], sees: Sequence[Patterns]
+    ) -> tuple[str, str]:
+        """A hash of all that the result depends on, except for the settings, and one for `scope`."""
         given = dict(arguments)
         contents = {id(version): await digest(version, None) for version in versions_in(given)}
         seen = {patterns: await digest(mine, patterns) for patterns in dict.fromkeys(sees)} if mine else {}
-        encoded = encode(given, lambda version: contents[id(version)])
-        return _hash([self.name, mine and mine.folder, encoded, [seen[patterns] for patterns in sees if mine]])
+        encoded, own = (encode(some, lambda version: contents[id(version)]) for some in (given, dict(self.given)))
+        whole = [self.name, mine and mine.folder, encoded, [seen[patterns] for patterns in sees if mine]]
+        return _hash(whole), _hash([self.name, mine and mine.folder, own])
 
     def name_session(self, agent: AgentSettings, about: Any) -> str:
         """A name for a session with an agent. When the item starts again, it gets the same one if the same agent begins
@@ -417,8 +454,8 @@ class Call:
             folder,
             self.name,
             self.step or "",
-            self.place,
             self.key,
+            self.scope if self.has_saved else "",
             self._versions(self.uses),
             outcome,
             until_again,
