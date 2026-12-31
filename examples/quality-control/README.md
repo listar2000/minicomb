@@ -10,23 +10,25 @@ The task that is here asks which customers owe money for more than 30 days. Its 
 
 A finding needs two parties that agree against the reward: the maker and a judge, or two judges for a recorded trial. The report rejects a task for a serious fault only if a solver met it, or if solvers passed without a part of the task. It warns of the others.
 
+A judge also compares how the solvers read the instruction. Where two of them read a sentence differently and nothing settles who is right, the instruction is at fault, whatever the rewards say. The second judge gets the same question without knowing what anybody did.
+
 ## Roles and models
 
 | Role | What it does | Default model | Setting |
 | --- | --- | --- | --- |
 | Maker | Reads the whole task and writes probes | `openai/gpt-6.2-sol` | `[agent.default]` |
-| Judge | Says what a piece of work deserves, without its reward | `anthropic/claude-opus-5.6` | `[agent.judge]` |
-| Second judge | Looks again at a trial that seems wrongly graded | `google/gemini-4-neon` | `[agent.second_judge]` |
+| Judge | Says what a piece of work deserves, without its reward, and finds what solvers read in two ways | `anthropic/claude-opus-5.6` | `[agent.judge]` |
+| Second judge | Looks again at a trial that seems wrongly graded, and at each unclear point | `google/gemini-4-neon` | `[agent.second_judge]` |
 | Editor | Puts findings with the same cause together, and says who would meet them | `openai/gpt-6.2-sol` | `[llm.editor]` |
-| Solver | Tries a filing task without its first half | `deepseek/deepseek-v4.1-flash-1214` | `[agent.solver]` |
+| Solver | Tries a task that came without trials, and a filing task without its first half | `deepseek/deepseek-v4.1-flash-1214` | `[agent.solver]` |
 
 Change them in [`minicomb.toml`](minicomb.toml). Take a judge of another family than the maker, and test it first: some strong models call much right work wrong.
 
 ## What else you can change
 
-- **Inputs.** An input is a folder with a `task/`. Add `trials/` if you have some, as Harbor leaves them, and the report also says which trials got the wrong reward. One input is here, without trials, listed in [`inputs.json`](inputs.json).
+- **Inputs.** An input is a folder with a `task/`. Add `trials/` if you have some, as Harbor leaves them. Without them, the solver tries the task four times. One input is here, without trials, listed in [`inputs.json`](inputs.json).
 - **The kind of task.** Run `business_sql`, `business_apps`, `filing_research`, `feature_rebuilding`, `office_work` or `terminal_tasks`. What differs between them is in [`kinds.py`](kinds.py). Add an entry for a kind of your own.
-- **Numbers.** A maker writes `count` probes for each angle in each of `rounds`, and judges read at most `most_trials` trials.
+- **Numbers.** A maker writes `count` probes for each angle in each of `rounds`, and judges read at most `most_trials` trials. With `--set pipeline.count=0` there are no probes: the verdict then rests on what solvers did, which is cheaper and finds fewer faults.
 - **The rule for the verdict** is the function `weight` in [`pipeline.py`](pipeline.py). Be stricter if you train a model on the tasks.
 
 ## Run it
