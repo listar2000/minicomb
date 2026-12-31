@@ -2,7 +2,7 @@
 
 This pipeline takes an open-source command-line program for AWS, pinned to a commit, and makes a task from it: "Here is the compiled program and a short guide. Write your own program that behaves the same." The tests run against [Floci](https://github.com/floci-io/floci), an emulator of AWS that starts without an account.
 
-One task that it made asks the solver to rebuild [ssmsh](https://github.com/bwhaley/ssmsh), a shell for the Parameter Store of AWS. Its 15 tests compare what the solver's program prints, and what it leaves in the store.
+One task that it made asks the solver to rebuild [ssmsh](https://github.com/bwhaley/ssmsh), a shell for the Parameter Store of AWS. Its tests compare what the solver's program prints, and what it leaves in the store.
 
 ## How it works
 
@@ -37,7 +37,11 @@ minicomb show
 minicomb export --to tasks
 ```
 
-The result is in the folder `export/` of the item, in `tasks/`: the task in `task/`, and how it ended in `record.json`. Our last run took 22 minutes and $3, and the curator needed two attempts. In it, only the judge was the default model. The preparer and the curator were a cheaper one, GPT-6.2 Sol, so expect to pay more with the defaults.
+The result is in the folder `export/` of the item, in `tasks/`: the task in `task/`, and how it ended in `record.json`.
+
+A run in Docker took 34 minutes and cost $6.77. The pipeline accepted the `ssmsh` task with 61 tests. We used Claude Opus 5.5 through Vercel AI Gateway for all three roles.
+
+An earlier run at Sail took 22 minutes and cost $3. The preparer and the curator used GPT-6.2 Sol, and the judge used Claude Opus 5.5 through a gateway. The curator needed two attempts.
 
 ## Source
 
@@ -49,4 +53,3 @@ Ours.
 - **The task includes the compiled program,** so its licence has to let you pass that on.
 - **A solver can run the real program but not read it,** because of the file's permissions. The tests run in a container of their own, which gets only the solver's folder.
 - **The choice of the judge matters.** Another model in its place refused a task five times over rare wordings of error messages. That task passed the final trials when we ran them anyway.
-- **We have run this version on Docker only with scripted agents,** and have not called Claude directly on Bedrock. Our last run was at Sail. It reached Claude, which was only the judge there, through a gateway.
