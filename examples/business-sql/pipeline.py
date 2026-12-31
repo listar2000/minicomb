@@ -29,7 +29,7 @@ investigator, reviser = Agent("investigator"), Agent("reviser")
 ask = prompts(HERE / "prompts")
 
 
-@step(input="./", writes=["task/", "record.json"])
+@step(input="blueprint.json", writes=["*/", "!task/", "!wrong/", "record.json"])
 async def make_task(ws, tries=4, rounds=1) -> dict:
     if rounds < 1:
         raise SettingsError("Set pipeline.rounds to at least 1 to try the task")
@@ -57,8 +57,10 @@ async def make_task(ws, tries=4, rounds=1) -> dict:
         asked = await end.task.read("request.txt")
         scores = await end.task.json("scores.json")
 
+    blueprint = await ws.json("blueprint.json")
+    await ws.copy("task", blueprint["topic"].lower().replace(" ", "-"))
     record = {
-        "blueprint": await ws.json("blueprint.json"),
+        "blueprint": blueprint,
         "request": asked,
         "scores": scores,
         "solver": {"passed": trials.passes, "of": trials.valid},

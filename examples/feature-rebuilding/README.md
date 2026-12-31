@@ -23,7 +23,7 @@ Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set a
 
 ## What else you can change
 
-- **Inputs.** An input is one `source.json` with a repository, a commit and the hash of its archive, and two are here. The project has to build and pass its tests without a network. [The notes](NOTES.md#the-inputs) say more.
+- **Inputs.** An input is a file with a repository, a commit and the hash of its archive. Two are here, listed in [`inputs.json`](inputs.json). The project has to build and pass its tests without a network. [The notes](NOTES.md#the-inputs) say more.
 - **Languages.** [`base/Dockerfile`](base/Dockerfile) has Go, Node.js, Python and C++. Add there what else a project needs.
 - **Where it runs.** On Sail by default. For Docker or Modal, change `[sandbox.default]` and `[service.harbor.options]`, and take `SAIL_API_KEY` out of `pass_env`. We have not tried them here.
 
@@ -33,11 +33,12 @@ You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and o
 
 ```sh
 export AI_GATEWAY_API_KEY=... SAIL_API_KEY=...
-minicomb run pipeline.py:rebuild_feature items/*/
+minicomb run pipeline.py:rebuild_feature -i inputs.json
 minicomb show
+minicomb export --to tasks/
 ```
 
-A finished task is in `records/runs/<run>/<item>/output/task/`. With the default models, one input took 42 minutes and about $5.00.
+A finished task is then a folder such as `tasks/csvq/rebuild-<feature>/`. With the default models, one input took 42 minutes and about $5.00.
 
 ## Source
 

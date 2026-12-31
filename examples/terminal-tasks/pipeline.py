@@ -16,6 +16,7 @@ from checks import (
     remarks,
     unfit,
 )
+from threads import slug
 
 from minicomb import Agent, Reject, Version, Work, Workspace, step, verify
 from minicomb.components import prompts
@@ -38,7 +39,7 @@ investigator = Agent("investigator")
 prompt = prompts(HERE / "prompts")
 
 
-@step(input="./", writes=["task/", "variants/", "difficulty.json"])
+@step(input="thread.json", writes=["*/", "!task/", "difficulty.json"])
 async def terminal_task(ws: Workspace, tries: int = 4, rounds: int = 2) -> dict:
     if missing := unfit(await annotate(ws)):
         raise Reject(f"annotation: {'; '.join(missing)}")
@@ -53,6 +54,7 @@ async def terminal_task(ws: Workspace, tries: int = 4, rounds: int = 2) -> dict:
         if difficulty["chosen"] is None:
             raise Reject("difficulty: solvers failed at each variant because of a flaw in its wording")
         if difficulty["pass_rate"] < 1:
+            await ws.copy("task", slug((await ws.json("thread.json"))["title"]))
             return difficulty
         if number < rounds:
             await harden(ws, trials, remarks(evolved.report))

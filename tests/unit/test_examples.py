@@ -7,12 +7,22 @@ from pathlib import Path
 import pytest
 from harbor.models.task.config import TaskConfig
 
+from minicomb.engine.inputs import read_entries
+from minicomb.engine.step import needs_of
 from minicomb.settings import load_settings
 
 EXAMPLES = Path(__file__).parents[2] / "examples"
+each_example = pytest.mark.parametrize("name", sorted(page.parent.name for page in EXAMPLES.glob("*/pipeline.py")))
 
 
-@pytest.mark.parametrize("name", sorted(page.parent.name for page in EXAMPLES.glob("*/pipeline.py")))
+@each_example
+def test_the_command_in_the_readme_of_an_example_fits_its_inputs(name, load_example):
+    page = (EXAMPLES / name / "README.md").read_text()
+    [pipeline] = re.findall(r"^minicomb run pipeline\.py:(\w+) -i inputs\.json$", page, re.MULTILINE)
+    assert read_entries([], [], EXAMPLES / name / "inputs.json", needs_of(getattr(load_example(name), pipeline)))
+
+
+@each_example
 def test_the_readme_of_an_example_follows_the_template(name):
     def headings(page: Path) -> list[str]:
         return re.findall(r"^## (.+)$", page.read_text(), re.MULTILINE)

@@ -20,7 +20,7 @@ solver = Agent("solver")
 prompt = prompts(HERE / "prompts")
 
 
-@step(input="./", writes=["tasks/", "report.json"])
+@step(input="scenario.json", writes=["*/", "!app/", "report.json"])
 async def build_app(ws, requests: int = 10, max_failed: float = 0.1, trials: int = 2, at_once: int = 5) -> dict:
     await draw_day_and_names(ws)
     await write_requests(ws, requests)
@@ -36,12 +36,12 @@ async def build_app(ws, requests: int = 10, max_failed: float = 0.1, trials: int
                 made = await make_task(copy, name, request, trials)
         except Reject as rejection:
             return {"name": name, "kept": False, "why": str(rejection)}
-        await ws.copy("task", f"tasks/{name}", of=copy)
+        await ws.copy("task", name, of=copy)
         return {"name": name, "kept": True, **made}
 
     asked = (await ws.json("requests.json"))["requests"]
     tasks = await asyncio.gather(*(outcome(number, request) for number, request in enumerate(asked, 1)))
-    if not await ws.exists("tasks/"):
+    if not any(task["kept"] for task in tasks):
         raise Reject("not one of the tasks could be proven", problems=[task["why"] for task in tasks])
 
     records = (await ws.json("loaded.json"))["records"]

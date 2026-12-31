@@ -24,7 +24,7 @@ Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set l
 
 ## What else you can change
 
-- **Inputs.** An input is one `blueprint.json`, and two are here. `python draw.py more-items 20 7` draws 20 more, and another number than 7 draws others.
+- **Inputs.** An input is a blueprint. Two are here, listed in [`inputs.json`](inputs.json). `python draw.py more-items 20 7` draws 20 more, for `minicomb run pipeline.py:make_task more-items/*.json`. Another number than 7 draws others.
 - **Tries of the solver.** `--set pipeline.tries=8`.
 - **Rounds.** `--set pipeline.rounds=3` gives the task up to three [rounds](NOTES.md#revising-a-task) to prove hard but fair. The default is one, for measurement only.
 - **Where it runs.** On Sail by default. For Docker or Modal, change `[sandbox.default]` and `[service.harbor.options]`, and take `SAIL_API_KEY` out of `pass_env`. We have tried Docker here, and not Modal.
@@ -35,11 +35,12 @@ You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and o
 
 ```sh
 export AI_GATEWAY_API_KEY=... SAIL_API_KEY=...
-minicomb run pipeline.py:make_task items/*/
+minicomb run pipeline.py:make_task -i inputs.json
 minicomb show
+minicomb export --to tasks/
 ```
 
-A finished task is in `records/runs/<run>/<item>/output/task/`. With the default models, one input took 4 minutes and about $0.55.
+A finished task is then in `tasks/6-course-enrollment/course-enrollment/`, for example. With the default models, one input took 4 minutes and about $0.55.
 
 ## Source
 

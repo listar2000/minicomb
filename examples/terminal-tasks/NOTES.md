@@ -59,10 +59,10 @@ To look at the others, download `serverfault.com.7z` (860 MB) from that page int
 
 ```sh
 uvx --python 3.13 py7zr x serverfault.com.7z serverfault/   # or any other program for 7z; needs 4.3 GB
-python threads.py serverfault/ threads/                     # one minute; writes threads/<ID>/thread.json
+python threads.py serverfault/ threads/                     # one minute; writes threads/<ID>.json
 ```
 
-Then copy the folders you like to `items/`. The pipeline reads the title, the tags and of each post `link`, `author`, `licence` and `text`, and `author_link` if there is one, so you can also write a `thread.json` by hand.
+Then copy the files you like to `items/`, and add them to [`inputs.json`](inputs.json). The pipeline reads the title, the tags and of each post `link`, `author`, `licence` and `text`, and `author_link` if there is one, so you can also write such a file by hand.
 
 Do not take threads from the sites or their API: their [Acceptable Use Policy](https://policies.stackoverflow.co/stack-overflow/acceptable-use-policy/) forbids collecting posts by program to build or test generative AI without written consent. Dumps from July 2024 on are [given only to those](https://www.devclass.com/development/2024/07/30/stack-exchange-restricts-access-to-dump-of-user-contributed-data-critics-complain-this-contradicts-license/1625192) who agree not to train a language model with them.
 

@@ -57,7 +57,7 @@ With the default models, we ran `community-bank-peers` twice, on 2026-12-29 and 
 
 ## Add an input
 
-Make a folder in `items/` with a document (PDF, Word, Excel, CSV, Markdown or text) of up to about 40 pages, and an `item.json` like the others. Or give the address and the SHA-256 of the document in `source`, and `uv run fetch.py` downloads it and keeps only the `pages` that you name. The document becomes part of the task, so its licence has to let you share it.
+Make a folder in `items/` with a document (PDF, Word, Excel, CSV, Markdown or text) of up to about 40 pages, and an `item.json` like the others, and add the folder to [`inputs.json`](inputs.json). Or give the address and the SHA-256 of the document in `source`, and `uv run fetch.py` downloads it and keeps only the `pages` that you name. The document becomes part of the task, so its licence has to let you share it.
 
 ## Licences
 

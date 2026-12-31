@@ -38,7 +38,7 @@ explorer, bridger, collector = Agent("explorer"), Agent("bridger"), Agent("colle
 verifier, solver = LLM("verifier"), Agent("solver")
 
 
-@step(input="./", writes=["task/", "research.json"])
+@step(input="company.json", writes=["*/", "!hop-*/", "!task/", "!wrong/", "research.json"])
 async def research(ws, extensions: int = 1, trials: int = 4) -> dict:
     """One item is one company. Each extension leads on to another company, as one more hop."""
     if extensions < 1:
@@ -62,6 +62,7 @@ async def research(ws, extensions: int = 1, trials: int = 4) -> dict:
     tried = await solve(ws.at("task"), solver, times=trials, replacements=2)
     rewards = [await tried.logs.json(name) for name in await tried.logs.files("*/verifier/reward.json")]
     measured = {name: round(sum(each[name] for each in rewards) / len(rewards), 2) for name in rewards[0]}
+    await ws.copy("task", "-".join(tickers).lower())
     await ws.write_json("research.json", found | {"attempts": attempts, "solver": measured})
     return {
         "companies": tickers,

@@ -1,6 +1,6 @@
 """Pick threads from the dump of Server Fault by rules. The items of this pipeline come from here.
 
-python threads.py serverfault/ threads/    write each thread that passes to threads/<ID>/thread.json
+python threads.py serverfault/ threads/    write each thread that passes to threads/<ID>.json
 """
 
 import json
@@ -57,10 +57,10 @@ def main(dump: Path, folder: Path) -> None:
 
     users = {post.get("OwnerUserId") for posts in threads.values() for post in posts}
     names = {row["Id"]: row["DisplayName"] for row in rows(dump / "Users.xml") if row["Id"] in users}
+    folder.mkdir(parents=True, exist_ok=True)
     for number, posts in threads.items():
-        (folder / number).mkdir(parents=True, exist_ok=True)
         text = json.dumps(thread(posts, names), indent=2, ensure_ascii=False)
-        (folder / number / "thread.json").write_text(text + "\n")
+        (folder / f"{number}.json").write_text(text + "\n")
     print(f"{len(threads)} threads pass the rules")
 
 

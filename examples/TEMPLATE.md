@@ -30,12 +30,12 @@ and brings its font for all characters of ASCII, and change its `<desc>` too. Wr
 
 ## What else you can change
 
-<!-- The inputs: what one is, how many are here, and how to make more. Then the few numbers worth changing, and where
+<!-- The inputs: what one is, how many `inputs.json` lists, and how to make more. Then the few numbers worth changing, and where
 the sandboxes run. -->
 
 ## Run it
 
-<!-- What it needs, the commands, where the result is, and about how long one input takes and what it costs. -->
+<!-- What it needs, the commands (`run` with `-i inputs.json`, `show`, `export`), where the exported result is, and about how long one input takes and what it costs. -->
 
 ## Source
 

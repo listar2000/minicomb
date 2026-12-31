@@ -1,5 +1,6 @@
 """Take a working feature out of a codebase, and make building it again a task with hidden tests."""
 
+import re
 from asyncio import gather
 from collections import Counter
 from pathlib import Path
@@ -34,7 +35,7 @@ attacker, solver, judge = Agent("attacker"), Agent("solver"), Agent("judge")
 prompt = prompts(Path(__file__).parent / "prompts")
 
 
-@step(input="./", writes=["task/", "audit.json", "measured.json"])
+@step(input="source.json", writes=["rebuild-*/", "audit.json", "measured.json"])
 async def rebuild_feature(ws) -> dict:
     await fetch(ws)
     await design(ws)
@@ -55,6 +56,7 @@ async def rebuild_feature(ws) -> dict:
         raise Reject(f"outcome: {measured['passed']} of {measured['trials']} trials passed, and it has to be mixed")
     if unsettled := await look_at_failures(ws, logs):
         raise Reject(f"failures: the statement does not settle what a test asks for: {unsettled[0]}")
+    await ws.copy("task", "rebuild-" + re.sub(r"[^a-z0-9]+", "-", measured["feature"].lower()).strip("-"))
     return {key: measured[key] for key in ("feature", "passed", "trials", "reference_lines", "tests")}
 
 
