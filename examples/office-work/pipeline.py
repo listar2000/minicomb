@@ -140,8 +140,8 @@ async def build(ws: Workspace, seed: str, findings: list[str], *, rounds: int, f
 
 @step
 async def independent_filter(ws: Workspace, *, votes: int) -> tuple[dict[str, int], list[str]]:
-    """Judges of another model family give 0 points for a serious defect. If a majority gives 0 for the same class,
-    send back every problem from every vote."""
+    """Judges give 0 points for a serious defect. If a majority gives 0 for the same class, send back every problem
+    from every vote."""
     report = await verify(ws, [(defects,) * votes])
     seen = {defect: sum(not (each.scores or {}).get(defect) for each in report.results) for defect in DEFECTS}
     return seen, [*report.problems] if any(2 * count > votes for count in seen.values()) else []

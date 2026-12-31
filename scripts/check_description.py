@@ -17,7 +17,7 @@ RUNS_AGENTS = (
     "src/minicomb/plugins/harnesses/**",
 )
 EXAMPLE_DOCS = ("examples/*/README.md", "examples/*/NOTES.md", "examples/*/flow.svg")
-DOCS = ("*.md", "docs/**/*.md", "contributing/**/*.md", "examples/*.md", "examples/*/README.md", "examples/*/NOTES.md")
+DOCS = ("*.md", "docs/**/*.md", "contributing/**/*.md", "examples/*.md", "examples/**/README.md", "examples/*/NOTES.md")
 MADE = "docs/api/**"
 
 
@@ -71,7 +71,7 @@ def main(base: str, body: str) -> int:
     longer = words("HEAD") - words(base)
     if longer > 0 and not re.search(r"^Docs grew: *[^\s<]", body, re.MULTILINE):
         problems.append(f"The docs have {longer} more words. Correct or cut what is there, or say in a line that")
-        problems.append("begins with `Docs grew:` which new feature needs them. See contributing/writing.md.")
+        problems.append("begins with `Docs grew:` which feature or fact needs them. See contributing/writing.md.")
 
     print(f"Tests: {new.total()} added, {gone.total()} removed; lines: {tests:+} tests, {code:+} code")
     print(f"Words of the docs: {longer:+}")

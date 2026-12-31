@@ -1,9 +1,9 @@
 <!--
 The README of an example. Copy this file, keep the headings and their order, and delete these comments.
 
-It is for someone who is curious what the pipeline does, and it fits on about one page: at most 500 words without the
-picture. What only a few readers need goes into NOTES.md beside it: a comparison with the source, the results of a run,
-licences.
+It is for someone who is curious what the pipeline does: at most 500 words, without the picture, the commands and these
+comments, with one cost and one result. What only a few readers need goes into NOTES.md, and only there: a comparison
+with the source, the results of several runs, licences. Someone who copied only this folder has to be able to run it.
 -->
 
 # Name
@@ -13,9 +13,9 @@ licences.
 ## How it works
 
 <!--
-One picture of five to nine steps, as `flow.svg` beside this file: who does what, and what happens if it is not good
-enough. A step with an outline can stop a task. Start from the picture of another example, which is plain text inside
-and brings its font for all characters of ASCII, and change its `<desc>` too. Write at most three sentences below it.
+One picture of five to nine steps, as `flow.svg`: who does what, and what happens if it is not good enough. A step with
+an outline can stop a task. Start from the picture of another example, which is plain text and brings a font for ASCII,
+and change its `<desc>` too. Below it, at most three sentences that the picture does not say.
 -->
 
 ![The flow in one sentence, for those who cannot see it](business-sql/flow.svg)
@@ -30,14 +30,15 @@ and brings its font for all characters of ASCII, and change its `<desc>` too. Wr
 
 ## What else you can change
 
-<!-- The inputs: what one is, how many `inputs.json` lists, and how to make more. Then the few numbers worth changing, and where
-the sandboxes run. -->
+<!-- What an input is, how many `inputs.json` lists, and how to make more. The few numbers worth changing. Where the
+sandboxes run. -->
 
 ## Run it
 
-<!-- Start with `uv tool install "../..[harbor,sail]" --with "harbor[sail]"` for Harbor on Sail. Without Harbor use
-`uv tool install "../..[sail]"` or `uv tool install "../..[modal]"`. Include `run` with `-i inputs.json`, `show` and
-`export`. Say what the pipeline needs, where the result is, how long one input takes and what it costs. -->
+<!-- The keys, and what takes the place of `../..` in a copy of this folder. Then the commands: for Harbor on Sail,
+`uv tool install "../..[harbor,sail]" --with "harbor[sail]"`, and without Harbor `uv tool install "../..[sail]"` or
+`"../..[modal]"`, then `run` with `-i inputs.json`, `show` and `export`. Where the result is, how long one input takes and
+what it costs. -->
 
 ## Source
 

@@ -228,5 +228,5 @@ async def test_a_reply_whose_sandbox_ends_fails_for_that_reason_and_not_for_the_
         with pytest.raises(SandboxEnded):
             await reply
 
-    # Both failures come at once. Where the tasks are in memory used to decide which one was seen first.
+    # Both failures come at once, and the lost sandbox has to win, whichever is seen first. So repeat the race.
     await asyncio.gather(*(lost(tmp_path / str(number)) for number in range(12)))

@@ -1,17 +1,16 @@
 # Notes on Business apps
 
-For a reader who wants more than [the overview](README.md): each step, where we differ from the source, the results of our runs, and licences.
+The details behind [the overview](README.md).
 
 ## The steps
 
-1. **Requests.** Code draws a working day and names for people. The author writes ten requests of the app's users on that day. They decide what the app has to be able to do.
-2. **Database.** It writes the schema, and then records with which every request can be done from the start. Code loads both. At most 10% of the statements may fail, each record has an `INSERT` of its own, and no table is empty.
-3. **Functions.** It writes the shortest list of functions that serves the requests, and then the app: one Python file, an [MCP](https://modelcontextprotocol.io) server over SQLite. Code starts it and compares the functions that it offers with the list.
-4. **Verifiers.** For each request, it writes a function that compares the database before and after, and says `complete` or `others`. Code runs it once on the unchanged database, where it must not crash.
-5. **Proof.** For each request, another session, which does not see the verifier, writes a solution and a near miss: the same work with one mistake that is easy to make. Both have to run to their end. [Harbor](../../docs/write/harbor.md) has to accept the solution, and refuse the near miss and no work at all. If it does not, the author has one try to find out who is wrong. A request that then still fails is dropped.
-6. **Trials.** A cheap solver tries each task twice. That is only for information.
+What [the picture](README.md#how-it-works) leaves out:
 
-A step that writes a file has five attempts, and what the checks find is the author's next message.
+- **Requests.** They come first, because they decide what the app has to be able to do. Code draws the working day and the names of people for them.
+- **Database.** Every request has to be possible from the start. At most 10% of the statements may fail to load, each record has an `INSERT` of its own, and no table is empty.
+- **Functions.** The app is one Python file, an [MCP](https://modelcontextprotocol.io) server over SQLite. It has to offer exactly the functions that the author listed before, as few as the requests need.
+- **Tests.** Those of a task are a function that compares the database before and after. It must not crash on the unchanged database.
+- **Proof.** [Harbor](../../docs/write/harbor.md) also has to refuse no work at all. In its one repair, the author may change the request, the solution, the near miss and the tests together. Only this request is dropped if it still fails.
 
 A solver has two commands, `tool list` and `tool call NAME '{"argument": "value"}'`. They run as another user, so it cannot read the app's code or its database ([`Dockerfile`](task/environment/Dockerfile)).
 
@@ -27,9 +26,9 @@ These are the main differences from the [paper](https://arxiv.org/abs/2602.10090
 | FastAPI, SQLAlchemy and MCP | MCP and `sqlite3` | Less code. Ours also refuses bad input |
 | A model judges the evidence, with four outcomes (§3.3.1) | Code alone: 1 or 0, and no reward if the verifier itself breaks off | A finished task needs no model. The paper finds this less robust (§6.2), so each task is proven first |
 | Each new try starts from nothing, and the best of five is taken (App. A.3) | Five tries in one session, whose next message is the error. After that, the item is given up | The author can run what it writes |
-| The agent makes one call at each step (App. A.4) | The commands `tool list` and `tool call` in a shell | Any agent with a terminal can use them |
+| The agent makes one call at each step (App. A.4) | Commands in a shell | Any agent with a terminal can use them |
 
-Ours are also the drawn day and names, the solution, the near miss, the three Harbor checks, one repair, and the trials. The source never proves that a task can be done, or that its verifier refuses wrong work.
+The source never proves that a task can be done, or that its verifier refuses wrong work. So the solution, the near miss, the checks in Harbor, the repair and the trials are ours.
 
 The source's code has no licence, so nothing is copied from it, except for the head of the verifier, which is also in the data set. The prompts are our own words for what the paper asks of the model.
 
@@ -46,10 +45,15 @@ On 2026-12-29 and 2026-12-30, with DeepSeek V4.1 Flash as the solver and ten tas
 | `contracts` | Claude Opus 5.6 | 10 / 15 | 70 / 7,816 | 27 / 20 | 1,364 / 1,571 | 42 min | $11.80 |
 | `insurance-claims` | Claude Opus 5.6 | 14 / 15 | 87 / 8,610 | 20 / 21 | 1,483 / 1,109 | 51 min | $12.80 |
 
+With GPT-6.2 Sol, we ran `insurance-claims` only with four tasks, which is not in the table.
+
 - **58 of these 60 tasks were proven at the first try,** and the author repaired the other two. No request had to be dropped, so that has only been tried with scripted agents.
-- **The tasks are easy.** The solver passed every trial that could start.
 - **We ended the machine on purpose** in the third and the fourth run, and the run went on with a new one. Time and cost include what was made twice.
-- **The verifiers were right, and a little strict.** For two apps of an earlier version, we tried 24 right and 66 wrong end states. They accepted all 24 and refused 58. The other 8 had a false remark beside right records. Three verifiers refused a harmless note. The prompt welcomes one since then, and we have not measured it again.
+- **The verifiers were right, and a little strict.** For two apps, we tried 24 right and 66 wrong end states. They accepted all 24 and refused 58. The other 8 had a false remark beside right records. 3 of the 20 verifiers refused a harmless note. These numbers are from a prompt that did not welcome one. The one that is here does, and we have not measured it.
+
+### The size of the machine
+
+In a run with 4 processors all of them were busy. With 4 or with 8, the memory in use peaked at 1.4 GB. With `--set pipeline.at_once=10`, which makes ten tasks at once instead of five, it was 2.8 GB.
 
 ## Licences
 

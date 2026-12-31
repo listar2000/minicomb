@@ -21,7 +21,7 @@ model = "vercel:google/gemini-4-neon"
 [agent.judge]  # of the gate; in the report, it is of the author's family
 model = "vercel:google/gemini-4-neon"
 
-[agent.filter]  # of another family, as in the report
+[agent.filter]  # in the report, it is of another family than the judge of the gate
 model = "vercel:google/gemini-4-neon"
 
 [agent.attacker]
