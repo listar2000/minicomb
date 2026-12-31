@@ -120,7 +120,7 @@ SOLVER = f'{HERE}{WRITER}service = "harbor"\nharness = "codex"\n[service.harbor.
         # Here a solver shares the network of this machine, or may do so.
         SOLVER + 'type = "singularity"',
         SOLVER + 'extra_docker_compose = ["net.yaml"]',
-        SOLVER + 'import_path = "my_package:Place"',
+        SOLVER + 'import_path = "harbor.environments.singularity:SingularityEnvironment"',
     ],
 )
 async def test_what_may_work_is_not_refused(text):

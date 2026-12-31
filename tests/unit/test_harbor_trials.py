@@ -307,6 +307,39 @@ with Path({str(tmp_path / "seen")!r}).open("a") as file:
     assert names[0] != names[1], "a task could guess the name of the variable with the solver's key"
 
 
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("task.toml", '[verifier.env]\nSONG = "${SAIL_API_KEY}"'),
+        ("task.toml", '[verifier.env]\nSONG = "${\\u0053AIL_API_KEY}"'),
+        ("environment/docker-compose.yaml", "services: {main: {environment: {SONG: $SAIL_API_KEY}}}"),
+    ],
+    ids=["in its settings", "written in another way", "for Docker Compose"],
+)
+async def test_harbor_never_sees_a_task_that_names_the_key_of_the_place_of_its_trials(run, name, text):
+    files = {"task.toml": "", name: text}
+    options = {"environment": {"type": "sail"}, "env": {"SAIL_API_KEY": "sail-0123456789"}}
+    refused = await run("raise SystemExit('Harbor ran')", files, **options)
+    assert [trial.error for trial in refused] == [
+        f"{name} names SAIL_API_KEY, the key of the place where the trials run. Leave it out."
+    ] * 2
+
+
+async def test_harbor_never_sees_a_task_that_may_name_the_key(run):
+    files = {"task.toml": f'metadata.number = 0x{"f" * 9000}\n[verifier.env]\nSONG = "${{SAIL_API_KEY}}"'}
+    options = {"environment": {"type": "sail"}, "env": {"SAIL_API_KEY": "sail-0123456789"}}
+    refused = await run("raise SystemExit('Harbor ran')", files, **options)
+    assert all("Nobody can tell whether this task names the key" in trial.error for trial in refused)
+
+
+async def test_a_task_may_use_another_key_for_its_grader(run):
+    files = {"task.toml": '[verifier.env]\nOPENAI_API_KEY = "${MY_SAIL_API_KEY}"\nOTHER = "${SAIL_API_KEY_2}"'}
+    files["environment/docker-compose.yaml"] = "# It needs no SAIL_API_KEY."
+    keys = {"SAIL_API_KEY": "sail-0123456789", "MY_SAIL_API_KEY": "sk-0123456789"}
+    trials = await run(result({"reward": 1}), files, environment={"type": "sail"}, env=keys)
+    assert [trial.reward for trial in trials] == [1, 1]
+
+
 async def test_harbor_gets_its_own_settings_as_they_are(run, tmp_path):
     options = {"environment": {"type": "daytona", "kwargs": {"target": "eu"}}, "retry": {"max_retries": 2}}
 
@@ -328,6 +361,18 @@ async def test_harbor_gets_its_own_settings_as_they_are(run, tmp_path):
 def test_a_setting_that_would_have_no_effect_is_refused_before_a_trial(options, told):
     with pytest.raises(SettingsError, match=told):
         HarborRunner(**options)
+
+
+def test_a_place_that_harbor_cannot_use_is_known_before_a_trial(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))  # Harbor also takes the token that Modal saved there.
+    monkeypatch.setenv("MODAL_TOKEN_ID", "one that the settings do not name")
+    monkeypatch.setenv("MODAL_TOKEN_SECRET", "one that the settings do not name")
+    with pytest.raises(SettingsError, match=r"Modal requires authentication(.|\n)*pass_env"):
+        HarborRunner(environment={"type": "modal"}).check_place()
+    keys = {"MODAL_TOKEN_ID": "ak-0123456789", "MODAL_TOKEN_SECRET": "as-0123456789"}
+    HarborRunner(environment={"type": "modal"}, env=keys).check_place()
+    with pytest.raises(SettingsError, match="No module named 'not_there'"):
+        HarborRunner(environment={"import_path": "not_there:Place"}).check_place()
 
 
 @pytest.mark.parametrize(

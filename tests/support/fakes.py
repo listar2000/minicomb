@@ -426,6 +426,8 @@ class FakeTrialRunner:
 
     async def check(self, *_: Any) -> None: ...
 
+    def check_place(self) -> None: ...
+
     def __init__(self, **options: Any) -> None:
         self._world = current
 

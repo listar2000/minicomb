@@ -220,6 +220,8 @@ class TellingTrials:
 
     async def check(self, *_): ...
 
+    def check_place(self): ...
+
     async def run(self, task, solver, endpoint, *, times, out, forget, on_ended):
         told = f"{self._env[NAME]} and {endpoint.key}"
         write_files(out, {"trial/agent.log": told})

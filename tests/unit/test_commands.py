@@ -482,11 +482,14 @@ def test_a_record_in_another_format_is_refused_before_anything_happens(capsys):
 
 def test_dry_names_each_setting_as_set_takes_it(capsys):
     write("names", "    pass\n")
-    options = '[service.harbor.options]\nenvironment = { type = "modal", kwargs = { idle_s = 60 } }\n'
+    place = '{ type = "singularity", kwargs = { singularity_force_pull = true } }'
+    options = f"[service.harbor.options]\nenvironment = {place}\n"
     Path("minicomb.toml").write_text(f"{options}[sandbox.default]\ncpus = 4\n")
     assert main(["run", "names.py:pipe", "--dry"]) == 0
     said = capsys.readouterr().err
-    assert re.search(r'options.environment.type = "modal"\s+options.environment.kwargs.idle_s = 60', said)
+    assert re.search(
+        r'environment.type = "singularity"\s+options.environment.kwargs.singularity_force_pull = true', said
+    )
     assert re.search(r'image = "python:3.12" +cpus = 4 +memory_mb = 4096', said), "what the run uses, set or not"
 
 
