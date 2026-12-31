@@ -159,7 +159,9 @@ async def test_json_says_where_an_item_is_and_whether_something_is_left(world, s
     assert run["cost_usd"] > run["last_run"]["cost_usd"] > 0
     told = json.loads((world.out / "items/heron/item.json").read_text())
     assert (told["cost"], told["some_cost_unknown"]) == (item["cost_usd"], item["some_cost_unknown"])
-    assert 0 < told["seconds"] <= item["seconds"]
+    before, last = [(each["from"], each["to"]) for each in told["ran"]]
+    assert before[0] < before[1] <= run["started_at"] <= last[0] < last[1] <= item["ended_at"]
+    assert told["seconds"] == pytest.approx(sum(end - start for start, end in (before, last)), abs=1e-5)
     assert item["history"][0]["results"][0]["scores"] == {"rain": 3}
     assert [row["status"] for row in item["history"]] == ["done", "done", "stopped", "done", "done", "done"]
     (reply,) = item["history"][-1]["replies"]

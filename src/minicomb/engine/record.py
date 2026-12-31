@@ -212,16 +212,17 @@ class ItemWriter:
         return new
 
     def end(self, ended: Mapping[str, Any]) -> None:
-        """Put every `new_folder` in its place. Write the data of `item_ended`, with the time and the cost of the item
-        over all runs, where a person finds them."""
+        """Put every `new_folder` in its place. Write the data of `item_ended`, with when the item ran and what it
+        cost over all runs, where a person finds them."""
         self._folder.mkdir(parents=True, exist_ok=True)
         for name in (OUTPUT, WORKSPACE, LAST_ATTEMPT):
             new = self._folder / f".new-{name}"
             if new.exists() and (name == OUTPUT) == (ended["status"] == "done"):
                 new.rename(self._folder / name)
-        item = self._record.state.items[self.id]
+        item, now = self._record.state.items[self.id], time.time()
         spent = {
-            "seconds": round(item.seconds(time.time()), 6),
+            "ran": [{"from": round(start, 6), "to": round(end, 6)} for start, end in item.ran(now)],
+            "seconds": round(item.seconds(now), 6),
             "cost": round(item.cost_usd, 6),
             "some_cost_unknown": item.some_cost_unknown,
             "some_cost_estimated": item.some_cost_estimated,

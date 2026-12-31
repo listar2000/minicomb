@@ -172,8 +172,8 @@ class ItemState(Spent):
     """The saved calls it reused."""
     started_at: float | None = None
     ended_at: float | None = None
-    earlier_s: float = 0
-    """How long it ran in the earlier runs of the record."""
+    ran_before: tuple[tuple[float, float], ...] = ()
+    """When it began and ended in each earlier run of the record in which it ran."""
     machines_lost: int = 0
     """How often it started again because its machine had ended, over all runs."""
     unsaved: str = ""
@@ -304,9 +304,13 @@ class ItemState(Spent):
         for each in (self._replies, self._texts, self._retries, self._told, self._loops, self._checks, self._attempts):
             _drop(each, of)
 
+    def ran(self, now: float) -> tuple[tuple[float, float], ...]:
+        """When it began and ended in each run of the record in which it ran. One that is running ends `now`."""
+        return (*self.ran_before, *([(self.started_at, self.ended_at or now)] if self.started_at else []))
+
     def seconds(self, now: float) -> float:
         """How long it has run, over all runs of the record, like its cost."""
-        return self.earlier_s + (self.ended_at or now) - (self.started_at or self.ended_at or now)
+        return sum(end - start for start, end in self.ran(now))
 
 
 def _set_last[K, V](entries: dict[K, V], key: K, value: V) -> None:
@@ -412,7 +416,7 @@ class RunState:
             old = self.items.get(id, ItemState(id))
             self.items[id] = ItemState(
                 id,
-                earlier_s=old.seconds(at),
+                ran_before=old.ran(at),
                 checks=old.checks,
                 attempts_used=old.attempts_used,
                 machines_lost=old.machines_lost,
