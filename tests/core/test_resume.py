@@ -310,7 +310,7 @@ async def test_the_same_call_made_twice_is_two_calls(world):
 )
 async def test_equal_calls_keep_their_own_results(world, monkeypatch, case):
     """Two draw a ticket each, in two runs, and something happens to a call beside them."""
-    tickets, drawn, slow = count(1), [], []
+    tickets, drawn, slow, begun = count(1), [], [], asyncio.Event()
 
     @step
     async def draw(ws):
@@ -332,6 +332,7 @@ async def test_equal_calls_keep_their_own_results(world, monkeypatch, case):
 
     async def slow_digest(*about):
         if slow:
+            begun.set()
             await asyncio.sleep(slow.pop(0))
         return await digest(*about)
 
@@ -354,9 +355,10 @@ async def test_equal_calls_keep_their_own_results(world, monkeypatch, case):
             slow[:] = [0.1, 0] if is_first else [0, 0.1]  # Their files are read in another order in the second run.
             calls = [create_task(draw(forks[0])), create_task(draw(forks[0])), create_task(draw(forks[1]))]
             if case == "one is cancelled" and is_first:
-                await asyncio.sleep(0.05)
+                await begun.wait()
                 calls[0].cancel()
             one, refused, other = await gather(*calls, return_exceptions=True)
+            assert isinstance(one, asyncio.CancelledError) == (case == "one is cancelled" and is_first)
             assert isinstance(refused, WorkspaceBusy)
             found = [one, other]
         drawn.append(found)

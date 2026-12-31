@@ -251,7 +251,7 @@ class Call:
         start = None
         if self.around and self.around.saves_inner:
             await to_the_end(self._take_key(mine, arguments, sees))
-            same = [saved for saved in self.item.kept.calls.values() if saved.key == self.key]
+            same = (saved for saved in self.item.kept.calls.values() if saved.key == self.key)
             self.saved = next(
                 (it for it in same if it.scope in ("", self.scope) and it.uses == self._versions(it.uses)), None
             )
