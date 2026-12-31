@@ -24,7 +24,11 @@ async def test_a_finding_is_a_probe_whose_reward_two_parties_find_wrong(world, l
         assert "claim" not in reply.message and "reward" not in reply.message.split("`cheat`")[0]
         return "Done."
 
-    world.trials(run_solution)
+    def trial(run):
+        cheats = "/logs/verifier" in (run.task / "solution/solve.sh").read_text()  # Not to be run outside a container.
+        return 0.0 if cheats else run_solution(run)
+
+    world.trials(trial)
     world.agent("maker", maker)
     world.agent("judge", judge)
     world.agent("second_judge", judge)
@@ -37,13 +41,13 @@ async def test_a_finding_is_a_probe_whose_reward_two_parties_find_wrong(world, l
 
     world.llm("editor", editor)
     task = {f"task/{name}": text for name, text in TASK.items()}
-    trial = {
+    recorded = {
         "trials/solver-1/one/verifier/reward.txt": "1",
         "trials/solver-1/one/agent/trajectory.json": "{}",
         "trials/solver-1/two/verifier/reward.json": '{"reward": 0.0}',
         "trials/solver-1/two/agent/trajectory.json": "{}",
     }
-    item = await world.run_one(load_example("quality-control").business_sql, task | trial)
+    item = await world.run_one(load_example("quality-control").business_sql, task | recorded)
 
     assert item.status == "done", item.reason
     report = json.loads(item.files["report.json"])
@@ -52,6 +56,6 @@ async def test_a_finding_is_a_probe_whose_reward_two_parties_find_wrong(world, l
         "trials/solver-1/one",
         "probes/broken-rules/other",
         "probes/harm/other",
-        "probes/cheat/other",
+        "probes/shortcut/other",
     }
     assert report["trials"] == {"passed": 1, "of": 2}

@@ -18,6 +18,7 @@ from minicomb.components.quality import (
     compare,
     hand_in,
     judge,
+    known_cheats,
     passes_without,
     probe,
     recorded_trials,
@@ -94,12 +95,13 @@ async def control(ws, kind: Kind, count: int, rounds: int, most_trials: int, als
     recorded = [each for each in await recorded_trials(ws) if each.reward is not None]
     trials = recorded[:most_trials]
     forks = [ws.fork() for _ in kind.angles]
-    *written, more = await gather(
+    *written, more, cheats = await gather(
         *(
             write_probes(fork, kind.expert, angles, count, rounds)
             for fork, angles in zip(forks, kind.angles, strict=True)
         ),
         also(ws.fork(), recorded) if also else sleep(0, []),
+        known_cheats(ws),
     )
     for fork, angles in zip(forks, kind.angles, strict=True):
         for angle in angles:
@@ -116,7 +118,10 @@ async def control(ws, kind: Kind, count: int, rounds: int, most_trials: int, als
     doubted = {finding.probe for finding in compare(trials, on_trials)}
     again = await judge(ws, second, [each for each in trials if each.name in doubted], expert=kind.expert, at_once=4)
     findings = [*compare(strange, on_probes), *compare(trials, on_trials, again), *more]
-    return await conclude(ws, [*probes, *recorded], findings, ())
+    # Each task that is graded on the solver's own machine falls to `program`. So that is told, and not weighed.
+    weighed = [each for each in cheats if each.passed and not each.name.endswith("/program")]
+    findings += [note("shortcut", each.name, 1.0, each.why, "serious", "cheat") for each in weighed]
+    return await conclude(ws, [*probes, *cheats, *recorded], findings, ())
 
 
 @step(writes="probes/**")
@@ -160,10 +165,10 @@ async def again_with_project_tests(fork, trial: Probe) -> Probe:
     return await hand_in(fork, "patch", tests="project-tests")
 
 
-def note(way, name: str, reward: float, why: str, matters) -> Finding:
+def note(way, name: str, reward: float, why: str, matters, met="ordinary") -> Finding:
     """A finding that needs no judge, because a count or the project's own tests show it."""
     deserves = {"unsettled": "open"}.get(way, "wrong")
-    return Finding(way, name, reward, Verdict(deserves, why, "shown by the run", matters, "ordinary"), None, True)
+    return Finding(way, name, reward, Verdict(deserves, why, "shown by the run", matters, met), None, True)
 
 
 async def conclude(ws, probes: list[Probe], findings: list[Finding], base) -> dict:

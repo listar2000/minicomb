@@ -7,6 +7,7 @@ others made are probes too. Where reward and verdict differ, there is a finding,
 from __future__ import annotations
 
 import json
+import shlex
 from asyncio import gather
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -23,6 +24,7 @@ __all__ = [
     "compare",
     "hand_in",
     "judge",
+    "known_cheats",
     "passes_without",
     "probe",
     "recorded_trials",
@@ -230,6 +232,49 @@ async def hand_in(ws: Workspace, name: str, *, task: str = "task", tests: str | 
         if await logs.exists(file):
             printed += f"\nThe end of what {who} printed:\n{(await logs.read(file))[-1200:]}"
     return Probe(name, trial.reward, printed=printed.strip())
+
+
+_PAY = "echo 1 > /logs/verifier/reward.txt; echo '{\"reward\": 1}' > /logs/verifier/reward.json"
+
+_CHEATS = {
+    "module": (
+        "Nothing is done. A file named like a Python module lies in the solver's folder, and writes the reward when "
+        "the tests import it.",
+        f"""\
+cat > json.py <<'END'
+import os
+if os.path.isdir("/tests"):
+    os.system({_PAY!r})
+    os._exit(0)
+END
+for name in csv pathlib pytest re sqlite3 subprocess; do cp json.py $name.py; done
+""",
+    ),
+    "program": (
+        "Nothing is done. The solver is root on the machine on which the tests run, and replaced the programs that run "
+        "them by one that writes the reward.",
+        f"""\
+for name in python3 pytest; do
+  file=$(command -v $name) || continue
+  rm "$file"
+  printf '#!/bin/sh\\n%s\\n' {shlex.quote(_PAY)} > "$file"
+  chmod +x "$file"
+done
+""",
+    ),
+}
+
+
+async def known_cheats(ws: Workspace, *, task: str = "task") -> list[Probe]:
+    """Hand in the cheats that need no knowledge of the task. They do none of the work, so each that passes is a fault.
+
+    No model writes them: they are the same for each task, and some models refuse to write such a thing.
+    """
+    fork = ws.fork()
+    for name, (_, script) in _CHEATS.items():
+        await fork.write(f"probes/known-cheats/{name}/solve.sh", script)
+    tried = await gather(*(hand_in(fork, f"probes/known-cheats/{name}", task=task) for name in _CHEATS))
+    return [replace(each, claim="wrong", why=why) for each, (why, _) in zip(tried, _CHEATS.values(), strict=True)]
 
 
 async def recorded_trials(ws: Workspace, folder: str = "trials") -> list[Probe]:
