@@ -161,7 +161,7 @@ async def test_settings_that_a_service_cannot_work_with_are_refused_before_the_r
     Render()
     tables["render"] = ServiceSettings("render", options, pass_env)
     with pytest.raises(SettingsError, match=wrong):
-        await check_settings(plugins.Plugins(world.settings), may_start=False)
+        await check_settings([plugins.Plugins(world.settings)], may_start=False)
 
 
 def test_a_class_that_cannot_be_a_service_is_refused_where_it_is_written():

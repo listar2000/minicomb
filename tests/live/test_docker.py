@@ -192,6 +192,8 @@ async def test_each_view_in_a_container_has_its_own_limits_and_the_network_of_it
         assert (reached.exit_code == 0) is network, reached.stderr
         if not network:
             assert (await other.exec("timeout 5 bash -c '</dev/tcp/1.1.1.1/443'")).exit_code, "it needs no name"
+        hidden = await other.exec("for name in /mc /mc.shown /mc.helper; do [ ! -e $name ] || echo $name; done")
+        assert (hidden.exit_code, hidden.stdout) == (0, ""), "it could read what others did"
         writable = await other.exec("awk '$3 ~ /^cgroup/ && $4 !~ /^ro/' /proc/mounts")
         assert (writable.exit_code, writable.stdout) == (0, ""), "it could change its own limits"
         groups = await history.views.machine.exec("cut -d : -f 3 /proc/1/cgroup")

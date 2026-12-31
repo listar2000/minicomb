@@ -88,7 +88,7 @@ async def check_run(
             told = f"{out} is in {entry.folder}, and gets a copy of it; choose another --out"
             raise SettingsError(secrets.clean(told))
     await in_thread(check_names, items, secrets)
-    await check_settings(plugins, may_start=may_start)
+    await check_settings([plugins], may_start=may_start)
     return plugins
 
 
@@ -230,8 +230,7 @@ async def resume(
     secrets = secrets_of(plugins)
     for id in plan.items:  # The pipeline may have changed.
         _check_input(hows[id].pipeline, await in_thread(Record(out).entry, id), secrets, f"{id}: ")
-    for each in plugins:
-        await check_settings(each, may_start=True)
+    await check_settings(plugins, may_start=True)
     return await _go_on(out, state, plan, hows, plugins, on_event=on_event, rejected=rejected, redo=redo)
 
 

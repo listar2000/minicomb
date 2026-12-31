@@ -56,11 +56,12 @@ async def test_valid_names_each_file_that_is_missing_or_does_not_parse(world, mo
     for name in TASK:
         del broken[name.replace("/", "-")][name]
 
-    problems = await problems_in(
-        world, {"good": TASK, "bad-toml": {**TASK, "task.toml": "[agent\n"}, **broken}, harbor.valid
-    )
+    tasks = {"good": TASK, "bad-toml": {**TASK, "task.toml": "[agent\n"}, "odd": {**TASK, "task.toml": "odd = 1\n"}}
+
+    problems = await problems_in(world, {**tasks, **broken}, harbor.valid)
 
     assert problems["good"] == []
+    assert bool(problems["odd"]) == installed, "only Harbor knows each key"
     assert "task.toml" in " ".join(problems["bad-toml"])
     for name in TASK:
         assert name in " ".join(problems[name.replace("/", "-")])

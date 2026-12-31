@@ -245,7 +245,7 @@ def name_safe(commits: Sequence[str]) -> dict[str, Any]:
         commits = [*{*commits, *(_load(SAFE) or [])}]
         _run(["sync", "--file-system", TOP])
         _store(SAFE, commits)
-        _run(["sync", SAFE, TOP])
+        _run(["sync", TOP])
     return {"commits": commits}
 
 
@@ -816,9 +816,12 @@ def _load(path: str) -> Any:
 
 
 def _store(path: str, value: Any) -> None:
+    """Replace a file. Also a machine that breaks down leaves the old or the new one."""
     new = f"{WORK}/{uuid.uuid4().hex}"
     with open(new, "w") as file:
         json.dump(value, file)
+        file.flush()
+        os.fsync(file.fileno())
     os.replace(new, path)
 
 
