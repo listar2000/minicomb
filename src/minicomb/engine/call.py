@@ -34,7 +34,7 @@ from minicomb.engine.line import (
 )
 from minicomb.engine.plugins import Plugins
 from minicomb.engine.record import ItemWriter, KeptSession, RecordWriter
-from minicomb.engine.trees import CommitId, Committed
+from minicomb.engine.trees import CommitId, Committed, new_id
 from minicomb.errors import MinicombError, Reject, SettingsError, TransientError
 from minicomb.folders import new_folder, scratch
 from minicomb.patterns import Patterns
@@ -292,13 +292,16 @@ class Call:
         return _hash([self.name, mine and mine.folder, encoded, [seen[patterns] for patterns in sees if mine]])
 
     def name_session(self, agent: AgentSettings, about: Any) -> str:
-        """A name for the view of an agent. When the item starts again, a session gets the same one if the same agent
-        begins in the same call with the same (`about`). Those that are alike in one call are numbered."""
+        """A name for a session with an agent. When the item starts again, it gets the same one if the same agent begins
+        in the same call with the same (`about`). Those that are alike there are numbered in the order of this call."""
         call = self
-        while call.around and not call.key:  # In a check, it is the call that is checked.
+        while call.around and not call.key:  # In a check, it is the call that is checked, after so many replies.
             call = call.around
+        attempt = None if call is self else len(call.replies)
+        # If calls changed places, nobody can tell whose session this is.
+        place = new_id() if call.place in self.item.moved else call.place
         of_agent = [agent.name, agent.harness, agent.model, agent.options, agent.sandbox, agent.privileged]
-        alike = _hash([self.item.kept.redone, call.key, call.place, of_agent, about])
+        alike = _hash([self.item.kept.redone, call.key, place, attempt, of_agent, about])
         call.names[alike] += 1
         return _hash([alike, call.names[alike]])[:32]
 
@@ -465,7 +468,7 @@ class Call:
             errors.append(MinicombError(f"sys.exit({error.code!r}) was called").with_traceback(error.__traceback__))
         finally:
             why = errors[0] if errors else sys.exception()
-            self.may_go_on = isinstance(why, asyncio.CancelledError | TransientError)
+            self.may_go_on = may_pass(why)
             try:
                 errors += await to_the_end(self._end())
             finally:
@@ -584,6 +587,13 @@ def _version(plugins: Plugins, table: str) -> str | None:
     except (SettingsError, KeyError):  # The pipeline has no such service any more.
         return None
     return _hash([getattr(used, "harness", None), used.model, used.options])
+
+
+def may_pass(error: BaseException | None) -> bool:
+    """Whether it was a stop, or an error after which the same can work later."""
+    if isinstance(error, ExceptionGroup):
+        error = unwrapped(error)
+    return isinstance(error, asyncio.CancelledError | TransientError)
 
 
 def unwrapped(group: ExceptionGroup[Exception]) -> Exception:

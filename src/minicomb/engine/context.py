@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Literal, overload
 from weakref import WeakSet
 
-from minicomb.engine.call import Call, Reuse, current_call, running_call
+from minicomb.engine.call import Call, Reuse, current_call, may_pass, running_call
 from minicomb.engine.events import EventKind
 from minicomb.engine.kept import SavedReply
 from minicomb.engine.line import Command, run_command
@@ -177,7 +177,7 @@ def found_reply() -> None:
 def may_go_on() -> bool:
     """Whether an agent whose session ends now may go on in it later, because what ends it was a stop or an error that
     may pass."""
-    return current_call().may_go_on or isinstance(sys.exception(), asyncio.CancelledError | TransientError)
+    return current_call().may_go_on or may_pass(sys.exception())
 
 
 async def save_reply(mine: Workspace, attempts: int, text: str) -> None:

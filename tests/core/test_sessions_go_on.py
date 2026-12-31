@@ -4,24 +4,37 @@ It makes no difference who opened the session: a step, a loop, a rubric or a che
 """
 
 import asyncio
+import json
 
 import pytest
 
-from minicomb import Agent, Rubric, check, step
+from minicomb import Agent, Rubric, check, step, verify
+from minicomb.engine.line import digest
 from minicomb.engine.record import open_record
 from minicomb.errors import TransientError
+from minicomb.pipeline import agent
 from tests.support.world import only_layers, score
 
 pytestmark = only_layers
 
 
 async def saved(world):
-    """Wait until a save has everything that happened so far."""
-    last, times = None, 0
-    while times < 15:
-        await asyncio.sleep(0.03)
-        kept = open_record(world.out).item("item").kept.save
-        last, times = (kept.id, times + 1) if kept and kept.id == last else (kept and kept.id, 0)
+    """Wait until a save has every commit and every whole reply so far, and no session that is over."""
+
+    def holds(place):
+        there = {path.parent.name: json.loads(path.read_bytes()) for path in place.glob("views/*/view.json")}
+        memos = {name: view["memo"] for name, view in there.items() if view.get("memo") is not None}
+        replies = {(name, answer[0]) for name, memo in memos.items() for answer in memo if answer[4] is not None}
+        return memos.keys(), {path.name for path in place.glob("commits/*")} | replies
+
+    async with asyncio.timeout(10):
+        while True:
+            await asyncio.sleep(0.03)
+            if save := open_record(world.out).item("item").kept.save:
+                sessions, done = holds(world.folder / "machines/saves" / save.id)
+                sessions_now, done_now = holds(world.sandboxes[-1].place)
+                if sessions <= sessions_now and done_now <= done:
+                    return
 
 
 async def lose(world, ws=None):
@@ -69,25 +82,37 @@ async def test_a_session_goes_on_in_the_reply_that_the_machine_was_lost_in(world
     assert "Write notes.md." in told and "machine was lost" in told
 
 
-async def test_equal_sessions_do_not_take_the_place_of_each_other(world):
+async def test_equal_sessions_that_begin_together_keep_their_order(world, monkeypatch):
+    said = [[], []]
+
+    async def slow_at_first(*about):
+        if len(world.sandboxes) == 2 and not waited:
+            waited.append(True)
+            await asyncio.sleep(0.2)
+        return await digest(*about)
+
     @step
     async def pipeline(ws):
-        answers = []
-        for _ in range(2):
-            async with Agent("helper").session(ws, writes=()) as session:
-                answers.append([await session.say("Think."), await session.say("Go on.")])
-        return answers
+        async def ask(answers):
+            session = Agent("helper").session(ws, writes=())
+            answers.append(await session.say("Think."))
+            await session.say("Go on.")
+
+        await asyncio.gather(*map(ask, said))
 
     async def helper(reply):
         if len(world.replies("helper")) == 4:
             await lose(world)
         return f"Session {reply.session}"
 
+    waited = []
+    monkeypatch.setattr(agent, "digest", slow_at_first)
     world.agent("helper", helper)
     item = await world.run_one(pipeline)
 
-    # The first one was over, so nobody can go on in it.
-    assert item.value == [["Session 3", "Session 3"], ["Session 2", "Session 2"]], item.reason
+    assert item.status == "done", item.reason
+    assert [len({*answers}) for answers in said] == [1, 1]
+    assert [len(answers) for answers in said] == [2, 2]
 
 
 async def test_a_loop_goes_on_with_the_new_evidence_of_its_checks(world):
@@ -141,13 +166,13 @@ async def test_a_session_that_gets_further_each_time_is_not_given_up(world):
 async def test_a_session_that_was_found_whole_is_in_the_record(world):
     @step
     async def pipeline(ws):
-        async with Agent("helper").session(ws, writes=()) as session:
+        async with Agent("helper").session(ws) as session:
             await session.say("Think.")
             if len(world.sandboxes) == 1:
                 await lose(world)
                 await ws.run("true")
 
-    world.agent("helper", lambda reply: "Done.")
+    world.agent("helper", lambda reply: reply.write("page.md", "Rain."))
     item = await world.run_one(pipeline)
 
     assert item.status == "done", item.reason
@@ -155,6 +180,8 @@ async def test_a_session_that_was_found_whole_is_in_the_record(world):
     kept = [path.read_text() for path in (world.out / "items").rglob("sessions/*")]
     assert len(kept) == 1
     assert "Think." in kept[0]
+    landed = [event.reply for event in open_record(world.out).events() if event.kind == "committed" and event.reply]
+    assert landed == [1, 2], "its files are too"
 
 
 async def test_a_session_that_a_save_has_in_a_bad_state_starts_anew(world):
@@ -212,7 +239,7 @@ async def test_what_an_agent_did_counts_only_for_the_same_message_and_files(worl
 
 
 async def test_a_judge_goes_on_after_a_loop_has_begun_anew(world):
-    """The attempts before are in the record, so its check runs for the first time on the new machine."""
+    """The attempt before is in the record, so its judge, which saw the same page, is not asked again."""
 
     @step
     async def pipeline(ws):
@@ -220,13 +247,12 @@ async def test_a_judge_goes_on_after_a_loop_has_begun_anew(world):
         return (await Agent("writer").work(ws, "Write page.md.", until=[clear])).attempts
 
     async def judge(reply):
-        page = reply.read("page.md")
         count = len(world.replies("judge"))
         if count == 3:
             await lose(world)
-        return {"clear": score(int(page == "Rain 2."), ("page.md", "Not in the page." if count == 2 else page))}
+        return {"clear": score(int(count > 1), ("page.md", "Not in the page." if count == 2 else "Rain."))}
 
-    world.agent("writer", lambda reply: reply.write("page.md", f"Rain {len(world.replies('writer'))}."))
+    world.agent("writer", lambda reply: reply.write("page.md", "Rain."))
     world.agent("judge", judge)
     item = await world.run_one(pipeline)
 
@@ -234,29 +260,125 @@ async def test_a_judge_goes_on_after_a_loop_has_begun_anew(world):
     assert sessions(world, "judge") == [1, 2, 2, 2]
 
 
-async def test_a_stopped_run_goes_on_with_all_that_the_same_agent_had_done(world):
+async def test_a_later_run_goes_on_with_all_that_the_same_agent_had_done(world):
+    @check
+    async def proofread(ws):
+        if len(found) == 3 and not is_up:
+            raise TransientError("the proofreader is down")
+        if len((await ws.read("page.md")).split()) < 4:
+            yield "page.md is too short"
+
     @step
     async def pipeline(ws):
-        await Agent("writer").work(ws, "Write page.md.")
+        await Agent("writer").work(ws, "Write page.md.", until=[proofread], attempts=9)
 
     async def writer(reply):
         add(reply, "page.md", f"{reply.session} ")
-        if len(world.replies("writer")) == 1:
+        found.append(reply.read("page.md"))
+        if len(found) == 1:
             raise TransientError("the service is down")
-        if len(world.replies("writer")) < 4:
-            found.append(reply.read("page.md"))
+        if len(found) in (2, 4):
             is_written.set()
             await asyncio.Event().wait()
 
-    found, is_written = [], asyncio.Event()
-    world.agent("writer", writer)
-    for _ in range(2):
+    async def stop_when_written():
         run = await world.start(pipeline, {"item": {}}, until=is_written)
         run.cancel()
         await asyncio.wait([run])
         is_written.clear()
+
+    found, is_up, is_written = [], [], asyncio.Event()
+    world.agent("writer", writer)
+    await stop_when_written()
+    assert (await world.run_one(pipeline)).status == "failed"
+    is_up.append(True)
+    await stop_when_written()
     world.agent("writer", writer, options={"effort": "high"})
     item = await world.run_one(pipeline)
 
-    assert found == ["1 1 ", "1 1 1 "], item.reason
-    assert item.files == {"page.md": "2 "}, "another agent begins anew"
+    assert item.status == "done", item.reason
+    assert found[:5] == ["1 ", "1 1 ", "1 1 1 ", "1 1 1 1 ", "2 "], "only another agent begins anew"
+
+
+async def test_equal_loops_side_by_side_do_not_get_the_same_reply(world):
+    """The machine is lost while the first one works, and the replies of the others are in the record already."""
+    at_checks, others_are = [], asyncio.Event()
+
+    @check
+    async def slow(ws):
+        at_checks.append(1)
+        if len(at_checks) <= 4:
+            if len(at_checks) == 4:
+                others_are.set()
+            await asyncio.Event().wait()
+
+    @step
+    async def pipeline(ws):
+        loops = [Agent("writer").work(ws.fork(), "Think of a bird.", until=[slow]) for _ in range(5)]
+        return [work.text for work in await asyncio.gather(*loops)]
+
+    async def writer(reply):
+        count = len(world.replies("writer"))
+        if count == 1:
+            await others_are.wait()
+            await lose(world)
+        return f"Bird {count}"
+
+    world.agent("writer", writer)
+    item = await world.run_one(pipeline)
+
+    assert len({*item.value}) == 5, item.reason
+
+
+async def test_a_reply_does_not_count_when_the_checks_ask_for_something_else(world):
+    runs = []
+
+    @check
+    async def painted(ws):
+        runs.append(1)
+        if len(runs) == 2:
+            await lose(world)
+            await asyncio.sleep(0.1)
+        if len(runs) in (1, 3):
+            yield "Use red." if len(runs) == 1 else "Use blue."
+
+    @check
+    async def repaired(ws):
+        await Agent("painter").work(ws, "Paint.", until=[painted], check_first=True)
+
+    @step
+    async def pipeline(ws):
+        (await verify(ws, [repaired])).require()
+
+    world.agent("painter", lambda reply: "Done.")
+    item = await world.run_one(pipeline)
+
+    assert item.status == "done", item.reason
+    red, blue = [reply.message for reply in world.replies("painter")]
+    assert "Use red." in red and "Use blue." in blue
+
+
+async def test_a_rejected_loop_that_is_made_again_asks_again(world):
+    """It was rejected on a new machine, by its checks alone."""
+
+    lost = []
+
+    @check
+    async def good(ws):
+        if not lost:
+            lost.append(True)
+            await lose(world)
+            await asyncio.sleep(0.1)
+        if len(world.replies("writer")) == 1:
+            yield "It is not good."
+
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write.", until=[good], attempts=1)
+
+    world.agent("writer", lambda reply: "Done.")
+    assert (await world.run_one(pipeline)).status == "rejected"
+    item = await world.run_one(pipeline, again=["rejected"])
+
+    assert item.status == "done", item.reason
+    assert sessions(world, "writer") == [1, 2]

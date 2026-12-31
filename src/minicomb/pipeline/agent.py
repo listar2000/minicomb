@@ -322,6 +322,8 @@ class _OpenAgent:
         self._note = note
         self._replies = replies
         self._begun = begun
+        self._name = ""
+        """What `name_of_session` gave before anything was awaited, so that equal sessions keep their order."""
         self._view: OpenView | None = None
         self._session: HarnessSession | None = None
         self._is_new = True
@@ -340,9 +342,12 @@ class _OpenAgent:
         again and a save has this reply, it is not made again."""
         mine = agent_settings(self.name)
         broken: list[Committed] = []
-        # What a loop asks for follows from how it began. When it goes on, only the words are others.
-        about = None if self._begun else [message, schema]
+        # The words of a loop are others when it goes on, but what the checks found is the same.
+        about = [found and found.problems] if self._begun else [message, schema]
         asked = hashlib.sha256(json.dumps(about, sort_keys=True).encode()).hexdigest()
+        if not self._name:
+            first = self._begun[0] if self._begun else message
+            self._name = name_of_session(mine, [first, self._ws.folder, self._sees, self._writes])
         why = ""
 
         async def answer() -> _Reply:
@@ -364,12 +369,14 @@ class _OpenAgent:
 
         said = "" if self._is_new or found else message
         with claiming(self._ws, self._writes), _shown(mine, said) as shown:
-            view = self._view or await self._open(mine, message)
-            earlier = await view.begin(self._replies, asked)
+            view = self._view or await self._open(mine)
+            earlier = await view.begin(self._replies, asked, any_half=self._begun is not None)
             self._replies += 1
             if earlier:
                 found_reply()
-                reply = _Reply(earlier.text or "", earlier.unfinished)
+                told, landed = earlier
+                reply = _Reply(told.text or "", told.unfinished)
+                emit_commit(landed)
                 shown.add(ReplyEvent("text", reply.text))
                 shown.unfinished = reply.unfinished
                 await self._remember(message, reply, view, mine)
@@ -386,7 +393,7 @@ class _OpenAgent:
         self._is_new = False
         return reply
 
-    async def _open(self, mine: AgentSettings, message: str) -> OpenView:
+    async def _open(self, mine: AgentSettings) -> OpenView:
         """The agent's view, which may have come with a save."""
         await check_works(mine, plugin("provider", mine.provider).url)
         await self._ws.files(*(self._sees or ()))  # In a check, this raises for what the check does not see.
@@ -395,11 +402,10 @@ class _OpenAgent:
         for name, files in self._reading.items():
             if not await files.exists("**"):
                 raise FileProblem(f"{self.name} cannot start, because there is no file in what it reads as {name}")
-        first, files = self._begun or (message, self._ws)
-        limits = [self._sees, self._writes]
-        contents = [await digest(files, some) for some in limits]
+        files = self._begun[1] if self._begun else self._ws
+        contents = [await digest(files, some) for some in (self._sees, self._writes)]
         read = {name: await digest(version) for name, version in self._reading.items()}
-        name = name_of_session(mine, [first, self._ws.folder, limits, contents, read])
+        name = hashlib.sha256(json.dumps([self._name, contents, read]).encode()).hexdigest()[:32]
         self._view = await open_view(
             self._ws,
             sees=self._sees,

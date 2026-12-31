@@ -510,25 +510,24 @@ class OpenView:
         self._is_used = True
         return await self._view.exec(command, cwd=cwd, env=env, stdin=stdin, timeout_s=timeout_s, on_output=on_output)
 
-    async def begin(self, number: int, asked: str) -> SavedAnswer | None:
+    async def begin(self, number: int, asked: str, *, any_half: bool = False) -> tuple[SavedAnswer, Committed] | None:
         """Begin a reply: show the workspace as it is now. What a reply did that nobody ended is dropped.
 
         But if the view came with a save and has a reply with this number, to the same (`asked`) and with the same
-        files, that one counts. If the agent had finished it, its changes land again, and this returns it. Otherwise
-        the agent finds what it had done (V3)."""
+        files, that one counts. If the agent had finished it, its changes land again, and this returns it with them.
+        Otherwise the agent finds what it had done, with `any_half` also when it was asked something else (V3)."""
         if self._is_used:
             await self.pause()
         now = shown = self._line.now()
         history, folder = self._line.item.history, self._spec.folder
         for earlier in self._answers:
-            if (earlier.number, earlier.asked) != (number, asked):
+            if earlier.number != number or (earlier.asked != asked and (earlier.end or not any_half)):
                 continue
             if not await history.shows_same(earlier.base, now, self._spec):
                 continue
             with suppress(WorkspaceBusy):  # Then the checks have written anew what it had changed.
                 if earlier.end:
-                    await self._line.land(earlier.base, earlier.end, None, folder)
-                    return earlier
+                    return earlier, await self._line.land(earlier.base, earlier.end, None, folder)
                 shown = (await history.land(now, earlier.base, self._at, new_id(), folder=folder)).commit
         before = [answer for answer in self._answers if answer.number < number and answer.end]
         self._answers = [*before, SavedAnswer(number, asked, now)]
