@@ -67,7 +67,7 @@ So the writer of the prices, when it is sent back, still knows what it tried. Th
 
 ## What survives a crash
 
-When a call has finished, the record has its result, unless it is a `solve` with fewer valid trials than you asked for. If the run stops or you [pause](../run/record.md#pausing) it, `minicomb resume` goes on: your steps run again from the top, and each saved call gives its result at once, without paying again.
+When a call has finished, minicomb saves its result, with few exceptions, such as a `solve` with fewer valid trials than you asked for. If the run stops or you [pause](../run/record.md#pausing) it, `minicomb resume` goes on: your steps run again from the top, and each saved call gives its result at once, without paying again.
 
 | What was going on | When the run goes on |
 | --- | --- |

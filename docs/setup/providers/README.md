@@ -18,7 +18,7 @@ model = "vercel:openai/gpt-6.3-astra"
 model = "vercel:google/gemini-4-neon"
 ```
 
-If `judge` is an `LLM` in the pipeline and not an `Agent`, its table is `[llm.judge]`. What comes after the first colon is the model's ID, as the provider writes it. To try another one for a single run, add `--set agent.judge.model=vercel:anthropic/claude-haiku-5.5` to the command.
+What comes after the first colon is the model's ID, as the provider writes it. To try another one for a single run, add `--set agent.judge.model=vercel:anthropic/claude-haiku-5.5` to the command. If `judge` is an `LLM` in the pipeline and not an `Agent`, it is `llm.judge` in both places.
 
 These are the kinds. All but the last are built in, so minicomb knows their address:
 
