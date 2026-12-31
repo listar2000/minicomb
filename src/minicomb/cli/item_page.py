@@ -4,6 +4,7 @@ the checks found and what each agent did."""
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -56,9 +57,10 @@ def item_page(
     facts: Facts = (),
 ) -> list[Text]:
     """What is known of an item, and what happened to it, step after step."""
-    found = {problem for part in parts for problem in part.problems}
-    if (reason := reason_of(item)) and not (item.problems and found.issuperset(item.problems)):
-        facts = [("reason", "\n".join(paragraphs(reason, width - 12))), *facts]
+    shown = {problem for part in parts for problem in part.problems}
+    said = dict.fromkeys(filter(None, [reason_of(item), *item.problems]))
+    if missing := [text for text in said if text not in shown]:
+        facts = [("reason", "\n".join(line for text in missing for line in paragraphs(text, width - 12))), *facts]
     told = [Text(), *fact_lines(facts, width)] if facts else []
     return [*_head(item, now, width), *told, *_timeline(parts, versions, now, width)]
 
@@ -68,7 +70,7 @@ def live_item_page(item: ItemState, parts: Sequence[Part], now: float, width: in
     page, rows = _head(item, now, width), _timeline(parts, (), now, width)
     room = max((height - len(page)) // 2, 3)
     page += rows if len(rows) <= room else [Text("  …", "dim"), *rows[1 - room :]]
-    for reply in [reply for part in parts for reply in part.replies if part.ended_at is None][-1:]:
+    for reply in [reply for part in parts for reply in part.replies if reply.ended_at is None][-1:]:
         above = [Text(), *_who(reply, now, width)]
         page += [*above, *_did(reply, now, width, last=max(height - len(page) - len(above), 1))]
     return [cut(line, width) for line in page][:height]
@@ -96,8 +98,8 @@ def fact_lines(facts: Facts, width: int) -> list[Text]:
     return in_columns(*((Text(name, "dim"), fact) for name, fact in facts), width=width, indent=2)
 
 
-def _indented(text: str, width: int, style: str = "", by: int = 2) -> list[Text]:
-    return [Text(f"{' ' * by}{line}", style) for line in paragraphs(text, width - by)]
+def _indented(text: str, width: int, style: str = "") -> list[Text]:
+    return [Text(f"  {line}", style) for line in paragraphs(text, width - 2)]
 
 
 # What happened
@@ -105,81 +107,91 @@ def _indented(text: str, width: int, style: str = "", by: int = 2) -> list[Text]
 
 def _timeline(parts: Sequence[Part], versions: Sequence[ItemVersion], now: float, width: int) -> list[Text]:
     """A row for each part, below the name of its step, with the version that it made. What did not pass has below it
-    what was found."""
-    made = {version.part.number: version for version in versions if version.part and version.part.number}
-    alone = [version for version in versions if not version.part and version.by != "input"]
-    of_step = {(version.run, version.step): version for version in alone}
-    codes = {(part.run, part.step) for part in parts if not part.number}
-    happened: list[_Row] = [*parts, *(version for version in alone if (version.run, version.step) not in codes)]
+    what was found. A version that something else made has a row of its own."""
+    made, others = _versions_of(parts, versions)
+    happened: list[_Row] = [*parts, *others]
     happened.sort(key=lambda each: each.started_at if isinstance(each, Part) else each.at)
-
     short = short_ids(versions)
     spent = dict(zip(map(id, parts), costs(parts), strict=True))
     rows: list[Sequence[Text | str] | Text] = []
-    rounds: dict[tuple[int, str], int] = {}
+    rounds: Counter[tuple[int, str]] = Counter()
     run = 1
-    for step, block in _blocks(happened):
-        rounds[block[0].run, step] = n = rounds.get((block[0].run, step), 0) + 1
-        note = "started again" if block[0].run != run else f"round {n}" if n > 1 else ""
-        run = block[0].run
+    for block in _blocks(happened):
+        step, before, run = re.sub(r"#\d+", "", clean(inner_step(block[0].step))), run, block[0].run
+        rounds[run, step] += 1
+        note = "started again" if run != before else f"round {n}" if (n := rounds[run, step]) > 1 else ""
         rows += [Text(), Text.assemble((step, "bold"), (f"  {note}" if note else "", "dim"))]
-        names = _names(block)
-        for each, name in zip(block, names, strict=True):
-            if isinstance(each, Part):
-                version = made.get(each.number) if each.number else of_step.get((each.run, each.step))
+        for each, name in zip(block, _names(block), strict=True):
+            if isinstance(each, ItemVersion):
+                row, version = ["", name, "", ""], each
+            else:
+                version = made.get(id(each))
                 mark = Text.assemble("  ", _mark(each), f" {each.number or '':>2}")
                 row = [mark, name, duration((each.ended_at or now) - each.started_at), spent[id(each)]]
-            else:
-                version, row = each, ["", name, "", ""]
-            files = files_in_short(version.files) if version else ""
-            rows.append([*row, files, Text(short[version.id], "dim") if version else ""])
-            rows += _found(each, width) if isinstance(each, Part) else []
+            files = [files_in_short(version.files), Text(short[version.id], "dim")] if version else ["", ""]
+            rows += [[*row, *files], *(_found(each, width) if isinstance(each, Part) else [])]
     return in_columns(*rows, right=(2, 3), width=width)
 
 
-def _blocks(happened: Sequence[_Row]) -> list[tuple[str, list[_Row]]]:
-    """What happened in one step, without a break. A loop stays together, also when others go on beside it. A step that
-    is called again has a number behind its name, and here that begins another block."""
-    blocks: list[tuple[str, list[_Row]]] = []
+def _versions_of(
+    parts: Sequence[Part], versions: Sequence[ItemVersion]
+) -> tuple[dict[int, ItemVersion], list[ItemVersion]]:
+    """The version that each part made, by the part's `id`, and those that have no such part. What an agent made in a
+    call of its own is there again when it lands, so its part has only the last one."""
+    codes = {(part.run, part.step): part for part in parts if not part.number}
+    made: dict[int, ItemVersion] = {}
+    others = []
+    for version in versions:
+        part = version.part or codes.get((version.run, version.step))
+        its_own = part and (not part.number or made_by(part) == made_by(version))
+        lands = part and part.number and version.by == "landing"
+        if its_own and (lands or id(part) not in made):
+            made[id(part)] = version
+        elif version.by != "input":
+            others.append(version)
+    return made, others
+
+
+def _blocks(happened: Sequence[_Row]) -> list[list[_Row]]:
+    """What happened in one call of a step, without a break. A loop stays together, also when others go on beside it."""
+    blocks: list[list[_Row]] = []
     of_call: dict[tuple[int, str, str | None], list[_Row]] = {}
     for each in happened:
-        call, step = (each.run, each.step, each.call), clean(inner_step(each.step)).partition("#")[0]
+        call = each.run, each.step, each.call
         if each.call and call in of_call:
             of_call[call].append(each)
             continue
-        if not blocks or blocks[-1][0] != step or blocks[-1][1][-1].run != each.run:
-            blocks.append((step, []))
-        blocks[-1][1].append(each)
-        of_call[call] = blocks[-1][1]
+        if not blocks or (blocks[-1][-1].run, blocks[-1][-1].step) != call[:2]:
+            blocks.append([])
+        blocks[-1].append(each)
+        of_call[call] = blocks[-1]
     return blocks
 
 
 def _names(block: Sequence[_Row]) -> list[str]:
     """Who made each row, with a number if there are several of that name, and the attempt if one was not enough."""
-    who = {id(each): _agent(each) for each in block}
-    calls = {name: [*dict.fromkeys(_call(each) for each in block if who[id(each)] == name)] for name in who.values()}
+    calls = [(each.step, each.call, 0 if each.call else id(each)) for each in block]
+    attempts = Counter(call for each, call in zip(block, calls, strict=True) if isinstance(each, Part))
+    numbers: dict[str, dict[tuple[str, str | None, int], int]] = {}
+    for each, call in zip(block, calls, strict=True):
+        of_name = numbers.setdefault(made_by(each), {})
+        of_name.setdefault(call, len(of_name) + 1)
     names = []
-    for each in block:
-        name = who[id(each)]
-        if len(calls[name]) > 1 and isinstance(each, Part) and each.agent:
-            name += f" {calls[name].index(_call(each)) + 1}"
-        if isinstance(each, Part) and each.attempt:
-            alone = sum(_call(other) == _call(each) for other in block) == 1
-            comma = "," if name[-1].isdigit() else ""
-            name += "" if alone and each.passed else f"{comma} {each.attempt}/{each.attempts}"
+    for each, call in zip(block, calls, strict=True):
+        name = made_by(each)
+        if len(numbers[name]) > 1 and each.agent:
+            name += f" {numbers[name][call]}"
+        if isinstance(each, Part) and each.attempt and not (each.passed and attempts[call] == 1):
+            name += f"{',' if name[-1].isdigit() else ''} {each.attempt}/{each.attempts}"
         names.append(name)
     return names
 
 
-def _agent(each: _Row) -> str:
-    if isinstance(each, Part):
-        return clean(each.agent) or ("checks" if each.number else "code")
-    return {"command": "command", "check": "checks", "landing": "result"}.get(each.by, "code")
-
-
-def _call(each: _Row) -> tuple[str, str | None, int]:
-    """What tells two rows of one agent apart that are not attempts of one loop."""
-    return each.step, each.call, 0 if each.call else id(each)
+def made_by(each: _Row) -> str:
+    """An agent, or what else it was."""
+    if each.agent or isinstance(each, Part):
+        return clean(each.agent) or ("checks" if isinstance(each, Part) and each.number else "code")
+    return {"input": "the input", "command": "command", "check": "checks", "landing": "result"}.get(each.by, "code")
 
 
 def _mark(part: Part) -> tuple[str, str]:
@@ -208,8 +220,8 @@ def _found(part: Part, width: int) -> list[Text]:
 
 def _of_checks(part: Part) -> list[tuple[str, str]]:
     """The problems that no rubric found, each with the check that did."""
-    by = {problem: clean(result["name"]) for result in part.results for problem in result["problems"]}
-    return [(by.get(problem, ""), problem) for problem in part.problems if not Shortfall.read(problem)]
+    found = [(clean(result["name"]), problem) for result in part.results for problem in result["problems"]]
+    return [(name, problem) for name, problem in found if not Shortfall.read(problem)]
 
 
 # One attempt
@@ -218,7 +230,7 @@ def _of_checks(part: Part) -> list[tuple[str, str]]:
 def part_page(item: ItemState, part: Part, now: float, width: int, *, facts: Facts = ()) -> list[Text]:
     """What happened in an attempt, or in another part with a number: what passed, why the rest did not, and what each
     agent did."""
-    what = f"attempt {part.attempt} of {part.attempts}" if part.attempt else _agent(part)
+    what = f"attempt {part.attempt} of {part.attempts}" if part.attempt else made_by(part)
     title = [
         Text.assemble(_mark(part), " ", (clean(item.id), "bold")),
         Text(f"{what} in {clean(inner_step(part.step))}"),
@@ -243,32 +255,37 @@ def _checks(part: Part, width: int) -> list[Text]:
     rows: list[Sequence[Text | str]] = []
     said: dict[bool, list[Text]] = {True: [], False: []}
     for result in part.results:
+        scores, reasons = result["scores"] or {}, result.get("reasons") or {}
+        # A rubric for a subfolder puts that before the name of a criterion, which may itself have a colon.
         shorts = {
-            short.criterion.rpartition(": ")[2]: short for short in map(Shortfall.read, result["problems"]) if short
+            max((name for name in scores if f": {short.criterion}".endswith(f": {name}")), key=len, default=""): short
+            for short in map(Shortfall.read, result["problems"])
+            if short
         }
-        reasons = result.get("reasons") or {}
-        for criterion, given in (result["scores"] or {}).items():
+        by_criterion = result["passed"] or shorts
+        if not scores or not by_criterion:
+            not_run = "not run" if result["passed"] is None else ""
+            rows.append([Text(" ").join([_verdict(result["passed"]), Text(clean(result["name"]))]), not_run, ""])
+        for criterion, given in scores.items():
             short = shorts.get(criterion)
             lacks = short is not None and not short.enough
+            mark = _verdict(not lacks if by_criterion else None)
+            name = Text(clean(short.criterion if short else criterion))
             scored = f"{given} of {result['out_of']}" if result.get("out_of") else str(given)
-            rows.append([_checked(criterion, passed=not lacks), scored, str(short.needs or "") if short else ""])
-            title = Text.assemble((clean(criterion), "yellow" if lacks else "green"), (f"  {scored}", "dim"))
-            said[lacks] += [Text(), title, *_indented(short.why if short else reasons.get(criterion, ""), width)]
+            rows.append([Text(" ").join([mark, name]), scored, str(short.needs or "") if short else ""])
+            said[lacks] += [Text(), Text.assemble((name.plain, mark.style), (f"  {scored}", "dim"))]
+            said[lacks] += _indented(short.why if short else reasons.get(criterion, ""), width)
             if short:
                 quotes = "\n".join(map(clean, re.split(r'(?<="); ', short.quotes)))
                 scale = Text("\n".join(paragraphs(short.asks, width - 11)), "dim")
                 said[lacks] += [Text(), *fact_lines([("quoted", quotes), ("scale", scale)][not quotes :], width)]
-        if not result["scores"]:
-            not_run = "not run" if result["passed"] is None else ""
-            rows.append([_checked(result["name"], passed=result["passed"]), not_run, ""])
     table = in_columns(*rows, names=["  check", "points", "needs"], right=(1, 2), width=width)
     notes = [Text(note) for result in part.results if " in all" in (note := points_of(result))]
     return [*table, *notes, *said[True], *said[False]]
 
 
-def _checked(name: str, *, passed: bool | None) -> Text:
-    mark = MARKS["waiting" if passed is None else "done" if passed else "rejected"]
-    return Text.assemble(mark, " ", clean(name))
+def _verdict(passed: bool | None) -> Text:
+    return Text(*MARKS["waiting" if passed is None else "done" if passed else "rejected"])
 
 
 def _reply(reply: Reply, now: float, width: int, *, is_verdict: bool = False) -> list[Text]:
@@ -306,7 +323,8 @@ def _did(reply: Reply, now: float, width: int, *, is_verdict: bool = False, last
             name, _, used = clean(
                 did.text if last is None else without_setting_up(f"→ {clean(did.text)}")[2:]
             ).partition(": ")
-            these = [cut(f"{name:<5}  {used.removeprefix(f'{WORKSPACE}/')}", room)]
+            path = used.removeprefix(f"{WORKSPACE}/") if name.lower() in ("read", "write", "edit") else used
+            these = [cut(f"{name:<5}  {path}", room)]
         elif did.kind == "retry":
             these = [Text(f"↻ {clean(did.text)}", "magenta")]
         elif is_verdict and did.text.rstrip("`\n ").endswith("}"):
@@ -340,8 +358,7 @@ def short_ids(versions: Sequence[ItemVersion]) -> dict[str, str]:
 
 def version_line(version: ItemVersion) -> str:
     """One that was just made."""
-    who = _agent(version.part or version) if version.by != "input" else "the input"
-    return cut(f"{version.id[:_SHORT]}   {who}   {files_in_short(version.files)}", ENDLESS).plain
+    return cut(f"{version.id[:_SHORT]}   {made_by(version)}   {files_in_short(version.files)}", ENDLESS).plain
 
 
 def files_in_short(files: Mapping[str, Mapping[str, Any]], most: int = 2) -> Text:

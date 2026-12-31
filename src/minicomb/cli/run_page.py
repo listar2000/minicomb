@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 from statistics import median
 
 from rich.text import Text
@@ -23,8 +24,9 @@ from minicomb.cli.text import (
     many,
     pad,
     stopped_by,
+    whole,
 )
-from minicomb.engine.events import ItemState, Place, Plan, RunState, Spent, Status
+from minicomb.engine.events import ItemState, Place, Plan, RunState, Status, total
 
 _RETRY = ("↻", "magenta")
 _QUIET = ("◷", "yellow")
@@ -62,21 +64,26 @@ def live_page(state: RunState, name: str, now: float, width: int, height: int) -
     stopped = [item for item in state.items.values() if item.status in ("rejected", "failed")]
     stopped.sort(key=lambda item: item.ended_at or 0, reverse=True)
     by_status = {status: state.count(status) for status in MARKS}
-    above = [*head(state, name, now, width), bar(by_status, len(state.items), min(width, _BAR))]
-    below = flow(counts(by_status, running, now), width)
+    ended = {status: by_status[status] for status in ENDED}
+    above = [*head(state, name, now, width), bar(ended, len(state.items), min(width, _BAR))]
+    below = [Text(no_more(state), "yellow")] if state.no_more else []
+    below += flow(counts(by_status, running, now), width)
 
     room = height - len(above) - len(below) - (3 if running else 1) - (2 if stopped else 0)
     for_stopped = min(len(stopped), max(room - len(running), room // 3))
     if len(running) > room - for_stopped:  # The longest quiet on top.
         running.sort(key=lambda item: item.last_at or now if item.retrying or quiet_s(item, now) else math.inf)
-    page, for_id = above, max(width // 3, 10)
+    page, for_id = above, max(width // 4, 10)
     if running:
-        rows = in_columns(
-            *(_running(item, now, for_id) for item in running[: max(room, 0)]),
-            names=["  running", "step", "agent", "attempt", "time", ""],
-            right=(3, 4),
-            width=width * 10,  # Each stays on its line, which is cut below.
-        )
+        for for_place in (width, max(width // 8, 8)):  # What an item waits for matters more than a long step.
+            rows = in_columns(
+                *(_running(item, now, for_id, for_place) for item in running[: max(room, 0)]),
+                names=["  running", "step", "agent", "attempt", "time", ""],
+                right=(3, 4),
+                width=width * 10,  # Each stays on its line, which is cut below.
+            )
+            if max(row.cell_len for row in rows) <= width:
+                break
         page += [Text(), rows[0], *_as_many(rows[1:], len(running), room - for_stopped)]
     if stopped:
         rows = in_columns(*([_beginning(item, for_id), stopped_by(item)] for item in stopped), width=width * 10)
@@ -96,15 +103,15 @@ def _beginning(item: ItemState, width: int, mark: tuple[str, str] | None = None)
     return Text.assemble(mark or MARKS[item.status], " ", cut(clean(item.id), width))
 
 
-def _running(item: ItemState, now: float, width: int) -> list[Text | str]:
+def _running(item: ItemState, now: float, for_id: int, for_place: int) -> list[Text | str]:
     mark = _RETRY if item.retrying else _QUIET if quiet_s(item, now) else (_SPINNER[int(now * 10) % 10], "cyan")
     step, agent = place_of(item)
     attempt = f"{item.attempt}/{item.attempts}" if item.attempt else ""
     note = Text(retry_or_told(item), _RETRY[1] if item.retrying else "dim")
     return [
-        _beginning(item, width, mark),
-        step,
-        agent,
+        _beginning(item, for_id, mark),
+        cut(step, for_place),
+        cut(agent, for_place),
         attempt,
         duration(item.seconds(now)),
         cut(note or quiet_for(item, now), READABLE // 2),
@@ -123,8 +130,8 @@ def bar(by_status: Mapping[Status, int], total: int, width: int) -> Text:
     """How large a part of all items ended with each status, or is at work, in its colour. The rest is thin and grey."""
     line = Text()
     so_far = 0
-    for status in ENDED:
-        so_far += by_status[status]
+    for status, count in by_status.items():
+        so_far += count
         line.append("━" * (round(width * so_far / max(total, 1)) - len(line)), MARKS[status][1])
     return line.append("─" * (width - len(line)), "dim")
 
@@ -143,45 +150,45 @@ def final_page(state: RunState, name: str, now: float, width: int) -> list[Text]
             continue
         rows += [Text(), Text.assemble((status.capitalize(), MARKS[status][1]), f"  {len(group)}")]
         if len(group) > _MANY:
-            rows += _figures(group, now) if status == "done" else _by_reason(group, width)
+            rows += _figures(group, now) if status == "done" else _by_reason(group, now, width)
             continue
         for item in group:
-            time = duration(item.seconds(now)) if item.started_at else ""
-            why = Text(_why(item), no_wrap=True, overflow="ellipsis")
-            rows.append([f"  {clean(item.id)}", time, cells[item.id], why])
+            time = duration(item.seconds(now)) if item.started_at or item.ran_before else ""
+            why = Text(_why(item, now), no_wrap=True, overflow="ellipsis")
+            rows.append([whole(f"  {clean(item.id)}"), time, cells[item.id], why])
     return [*head(state, name, now, width), *in_columns(*rows, right=(1, 2), width=width)]
 
 
-def _why(item: ItemState) -> str:
+def _why(item: ItemState, now: float) -> str:
     """Why an item is not done yet, in a few words."""
     if item.status == "running":
-        return at_work(item)
+        return "  ".join(filter(None, (at_work(item), retry_or_told(item), quiet_for(item, now).plain)))
     return cut_off_at(item) if item.cut_off else "" if item.status in ("waiting", "done") else stopped_by(item)
 
 
-def _by_reason(items: Iterable[ItemState], width: int) -> list[Text]:
-    """How many items have each reason, and which. Nobody has to look at those without one."""
+def _by_reason(items: Iterable[ItemState], now: float, width: int) -> list[Text]:
+    """How many items have each reason, and which."""
     reasons: dict[str, list[str]] = {}
     for item in items:
-        reasons.setdefault(_why(item), []).append(clean(item.id))
+        reasons.setdefault(_why(item, now), []).append(clean(item.id))
     lines = []
     widest = max(Text(why).cell_len for why in reasons)
     for why, ids in sorted(reasons.items(), key=lambda each: -len(each[1])):
         if why:
             lines.append(Text(f"  {pad(why, widest)}   {len(ids):>3}"))
-            longest = max(Text(id).cell_len for id in ids)
-            beside = max((min(width, READABLE) - 1) // (longest + 3), 1)
-            lines += [
-                Text("    " + "   ".join(pad(id, longest).plain for id in ids[n : n + beside]).rstrip(), "dim")
-                for n in range(0, len(ids), beside)
-            ]
+        longest = max(Text(id).cell_len for id in ids)
+        beside = max((min(width, READABLE) - 1) // (longest + 3), 1)
+        lines += [
+            Text("    " + "   ".join(pad(id, longest).plain for id in ids[n : n + beside]).rstrip(), "dim")
+            for n in range(0, len(ids), beside)
+        ]
     return lines
 
 
 def _figures(items: Sequence[ItemState], now: float) -> list[Text]:
     seconds, usd = [item.seconds(now) for item in items], [item.cost_usd for item in items]
     times = [duration(each) for each in (median(seconds), max(seconds))]
-    spent = [cost(Spent(cost_usd=each)) for each in (median(usd), max(usd))]
+    spent = [cost(replace(total(items), cost_usd=each)) for each in (median(usd), max(usd))]
     names = ["", "median", "most"]
     return in_columns(["time", *times], ["cost", *spent], names=names, right=(1, 2), indent=2, width=READABLE)
 

@@ -99,7 +99,7 @@ def test_nothing_an_agent_writes_can_change_the_terminal():
     screen.print(*final_page(run_of(*items), "june", 0, 80), sep="\n")
 
     shown = screen.file.getvalue()
-    assert shown.count("[/b] [red]蒼鷺") == 5
+    assert shown.count("[/b] [red]蒼鷺") == 6
     assert [c for c in shown if unicodedata.category(c)[0] == "C" and c != "\n"] == []
 
 
@@ -170,6 +170,9 @@ def test_very_many_items_are_summed_up_in_place_of_a_row_for_each():
     assert re.search(r"No key +30\n", shown) and re.search(r"KeyError +1\n", shown)
     assert shown.count("no-key-") == 30, "someone has to find them"
     assert "done-" not in shown
+    assert "$ ?" not in shown
+    items[-1].some_cost_estimated = items[-2].some_cost_unknown = True
+    assert re.search(r"cost +≈\$15\.00\+ +≈\$30\.00\+", "\n".join(plain(final_page(run_of(*items), "june", 0, 100))))
     assert re.search(r"time +15:00 +30:00\n +cost +\$15\.00 +\$30\.00", shown)
 
 

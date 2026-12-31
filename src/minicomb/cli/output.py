@@ -16,14 +16,13 @@ from rich.console import Console, RenderableType
 from rich.text import Text
 
 from minicomb.cli.graph_page import graph_page
-from minicomb.cli.item_page import files_in_short, item_page, part_page, short_ids
+from minicomb.cli.item_page import files_in_short, item_page, made_by, part_page, short_ids
 from minicomb.cli.run_page import IN_ORDER, final_page, left_alone, no_more
 from minicomb.cli.text import (
     ENDLESS,
     READABLE,
     as_argument,
     as_json,
-    briefly,
     clean,
     flow,
     in_columns,
@@ -33,6 +32,7 @@ from minicomb.cli.text import (
     paragraphs,
     path_here,
     typed,
+    whole,
 )
 from minicomb.engine.events import RunState
 from minicomb.engine.kept import Machine
@@ -181,16 +181,18 @@ def _left_behind(machines: Mapping[str, Mapping[str, Machine]]) -> str:
     )
 
 
-def describe_item(record: Record, phase: Phase, state: RunState, history: Parts) -> list[Text]:
+def describe_item(record: Record, state: RunState, history: Parts) -> list[Text]:
     """How an item went: what it returned, where its files are, and what happened in each step."""
     id, parts = history.id, history.parts
     item, folders = state.items[id], record.folders(id)
-    facts: list[tuple[str, str | Text]] = [("run", _whole(path_here(record.path)))]
+    facts: list[tuple[str, str | Text]] = [("run", whole(path_here(record.path)))]
     if (value := item.ended.get("value")) is not None:
-        facts.append(("result", briefly(value)))
+        pairs = value.items() if isinstance(value, dict) else ()
+        told = ", ".join(f"{clean(str(name))}: {as_json(each)}" for name, each in pairs)
+        facts.append(("result", told or as_json(value)))
     for name, place in (("output", OUTPUT), ("files", WORKSPACE), ("last attempt", LAST_ATTEMPT)):
         if place in folders:
-            facts.append((name, _whole(f"{path_here(folders[place])}/")))
+            facts.append((name, whole(f"{path_here(folders[place])}/")))
     for step, names in history.put_back.items():
         facts.append(("put back", f"{listed(names)}, because {clean(step)} changed what its `writes` does not cover"))
 
@@ -205,11 +207,12 @@ def describe_part(record: Record, state: RunState, history: Parts, number: str) 
     """What happened in one attempt, or in another part with a number, and where all of it is kept."""
     part = numbered(history, number)
     facts: list[tuple[str, str | Text]] = []
-    if made := [version for version in history.versions if version.part is part]:
-        short = short_ids(history.versions)[made[-1].id]
-        facts.append(("version", Text(f"{short}   ") + files_in_short(made[-1].files, 20)))
+    short = short_ids(history.versions)
+    for version in (version for version in history.versions if version.part is part):
+        by = "" if made_by(version) == made_by(part) else f"{made_by(version)}   "
+        facts.append(("version", Text(f"{short[version.id]}   {by}") + files_in_short(version.files, 20)))
     for name, path in kept_of(record, history, part):
-        facts.append((name, _whole(f"{path_here(path)}{'/' if path.is_dir() else ''}")))
+        facts.append((name, whole(f"{path_here(path)}{'/' if path.is_dir() else ''}")))
     return [Text(), *part_page(state.items[history.id], part, time.time(), width_here(), facts=facts)]
 
 
@@ -237,8 +240,3 @@ def kept_of(record: Record, history: Parts, part: Part) -> list[tuple[str, Path]
             kept += [("messages", folder / "messages.json"), ("sessions", folder / "sessions")]
     kept += [("service", own / folder) for reply in part.replies for folder in reply.folders]
     return [(name, path) for name, path in kept if path.exists()]
-
-
-def _whole(text: str) -> Text:
-    """A cell that is not wrapped, for what someone may copy."""
-    return Text(text, no_wrap=True, overflow="ignore")

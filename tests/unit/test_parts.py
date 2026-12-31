@@ -4,13 +4,14 @@ import asyncio
 import json
 import re
 from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pytest
 from rich.text import Text
 
-from minicomb import LLM, Agent, Reject, Rubric, TransientError, check, step, verify
+from minicomb import LLM, Agent, CheckResult, Reject, Rubric, TransientError, check, step, verify
 from minicomb.cli import main
 from minicomb.cli.item_page import item_page, live_item_page, part_page
 from minicomb.engine.events import Event, ItemState, fold
@@ -24,6 +25,19 @@ from tests.support.world import World, queued, score
 def is_long(ws):
     if len(ws.read("page.md")) < 20:
         yield "page.md is too short"
+
+
+@dataclass(frozen=True)
+class Warm:
+    """A check of one's own that gives points, and whose problem does not name them."""
+
+    name: str = "is_warm"
+
+    async def judge(self, ws):
+        return CheckResult(self.name, False, ("it is cold",), scores={"degrees": 3})
+
+    def at(self, folder):
+        return self
 
 
 def parts_of(world: World) -> list[Part]:
@@ -173,6 +187,73 @@ async def test_calls_that_run_at_once_in_a_step_keep_apart(world):
     assert [part.replies[0].told for part in parts[5:7]] == ["1 of 2 trials passed"] * 2
     assert sorted([*json.loads(text)] for _, [(_, text)] in did(parts[7])) == [["clear"], ["true"]]
     assert all(part.ended_at for part in parts)
+
+
+async def test_each_problem_stands_with_the_check_that_found_it(world, capsys):
+    @check
+    def has_title(ws):
+        yield "there is no page"
+
+    @check
+    def has_date(ws):
+        yield "there is no page"
+
+    style = Rubric(LLM("judge"), {"style: clear": "It is.", "clear": "It is."}, points=5, minimum_each=4)
+
+    @step
+    async def pipeline(ws):
+        report = await verify(ws, [(has_title, has_date, Warm(), style.at("north"))])
+        raise Reject("published too soon", problems=[*report.problems, "and nobody saw it"])
+
+    quote = ("page.md", "Rain")
+    world.llm("judge", [{"style: clear": score(2, quote), "clear": score(5, quote)}])
+    await world.run_one(pipeline, {"north/page.md": "Rain."})
+
+    def show(*arguments: str) -> str:
+        assert main(["show", str(world.out), *arguments]) == 0
+        return capsys.readouterr().out
+
+    item = show("item")
+    assert re.search(r"has_title +there is no page\n +has_date +there is no page\n +is_warm +it is cold\n", item)
+    assert "north: style: clear 2 of 5" in item
+    assert re.search(r"  reason +published too soon\n +and nobody saw it\n", item)
+    checks = show("item", "1").partition("\n\n")[2].partition("\n\n")[0].splitlines()[1:]
+    assert [line.split()[:2] for line in checks] == [
+        ["✗", "has_title"],
+        ["✗", "has_date"],
+        ["✗", "is_warm"],
+        ["·", "degrees"],
+        ["✗", "north:"],
+        ["✓", "clear"],
+    ]
+
+
+async def test_each_version_stands_with_what_made_it(world, capsys):
+    @check(writes="*.log")
+    async def logs(ws):
+        await ws.write("a.log", "Fine.")
+
+    @check(writes="*.txt")
+    async def notes(ws):
+        await ws.write("b.txt", "Fine.")
+
+    @step
+    async def pipeline(ws):
+        await ws.write("one.md", "Rain.")
+        saved = [ws.version]
+        await ws.write("two.md", "Rain.")
+        saved.append(ws.version)
+        await Agent("writer").work(ws, "Write page.md.", until=[(logs, notes)])
+
+    world.agent("writer", lambda reply: reply.write("page.md", "Rain."))
+    await world.run_one(pipeline)
+    assert main(["show", str(world.out), "item"]) == 0
+    page = capsys.readouterr().out
+    made = re.findall(r"(\w+)(?: +\d:\d\d)?(?: +\$\S+)? +\+ (\S+)", page)
+    assert made[:3] == [("code", "one.md"), ("code", "two.md"), ("writer", "page.md")]
+    assert sorted(made[3:]) == [("checks", "a.log"), ("checks", "b.txt")]
+    assert main(["show", str(world.out), "item", "1"]) == 0
+    assert len(re.findall(r"^  version ", capsys.readouterr().out, re.MULTILINE)) == 3
 
 
 async def test_a_part_that_failed_says_so_and_why(world):

@@ -155,6 +155,7 @@ A stage appears when the first item gets there. Stages that run at the same time
 ```text
 ✗ otter   rejected   12:40   $0.88
 
+  reason         writer left problems after attempt 3 of 3
   run            runs/june
   files          runs/june/items/otter/workspace/
   last attempt   runs/june/items/otter/last-attempt/
@@ -180,9 +181,9 @@ Below the facts is what happened, over all runs of the record, in the order of i
 
 A row with a number is an attempt of a loop, or outside a loop a reply, a `verify`, a `solve` or a [service](services.md). `writer 1/3` is the first of three attempts, and one that passed at once has no such number. A step in which nothing of this happened has a row without a number, `code`. Time and cost include the judges.
 
-At the end of a row is what it added (`+`), changed (`~`) and deleted (`-`), and the [version](glossary.md#version) that it made of the item's files. Below a row that did not pass is what its checks found.
+At the end of a row is what it added (`+`), changed (`~`) and deleted (`-`), and the [version](glossary.md#version) that it made of the item's files. What a check wrote, or the step's own code after its first version, has a row below without a mark. `show --json` also has the version of the input, and what an agent had before its files landed beside those of others. Below a row that did not pass is what its checks found.
 
-The facts on top name the [folders](record.md) of the item and what the pipeline returned. `put back` names files that a step changed although its `writes` does not cover them.
+The facts on top say why it was rejected or failed, what the pipeline returned, and where the [folders](record.md) of the item are. `put back` names files that a step changed although its `writes` does not cover them.
 
 ## The page of an attempt
 

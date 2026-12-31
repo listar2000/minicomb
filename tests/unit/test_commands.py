@@ -73,7 +73,7 @@ def test_ctrl_c_does_not_cut_the_clean_up_short_however_often_it_is_pressed(caps
     assert main(["run", "signals.py:pipe", "--out", "june"]) == 1
     assert Path("stopped").exists()
     output = capsys.readouterr().out
-    assert re.search(r"Waiting  1\n  item +stopped\n", output), output
+    assert re.search(r"Waiting  1\n  item +0:00 +stopped\n", output), output
     assert open_record(Path("june")).state().items["item"].status == "waiting"
 
 

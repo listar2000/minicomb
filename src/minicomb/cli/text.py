@@ -46,12 +46,6 @@ def many(count: int, thing: str) -> str:
     return f"{count} {thing}{'' if count == 1 else 's'}"
 
 
-def who(agent: str, call: str | None) -> str:
-    """An agent, with the number of its loop in a step that has several."""
-    _, number, n = (call or "").partition("#")
-    return f"{clean(agent)}{number}{n}"
-
-
 def inner_step(step: str) -> str:
     """A step without the pipeline's own, which is around all of them."""
     outer, _, inner = step.partition("/")
@@ -78,17 +72,19 @@ def cost(spent: Spent) -> str:
     usd = spent.cost_usd
     if spent.some_cost_unknown and not usd:
         return "$ ?"
+    about = "≈" if spent.some_cost_estimated else ""
     if 0 < usd < 0.0005 and not spent.some_cost_unknown:
-        return "<$0.001"
+        return f"{about}<$0.001"
     digits = 3 if 0.0005 <= usd < 0.0995 else 2
-    return f"{'≈' if spent.some_cost_estimated else ''}${usd:,.{digits}f}{'+' if spent.some_cost_unknown else ''}"
+    return f"{about}${usd:,.{digits}f}{'+' if spent.some_cost_unknown else ''}"
 
 
 def costs(column: Iterable[Spent]) -> list[str]:
     """The cells of a column, with the decimal points below each other. What spent nothing is empty."""
     told = [cost(each) if each.tokens or each.cost_usd or each.some_cost_unknown else "" for each in column]
     tails = [len(text.partition(".")[2]) for text in told]
-    return [text + " " * (max(tails) - tail) for text, tail in zip(told, tails, strict=True)]
+    longest = max(tails, default=0)
+    return [text + " " * (longest - tail) for text, tail in zip(told, tails, strict=True)]
 
 
 def clean(text: str) -> str:
@@ -105,13 +101,6 @@ def as_json(value: Any, *, indent: int | None = None) -> str:
     """A value as JSON. An agent may have written the text in it, so nothing in it can change the terminal."""
     text = json.dumps(value, ensure_ascii=False, indent=indent, default=str)
     return "".join(c if c.isprintable() or c == "\n" else json.dumps(c)[1:-1] for c in text)
-
-
-def briefly(value: Any) -> str:
-    """A value on one line, without the signs that JSON needs around an object and a text."""
-    if isinstance(value, dict) and value:
-        return ", ".join(f"{clean(str(name))}: {briefly(each)}" for name, each in value.items())
-    return clean(value) if isinstance(value, str) else as_json(value)
 
 
 # A value from another command, such as `$(ls | wc -l)`, is a part of what the agent does. `${A:-a b}` may hold spaces.
@@ -176,12 +165,13 @@ def reason_of(item: ItemState) -> str:
 
 
 def in_short(item: ItemState) -> str:
-    """What the last checks of an item found, by the names of the criteria and the checks."""
-    names = []
-    for problem in those_that_stop(item.problems):
-        short = Shortfall.read(problem)
-        by = [result["name"] for result in item.checks if problem in result["problems"]]
-        names.append(short.criterion if short else by[0] if by else problem)
+    """What the last checks of an item found, by the names of the criteria and the checks. A problem that no check found
+    stands for itself."""
+    found = [(result["name"], problem) for result in item.checks for problem in result["problems"]]
+    if [problem for _, problem in found] != [*item.problems]:
+        found = [(problem, problem) for problem in item.problems]
+    told = [(name, Shortfall.read(problem)) for name, problem in found]
+    names = [short.criterion if short else name for name, short in told if not (short and short.enough)]
     return clean(", ".join(dict.fromkeys(names)))
 
 
@@ -218,6 +208,11 @@ def paragraphs(text: str, width: int) -> list[str]:
     """What someone wrote, wrapped, with its own lines. In a pipe, each of them stays whole."""
     width = width if width > READABLE * 100 else min(width, _PROSE)
     return [line for each in text.strip().splitlines() for line in wrap(clean(each), width)]
+
+
+def whole(text: str) -> Text:
+    """A cell that is not wrapped, for what someone may copy."""
+    return Text(text, no_wrap=True, overflow="ignore")
 
 
 def pad(text: Text | str, width: int, *, right: bool = False) -> Text:

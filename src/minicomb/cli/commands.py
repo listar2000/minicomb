@@ -515,7 +515,7 @@ def _show(record: Path, item: str | None, attempt: str | None, graph: bool, as_j
     elif history and attempt:
         print_all(*describe_part(opened, state, history, attempt))
     elif history:
-        print_all(*describe_item(opened, phase, state, history))
+        print_all(*describe_item(opened, state, history))
     else:
         print_all(*describe_run(opened, phase, state, Stages(events) if graph else None))
     return 0
@@ -597,7 +597,7 @@ def _finish(record: Record, item: str | None = None, *, graph: bool = False) -> 
     """Show how a run or an item went, and return its exit code."""
     phase, events, state = _read(record, item)
     if item:
-        print_all(*describe_item(record, phase, state, Parts(item, events)))
+        print_all(*describe_item(record, state, Parts(item, events)))
     else:
         print_all(*describe_run(record, phase, state, Stages(events) if graph else None))
     return _exit_code(state)
