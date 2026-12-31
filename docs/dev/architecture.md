@@ -18,12 +18,12 @@ Ten files are shared by everything else: `archive.py`, `errors.py`, `folders.py`
 | Where | What it holds | What it may import |
 | --- | --- | --- |
 | `cli/` | The command line. | `engine/` and the shared files |
-| `harbor.py` | What a pipeline uses for Harbor tasks. | `pipeline/`, `engine/` and the shared files |
+| `harbor.py` | What a pipeline uses for Harbor tasks. | The public names of `minicomb`, three types of the shared files, and its own runner in `plugins/trials/` |
 | `pipeline/` | What any pipeline is written with. | `engine/` and the shared files |
 | `engine/` | Running a pipeline, and saving and resuming its calls. | The shared files |
 | `plugins/` | The built-in plug-ins. | `protocols`, `errors`, `archive`, `shell`, `waiting` and settings types |
 
-Imports go only this way, and a unit test checks it, so that you can understand a folder without reading the ones that use it. Nothing imports from `plugins/`, because `settings.py` makes a plug-in from its name.
+Imports go only this way, and a unit test checks it, so that you can understand a folder without reading the ones that use it. Nothing else imports from `plugins/`, because `settings.py` makes a plug-in from its name.
 
 A module in a folder is private, except for the names that `minicomb/__init__.py` passes on and those that a guide in `docs/` mentions. That is why no file name starts with an underscore.
 
@@ -48,17 +48,11 @@ These keep the parts replaceable. The reviewer checks them.
 - **`cli/display.py` and the four pages, such as `cli/run_page.py`, draw only what the events say.** They import nothing else from `engine/` than `events.py`, `parts.py`, `stages.py` and `shortfall.py`, so `watch` shows what `run` shows.
 - **`workspace.py` knows nothing of runs, agents or sandboxes.** It says what it needs of a line in a small protocol, and `engine/line.py` has the line.
 - **Only `copies.py` and `layers.py` know where the views are.** Everything else uses the [history](history.md) and its rules, and both pass the same tests. `item.py` chooses between them by what the sandbox provider can do, and never by its name.
-- **Only `engine/record.py` reads or writes inside a record.** Its layout has one owner. There are two exceptions: a folder that it makes for another program, such as Harbor, and the folder of an item's history, which belongs to `engine/home.py`.
-- **Harbor stays in `harbor.py` and `plugins/trials/harbor.py`.** A pipeline that makes something else pays nothing for it.
+- **Only `engine/record.py` reads or writes inside a record.** Its layout has one owner. There are two exceptions: a folder that it makes for a service or another program, such as Harbor, and the folder of an item's history, which belongs to `engine/home.py`.
+- **Harbor stays in `harbor.py` and `plugins/trials/harbor.py`.** A pipeline that makes something else pays nothing for it. `harbor.py` is a [service](../services.md) like any user's, so it uses only the public names of `minicomb` and three types of settings and cost.
 - **Only `engine/item.py` decides an item's status,** from the exception that reached it.
 - **Retrying happens in one place,** `engine/context.py`. A plug-in raises `TransientError` and does not repeat a reply or a call itself, so that every such retry is seen and counted. Two exceptions run someone else's program. A harness may let its program repeat a single request, a bounded number of times, because the agent would otherwise forget the whole reply. And Harbor repeats a trial that the platform spoiled, if the settings tell it to, because it can repeat just that one.
 
 ## Where new code goes
 
-Ask in this order, and stop at the first yes.
-
-1. Can the pipeline do it in a few lines of Python? Then it belongs in the pipeline. If it seems useful to others, add it to the guide as an example.
-2. Is it about one service? Then it belongs in that plug-in, under `options`.
-3. Do several pipelines need it, and does it make each of them simpler? Then add it to the module whose job it is.
-
-A new module needs a job that no other module has. Say it in its first line.
+What a pipeline can do in a few lines of Python stays in the pipeline. Of the rest, what is about one service goes into its plug-in, under `options`, and what makes several pipelines simpler goes into the module whose job it is.

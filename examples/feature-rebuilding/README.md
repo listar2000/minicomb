@@ -25,7 +25,7 @@ Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set a
 
 - **Inputs.** An input is one `source.json` with a repository, a commit and the hash of its archive, and two are here. The project has to build and pass its tests without a network. [The notes](NOTES.md#the-inputs) say more.
 - **Languages.** [`base/Dockerfile`](base/Dockerfile) has Go, Node.js, Python and C++. Add there what else a project needs.
-- **Where it runs.** On Sail by default. For Docker or Modal, change `[sandbox.default]` and `[trials.options]`, and take `SAIL_API_KEY` out of `pass_env`. We have not tried them here.
+- **Where it runs.** On Sail by default. For Docker or Modal, change `[sandbox.default]` and `[service.harbor.options]`, and take `SAIL_API_KEY` out of `pass_env`. We have not tried them here.
 
 ## Run it
 

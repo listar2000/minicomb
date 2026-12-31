@@ -1,17 +1,16 @@
 # Style
 
-How we write code in minicomb. Fix code that breaks a rule. Do not copy it.
+How we write code in minicomb.
 
 Minicomb stays useful by staying small. Most of the rules below are there for that.
 
 ## Keep it small
 
 - **No special case for one pipeline.** Code in `src/` never mentions or assumes a particular pipeline or model.
-- **No option without a use today.** A new parameter, setting, class or hook needs a caller in the same pull request. "Someone may want it" is not a caller.
+- **No early optimisation.** Build what is needed now, in a way that can be extended later. Do not build the extension yet.
 - **One way to do each thing.** Before you add a second way, remove the first.
 - **Replace, don't wrap.** When something is wrong, change it. Do not put a layer around it. Any release may break things, so there are no compatibility paths, aliases or deprecated names. If older records cannot be read any more, raise `FORMAT` in `engine/record.py`. The [release notes](writing.md#release-notes) say what changed.
 - **Delete what a change makes unused,** in that same change: code, tests, docs and settings.
-- **Repeat a little rather than abstract too early.** Two similar places are fine. At the third, look for what they really share.
 
 ## Build only what is ours
 
@@ -25,10 +24,8 @@ If all three fail, say in the pull request what can go wrong, and what it can re
 
 ## Keep it plain
 
-- **Functions first.** Use a class when there is state to hold. Do not use inheritance to share code. Protocols are for plug-ins.
+- **Functions first.** Use a class when there is state to hold. Do not use inheritance to share code. A protocol is for what minicomb only calls, and where one implementation can replace another, as with plug-ins. The one base class, `Service`, is for authors who get real behaviour from it: saving, retries, types and checks.
 - **Pass what is needed,** as named arguments. A function's signature shows everything it uses, so do not forward `**kwargs`.
-- **One module, one job.** When a module passes about 400 lines, ask whether it still has one job. When a function needs section comments, split it.
-- **Put decisions where they can be tested on plain values,** and leave files, processes and the network at the edges.
 - **Types say what is true.** Use a dataclass for a value with parts, a `Literal` for a fixed set, and never a dictionary whose keys are only known by reading other code.
 - **Underscore for private.** Everything else is a promise. Prefer to promise little. File names have no underscore: [the folders](architecture.md#the-folders) say which modules are private.
 
@@ -80,6 +77,6 @@ A docstring tells a caller what they can rely on. A comment gives a reason that 
 
 5. **A test that reads the code,** when the pattern depends on its structure. `tests/unit/test_folders.py` checks imports this way.
 
-Watch the rule fail on the bug before you fix it. Then run it on all the code: each other place it finds is either the same bug or a reason to make the rule narrower. A rule that often refuses good code costs more than it saves, so leave that one out.
+Watch the rule fail on the bug before you fix it. Then run it on all the code: each other place it finds is either the same bug or a reason to make the rule narrower.
 
 For a single exception, write `# noqa: CODE` or `# ty: ignore[rule]` on the line, with the reason if the code does not show it.

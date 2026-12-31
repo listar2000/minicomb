@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from minicomb import Agent, SettingsError, step
+import minicomb.harbor  # noqa: F401
+from minicomb import SettingsError, step
 from minicomb.engine.plugins import Plugins
 from minicomb.engine.preflight import check_agent
 from minicomb.engine.runner import check_run
@@ -74,20 +75,22 @@ async def test_what_cannot_work_with_the_other_settings_is_refused(text, problem
     ("text", "problem"),
     [
         (
-            FAR + WRITER + 'harness = "cluade-code"',
-            r'Harbor has no .* did you mean "claude-code".* if it is no solver: .*"cluade-code": no such plug-in',
-        ),
-        (FAR + WRITER + 'harness = "codex"\noptions = { version_ = "1" }', "Unknown option 'version_'"),
-        (HERE + WRITER + 'harness = "codex"', "Harbor runs codex in a sandbox, where http://127.0.0.1:9/v1 is not"),
-        (
-            FAR + WRITER + 'harness = "codex"\nenv = { A = "b" }',
-            "agent.writer: a solver cannot have `env`, because",
+            FAR + WRITER + 'service = "harbor"\nharness = "cluade-code"',
+            r'Harbor has no agent "cluade-code".* did you mean "claude-code"',
         ),
         (
-            FAR + WRITER + 'harness = "codex"\nprivileged = true\n[sandbox.default]\nuse = "sail"',
-            "agent.writer: a solver cannot have `privileged`, because",
+            FAR + WRITER + 'service = "harbor"\nharness = "codex"\noptions = { version_ = "1" }',
+            "Unknown option 'version_'",
         ),
-        ("[trials.options]\nn_attempt = 2", "Harbor does not accept these options: n_attempt"),
+        (
+            HERE + WRITER + 'service = "harbor"\nharness = "codex"',
+            "Harbor runs codex in a sandbox, where http://127.0.0.1:9/v1 is not",
+        ),
+        (
+            FAR + WRITER + 'service = "harbor"\nharness = "codex"\nenv = { A = "b" }',
+            "it cannot have `env`, `pass_env` or `privileged`",
+        ),
+        ("[service.harbor.options]\nn_attempt = 2", "Harbor does not accept these options: n_attempt"),
     ],
 )
 async def test_a_solver_that_harbor_would_refuse_is_refused(text, problem):
@@ -95,10 +98,9 @@ async def test_a_solver_that_harbor_would_refuse_is_refused(text, problem):
         await check(text)
 
 
-# With `env`, it cannot be a solver, for which other rules hold.
-CLAUDE = '[agent.writer]\nharness = "claude-code"\nenv = {{ A = "b" }}\nmodel = "bedrock:{}"'
+CLAUDE = '[agent.writer]\nharness = "claude-code"\nmodel = "bedrock:{}"'
 OWN = '[provider.proxy]\nuse = "tests.support.fakes:FakeEndpoint"\n'
-SOLVER = f'{HERE}{WRITER}harness = "codex"\n[trials.options.environment]\n'
+SOLVER = f'{HERE}{WRITER}service = "harbor"\nharness = "codex"\n[service.harbor.options.environment]\n'
 
 
 @pytest.mark.parametrize(
@@ -110,8 +112,8 @@ SOLVER = f'{HERE}{WRITER}harness = "codex"\n[trials.options.environment]\n'
         FAR + WRITER + 'sandbox = "big"\n[sandbox.default]\n[sandbox.big]\nmemory_mb = 8192',
         # Someone's own plug-in may give another address than the settings.
         f'{OWN}url = "http://localhost:9/v1"\n{WRITER}',
-        f'{OWN}{WRITER}harness = "terminus-2"',
-        f'{OWN}{WRITER}harness = "codex"',
+        f'{OWN}{WRITER}service = "harbor"\nharness = "terminus-2"',
+        f'{OWN}{WRITER}service = "harbor"\nharness = "harbor.agents.installed.pi:Pi"',
         # Here a solver shares the network of this machine, or may do so.
         SOLVER + 'type = "singularity"',
         SOLVER + 'extra_docker_compose = ["net.yaml"]',
@@ -156,18 +158,3 @@ async def test_a_service_that_takes_too_long_to_say_a_word_is_not_refused(servic
     monkeypatch.setattr("minicomb.plugins.endpoint.CHECK_S", 0.5)
     async with asyncio.timeout(4):
         await check(judge(service, "slow"))
-
-
-async def test_options_for_harbor_are_refused_when_the_agent_turns_out_to_be_no_solver(world):
-    """Until `solve` gets it, an agent called `pi` can be Harbor's, whose options are other ones."""
-    world.agent("writer", harness="pi", options={"reasoning_effort": "high"})
-
-    @step
-    async def write(ws):
-        await Agent("writer").work(ws, "Write a poem.", until=[])
-
-    ended = await world.run_one(write)
-
-    assert ended.status == "failed"
-    assert 'agent.writer: Pi has no setting "reasoning_effort"' in (ended.reason or "")
-    assert not world.sandboxes

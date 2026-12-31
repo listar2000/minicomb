@@ -106,10 +106,12 @@ def test_a_docker_that_hangs_before_the_run_ends_with_minicomb(hangs, options, m
     docker.chmod(0o755)
     monkeypatch.setenv("PATH", str(docker.parent.absolute()), prepend=os.pathsep)
     provider = '[provider.far]\nuse = "tests.support.fakes:FakeEndpoint"\n'
-    Path("minicomb.toml").write_text(f'{provider}[agent.solver]\nharness = "terminus-2"\nmodel = "far:some/model"\n')
+    Path("minicomb.toml").write_text(
+        f'{provider}[agent.solver]\nmodel = "far:some/model"\nservice = "harbor"\nharness = "terminus-2"'
+    )
     if hangs == "info":
         Path("minicomb.toml").write_text(f'{provider}[agent.writer]\nmodel = "far:some/model"\n')
-    write("asks", "    pass\n")
+    write("asks", "    pass\nimport minicomb.harbor\n")
     entry = [sys.executable, "-c", "from minicomb.cli import entry; entry()"]
     run = subprocess.Popen([*entry, "run", "asks.py:pipe", "--out", "june", *options], stdout=subprocess.PIPE)
     wait_for(Path("pid").exists)
@@ -396,7 +398,7 @@ def test_a_record_in_another_format_is_refused_before_anything_happens(capsys):
 
 def test_dry_names_each_setting_as_set_takes_it(capsys):
     write("names", "    pass\n")
-    options = '[trials.options]\nenvironment = { type = "modal", kwargs = { idle_s = 60 } }\n'
+    options = '[service.harbor.options]\nenvironment = { type = "modal", kwargs = { idle_s = 60 } }\n'
     Path("minicomb.toml").write_text(f"{options}[sandbox.default]\ncpus = 4\n")
     assert main(["run", "names.py:pipe", "--dry"]) == 0
     said = capsys.readouterr().out

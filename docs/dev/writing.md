@@ -6,12 +6,9 @@ Write the way you would explain it to a colleague who has not seen the code. Use
 
 - **Use the [glossary](../glossary.md)'s word for a concept, and only that word.** If you find two words for one thing, fix it. If a concept has no entry, add one.
 - **Start with what the reader needs.** Open a page by saying what it covers and who it is for. Open a pull request with why the change is needed.
-- **Give the reason for a rule** that is not obvious, so the reader can apply it to a new case.
 - **Describe what is, not how it came to be.** "Now", "no longer" and "instead of the old" mean nothing to a later reader. History belongs in the commit message.
-- **State what you checked, and what you didn't.** "The Modal tests were not run" is useful. "Should work" is not.
-- **Show an example** that can be copied and run.
 
-A doc has one home for each fact. Link to it rather than repeating it. What happens while a pipeline runs, and what it means for a pipeline writer, belongs in [Under the hood](../under-the-hood.md), without names from the code. Before you add a paragraph to a guide, look for one that can go. What is special about one plug-in belongs on that plug-in's own page, so that a reader who uses another one never meets it.
+A doc has one home for each fact. Link to it rather than repeating it. What happens while a pipeline runs, and what it means for a pipeline writer, belongs in [Under the hood](../under-the-hood.md), without names from the code. What is special about one plug-in belongs on that plug-in's own page, so that a reader who uses another one never meets it.
 
 ## Titles, commits and pull requests
 
