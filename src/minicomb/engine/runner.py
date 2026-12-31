@@ -6,7 +6,6 @@ import asyncio
 import importlib
 import inspect
 import itertools
-import json
 import math
 import re
 import shlex
@@ -134,10 +133,9 @@ def _check_saves(state: RunState, ways: Mapping[str, _Way]) -> None:
             continue
         plugins = way.run.plugins
         if save.machine.use != plugins.settings.sandbox(DEFAULT).use or not plugins.get("sandbox", DEFAULT).saves:
-            options = "".join(f" and `{name} = {json.dumps(it)}`" for name, it in save.machine.options.items())
             raise SettingsError(
                 f"{save.machine.use} has the files of {id}, and sandbox.{DEFAULT} says something else now; go on with "
-                f'`use = "{save.machine.use}"`{options}, or start a new run'
+                f'`use = "{save.machine.use}"` and its `options`, or start a new run'
             )
 
 

@@ -32,7 +32,7 @@ async def maker(use):
         provider,
         SandboxSpec(image="python:3.12-slim", lifetime_s=SECONDS + 1200),
         own_system=True,
-        crash="pkill -9 -f /mc/helper" if provider.mounts else None,
+        crash="pkill -9 -f /mc.helper" if provider.mounts else None,
     )
     yield machines
     await machines.stop_all()

@@ -174,6 +174,10 @@ async def test_each_view_in_a_container_has_its_own_limits_and_the_network_of_it
             assert ended.stdout.split() == ["137", "lives"]
             await greedy.commit(new_id())
         assert (await other.exec("kill $(cat /tmp/other)")).exit_code == 0
+        started = (
+            'import subprocess, threading; threading.Thread(target=print).start(); subprocess.run(["true"], check=True)'
+        )
+        assert (await other.exec(f"python3 -c '{started}'")).exit_code == 0, "threads and programs start"
         reached = await other.exec("timeout 10 bash -c '</dev/tcp/pypi.org/443'")
         assert (reached.exit_code == 0) is network, reached.stderr
         if not network:
@@ -181,13 +185,15 @@ async def test_each_view_in_a_container_has_its_own_limits_and_the_network_of_it
         writable = await other.exec("awk '$3 ~ /^cgroup/ && $4 !~ /^ro/' /proc/mounts")
         assert (writable.exit_code, writable.stdout) == (0, ""), "it could change its own limits"
         groups = await history.views.machine.exec("cut -d : -f 3 /proc/1/cgroup")
-        assert {*groups.stdout.split()} <= {"/", "/first"}, "it would see the control groups of this computer"
+        assert {*groups.stdout.split()} in ({"/"}, {"/first"}, {"/", "/first"}), (
+            "it would see the control groups of this computer"
+        )
         await history.close()
     finally:
         await machines.stop_all()
 
 
-async def test_a_save_is_read_from_a_copy_and_only_one_container_works_with_it():
+async def test_a_save_can_be_read_during_a_run_and_only_one_container_writes_to_it():
     """`minicomb fetch` may come in the middle of a run. What the first container has may not change under it."""
     provider, spec = DockerProvider(volume=True), SandboxSpec(image=IMAGE, lifetime_s=300, kept="/mc")
     show = "cd /mc; cat safe.json data/*; ls"
@@ -198,12 +204,22 @@ async def test_a_save_is_read_from_a_copy_and_only_one_container_works_with_it()
         with pytest.raises(TransientError, match=first.id):
             await provider.create(replace(spec, saved=saved))
         second = await provider.create(replace(spec, saved=saved, kept=None))
-        assert (await second.exec(show)).stdout.split() == ["safe", "wren", "commits", "data", "safe.json"]
-        await second.stop()
+        await first.exec("echo robin > /mc/data/other")
+        assert (await second.exec(show)).stdout.split() == [
+            "safe",
+            "wren",
+            "robin",
+            "commits",
+            "data",
+            "safe.json",
+            "views",
+        ]
+        assert (await second.exec("rm /mc/data/bird")).exit_code, "it could change what the first one has"
         await first.stop()
-        assert len(volumes()) == 1
-        first = await provider.create(replace(spec, saved=saved))
+        first = await provider.create(replace(spec, saved=saved))  # A `fetch` holds up no run.
         assert "views" in (await first.exec(show)).stdout
+        await second.stop()
+        assert len(volumes()) == 1
     finally:
         await first.stop()
     await provider.forget(saved)
