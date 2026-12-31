@@ -98,12 +98,14 @@ def _class(name: str, cls: type) -> Entry:
     on = "ws" if name == "Workspace" else name.lower() if of_one_word and not written else name
     parts: dict[str, Entry] = {}
     ours = [base for base in reversed(cls.__mro__) if base.__module__.startswith("minicomb.")]
+    text = ""
     for base in ours:
         tree = ast.parse(textwrap.dedent(inspect.getsource(base))).body[0]
         assert isinstance(tree, ast.ClassDef)
+        text = ast.get_docstring(tree) or ""  # A dataclass without one gets its signature as `__doc__`.
         inits = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "__init__"]
-        for value, (kind, text) in _values_in([*tree.body, *(line for init in inits for line in init.body)]).items():
-            parts[value] = Entry(f"{on}.{value}", text, kind=kind, owner=name)
+        for value, (kind, told) in _values_in([*tree.body, *(line for init in inits for line in init.body)]).items():
+            parts[value] = Entry(f"{on}.{value}", told, kind=kind, owner=name)
         for each, thing in vars(base).items():
             if each.startswith("_"):
                 continue
@@ -115,7 +117,6 @@ def _class(name: str, cls: type) -> Entry:
             elif inspect.isfunction(thing):
                 parts[each] = dataclasses.replace(_function(f"{on}.{each}", thing, leave_out=1), owner=name)
 
-    text = inspect.cleandoc(cls.__dict__.get("__doc__") or "")
     call = {}
     if not (written or name in _MADE_BY_MINICOMB):
         begin = next((base.__dict__["__init__"] for base in reversed(ours) if "__init__" in base.__dict__), None)
@@ -256,7 +257,8 @@ def describe_found(entries: Sequence[Entry], width: int) -> list[Text]:
     title = entry.call or (f"{entry.name}: {entry.kind}" if is_value else entry.name)
     if title != entry.name or not entry.module:
         lines += [Text(line, "bold") for line in title.splitlines()]
-    lines += [Text(), *_told(entry.text, width)]
+    if entry.text:
+        lines += [Text(), *_told(entry.text, width)]
     if entry.kind and not is_value:
         lines += [Text(), Text(f"A kind of {entry.kind}.")]
     values = [(whole(f"{part.name}: {part.kind}"), _begin(part.text)) for part in entry.parts if not part.call]
@@ -284,7 +286,7 @@ def _told(text: str, width: int) -> list[Text]:
         if n % 2:
             lines += [*(f"  {line}" for line in part.splitlines()), ""]
             continue
-        for block in re.split(r"\n\s*\n", part.strip("\n")):
+        for block in re.split(r"\n\s*\n", part.strip()) if part.strip() else ():
             if block.startswith("    "):
                 lines += block.splitlines()
             else:
