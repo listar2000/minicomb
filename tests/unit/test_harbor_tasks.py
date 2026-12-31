@@ -7,12 +7,12 @@ from dataclasses import replace
 
 import pytest
 
-from minicomb import Agent, TransientError, harbor, step, verify
+from minicomb import Agent, SettingsError, TransientError, harbor, step, verify
 from minicomb.engine.record import open_record
-from minicomb.harbor import solve
-from minicomb.protocols import Trial, Usage
+from minicomb.harbor import Trial, solve
+from minicomb.protocols import Usage
 from tests.support.fakes import FakeTrialRunner
-from tests.support.world import World, read_files, write_files
+from tests.support.world import World, write_files
 
 TASK = {
     "task.toml": 'schema_version = "1.4"\n',
@@ -151,9 +151,7 @@ async def test_a_saved_solve_stores_its_trials_once_and_runs_again_without_them(
     @step
     async def pipeline(ws):
         trials = await solve(ws, Agent("solver"), times=1)
-        logged = await trials.logs.read("trial-1/reward.txt")
-        assert logged == (trials.trials[0].folder / "reward.txt").read_text()
-        told.append(logged)
+        told.append(await trials.logs.read(f"{trials.trials[0].folder}/reward.txt"))
         assert len(told) == 3, "the first two runs stop here"
 
     await world.run_one(pipeline, TASK)
@@ -161,11 +159,12 @@ async def test_a_saved_solve_stores_its_trials_once_and_runs_again_without_them(
     world.out = world.out.rename(world.out.with_name("moved"))
     await world.run_one(pipeline, TASK)
 
-    assert kept.keys() == {"harbor/item-solver-1/fake-1/reward.txt", "logs/item-solver-1/trial-1/reward.txt"}
+    folder = "services/harbor/item-solver-1"
+    assert kept.keys() == {f"{folder}/jobs/from-1/fake-1/reward.txt", f"{folder}/trial-1/reward.txt"}
     assert len({*kept.values()}) == 1, "two names of one file"
     assert (told, len(world.trial_runs)) == (["1.0", "1.0"], 1)
 
-    lose(world.out / "logs")
+    lose(world.out / "services/harbor")
     world.trials([0.0])
     item = await world.run_one(pipeline, TASK)
 
@@ -173,15 +172,13 @@ async def test_a_saved_solve_stores_its_trials_once_and_runs_again_without_them(
     assert told[2] == "0.0"
 
 
-async def test_trials_that_the_platform_spoiled_run_again_with_the_task_as_it_was_and_stay_in_the_record(world):
+async def test_trials_that_the_platform_spoiled_run_again_and_the_others_stay_in_the_record(world):
     world.agent("solver")
 
     def trial(run):
-        clean = not (run.task / "left-behind.log").exists()
-        (run.task / "left-behind.log").write_text("A trial runner may write here.")
         if run.number == 1:
             raise TransientError("the platform is full")
-        return 1.0 if clean and run.number > 2 else None
+        return 1.0 if run.number > 2 else None
 
     world.trials(trial)
 
@@ -193,10 +190,10 @@ async def test_trials_that_the_platform_spoiled_run_again_with_the_task_as_it_wa
     item = await world.run_one(pipeline, TASK)
 
     assert item.value == [None, 1.0], item.reason
-    assert {path.name: read_files(path) for path in (world.out / "harbor").iterdir()} == {
-        "item-solver-1": {},
-        "item-solver-2": {"fake-2/reward.txt": "None"},
-        "item-solver-3": {"fake-3/reward.txt": "1.0"},
+    folder = world.out / "services/harbor/item-solver-1/jobs"
+    assert {path.relative_to(folder).as_posix(): path.read_text() for path in folder.rglob("reward.txt")} == {
+        "from-1/fake-2/reward.txt": "None",
+        "from-2/fake-3/reward.txt": "1.0",
     }
 
 
@@ -217,9 +214,9 @@ async def test_a_person_sees_how_many_of_several_trials_have_ended(world, monkey
 
     await world.run_one(pipeline, TASK)
 
-    events = [event for event in open_record(world.out).events() if event.kind == "trials_ended"]
-    told = [(event.data["ended"], event.data["trials"]) for event in events]
-    assert told == [(0, 2), (1, 2), (0, 0), (2, 3), (3, 3), (0, 0)]
+    told = [event.data["text"] for event in open_record(world.out).events() if event.kind == "service_told"]
+    ended = ["1 of 2 trials ended", "1 of 1 trials passed, 1 invalid"]
+    assert told == [*ended, "3 of 3 trials ended", "1 of 2 trials passed, 1 invalid"]
 
 
 def change_trials(monkeypatch, change: Callable[[Trial], Trial]) -> None:
@@ -267,6 +264,59 @@ async def test_what_a_solver_spent_is_in_the_cost_of_the_run_once(world, monkeyp
         assert not world.state.some_cost_unknown, "the task's own solution costs nothing"
 
 
+async def test_trials_that_were_counted_before_an_interruption_add_no_cost(world, monkeypatch):
+    class Finished(FakeTrialRunner):
+        """It has all its trials already when it is asked again."""
+
+        ran = ()
+
+        async def run(self, *args, **options):
+            self.ran = self.ran or await super().run(*args, **options)
+            return self.ran
+
+    broken = [TransientError("the disk is full")]
+
+    async def keep(*args):
+        if broken:
+            raise broken.pop()
+        return await kept(*args)
+
+    kept = harbor._keep
+    monkeypatch.setattr(harbor, "_keep", keep)
+    monkeypatch.setattr(harbor, "_runner_class", lambda: Finished)
+    let_trials_spend(monkeypatch, Usage(100, 10, 0.5), Usage(100, 10, 0.5))
+    world.agent("solver")
+    world.trials([1.0, 1.0])
+
+    @step
+    async def pipeline(ws):
+        await solve(ws, Agent("solver"), times=2)
+
+    item = await world.run_one(pipeline, TASK)
+
+    assert item.status == "done", item.reason
+    assert (world.state.cost_usd, world.state.some_cost_unknown) == (1.0, False)
+
+
+async def test_trials_that_start_anew_leave_no_replacement_of_an_earlier_start(world):
+    world.agent("solver")
+    stopped = TransientError("the platform is full")
+    rewards = [1.0, None, None]
+    world.trials(lambda _: rewards.pop(0) if rewards else stopped)
+
+    @step
+    async def pipeline(ws):
+        ran = await solve(ws, Agent("solver"), times=2, replacements=2)
+        return sorted({path.split("/")[0] for path in await ran.logs.files("trial-*/**")})
+
+    assert (await world.run_one(pipeline, TASK)).status == "failed"
+    assert list(world.out.glob("services/harbor/*/trial-3"))
+    rewards += [1.0, 1.0]
+
+    item = await world.run_one(pipeline, TASK)
+    assert item.value == ["trial-1", "trial-2"], item.reason
+
+
 @pytest.mark.parametrize(
     ("spent", "rewards"),
     [
@@ -290,3 +340,18 @@ async def test_a_trial_with_an_unknown_cost_makes_the_cost_of_the_run_incomplete
     assert item.status == "done", item.reason
     assert world.state.cost_usd == 0.5
     assert world.state.some_cost_unknown
+
+
+async def test_an_agent_is_run_only_by_what_its_table_names(world):
+    world.agent("writer", ["Done."])
+    world.agent("solver")
+
+    @step
+    async def pipeline(ws):
+        with pytest.raises(SettingsError, match=r'agent\.writer: its table needs `service = "harbor"`'):
+            await solve(ws, Agent("writer"), times=1)
+        with pytest.raises(SettingsError, match=r"agent\.solver: only harbor can run it"):
+            await Agent("solver").work(ws, "Write it.")
+
+    item = await world.run_one(pipeline, TASK)
+    assert item.status == "done", item.reason

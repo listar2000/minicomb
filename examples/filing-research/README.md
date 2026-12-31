@@ -24,7 +24,7 @@ Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set l
 
 - **Inputs.** An input is one `company.json`, and two are here. Copy one and name another of the 43 companies in [`companies.json`](companies.json), or change its `seed` to get another task. [The notes](NOTES.md#add-a-company) say how to add a company.
 - **Tries of the solver.** `--set pipeline.trials=8`.
-- **Where it runs.** On Sail by default. For Docker or Modal, change `[sandbox.default]` and `[trials.options]`, and take `SAIL_API_KEY` out of `pass_env`. We have not tried them here.
+- **Where it runs.** On Sail by default. For Docker or Modal, change `[sandbox.default]` and `[service.harbor.options]`, and take `SAIL_API_KEY` out of `pass_env`. We have not tried them here.
 
 ## Run it
 

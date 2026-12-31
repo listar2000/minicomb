@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from minicomb.errors import FileProblem, SandboxEnded, TransientError
+from minicomb.harbor import Trial
 from minicomb.protocols import (
     MEMORY,
     READING,
@@ -33,7 +34,6 @@ from minicomb.protocols import (
     ReplyEvent,
     Sandbox,
     SandboxSpec,
-    Trial,
     Usage,
 )
 from minicomb.settings import AgentSettings
@@ -371,6 +371,8 @@ class FakeEndpoint:
 class FakeTrialRunner:
     """Gives each trial the reward that the trials' script returns."""
 
+    async def check(self, *_: Any) -> None: ...
+
     def __init__(self, **options: Any) -> None:
         self._world = current
 
@@ -382,8 +384,10 @@ class FakeTrialRunner:
         *,
         times: int,
         out: Path,
+        forget: Callable[[], None],
         on_ended: Callable[[int], None] | None = None,
     ) -> Sequence[Trial]:
+        forget()  # An interrupted start may have left some. This one repeats them.
         return await asyncio.gather(*(self._trial(task, solver, endpoint, out) for _ in range(times)))
 
     async def _trial(self, task: Path, solver: AgentSettings | None, endpoint: Endpoint | None, out: Path) -> Trial:

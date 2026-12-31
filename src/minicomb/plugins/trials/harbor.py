@@ -1,18 +1,22 @@
-"""The `harbor` trial runner: runs trials with the `harbor` command. It needs the `harbor` extra."""
+"""Runs the trials of `minicomb.harbor` with the `harbor` command. It needs the `harbor` extra."""
 
 from __future__ import annotations
 
 import asyncio
+import fcntl
+import hashlib
 import json
 import os
 import re
 import secrets
+import shutil
 import signal
 import sys
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -23,9 +27,11 @@ from harbor.models.trial.config import AgentConfig
 from pydantic import ValidationError
 
 from minicomb.errors import SettingsError, TransientError, instead
-from minicomb.protocols import Endpoint, Trial, Usage
+from minicomb.harbor import Trial
+from minicomb.protocols import Endpoint, Usage
 from minicomb.providers import ProviderSettings
 from minicomb.settings import AgentSettings
+from minicomb.waiting import in_thread
 
 _PASSED_ON = {
     *("PATH", "HOME", "USER", "LANG", "LC_ALL", "TZ", "TMPDIR", "XDG_RUNTIME_DIR", "SSH_AUTH_SOCK"),
@@ -87,7 +93,7 @@ class HarborRunner:
 
     async def check(self, solver: AgentSettings, provider: ProviderSettings) -> None:
         """Harbor itself checks the options of its agents."""
-        if solver.harness not in (names := AgentFactory.registered_names()):
+        if ":" not in solver.harness and solver.harness not in (names := AgentFactory.registered_names()):
             raise SettingsError(f'Harbor has no agent "{solver.harness}"; {instead(solver.harness, names)}')
         # A plug-in of someone's own may give the address only later. Harbor takes none for a wrong one.
         reached = provider if provider.url else replace(provider, url="https://not.known.yet")
@@ -116,15 +122,18 @@ class HarborRunner:
         *,
         times: int,
         out: Path,
-        on_ended: Callable[[int], None] | None = None,
+        forget: Callable[[], None],
+        on_ended: Callable[[int], None] = lambda _: None,
     ) -> Sequence[Trial]:
-        out.mkdir(parents=True, exist_ok=True)
+        """Run the trials, or go on with those that an earlier start of the same call left in `out`. If they cannot be
+        used, `forget` has to remove `out` and all that came after it."""
         out = out.resolve()  # Harbor's own folder for the job, so that `harbor view` can show it.
-        if links := _links_out(task):
-            error = f"the task may not have links that lead out of its folder: {', '.join(links)}"
-            return [Trial(None, out, error, _NOTHING)] * times
-
-        key_name = f"MINICOMB_KEY_{secrets.token_hex(8)}"
+        for log in out.parent.glob("*/harbor.log"):
+            await _let_end(log)
+        # Harbor may write into the task, and to go on, it has to find it at the same place.
+        copy = out.with_name(f"{out.name}-task")
+        [before] = _job_before(out).get("agents") or [{}]
+        key_name = before.get("model_api_key_name") or f"MINICOMB_KEY_{secrets.token_hex(8)}"
         job = {
             "n_concurrent_trials": times,
             **self._job,
@@ -132,9 +141,37 @@ class HarborRunner:
             "job_name": out.name,
             "n_samples": times,
             "agents": [_agent(solver, endpoint, key_name, limited=_has_time_limit(task))],
-            "tasks": [{"path": str(task.resolve())}],
+            "tasks": [{"path": str(copy)}],
         }
-        (out / "job.json").write_text(json.dumps(job, indent=2))
+        written = json.dumps(job, indent=2)
+        keys = json.dumps([endpoint and endpoint.key, sorted(self._env.items())])
+        # Harbor goes on with all that the old job says. So with another address, that would get the key of the new one.
+        # And only the keys of now are replaced in what the trials leave.
+        goes_on = _job_before(out) == json.loads(written) and await in_thread(partial(_had_keys, out, keys))
+        if goes_on:
+            await in_thread(partial(_drop_half_results, out))
+        else:
+            await in_thread(forget)
+            out.mkdir(parents=True)
+            await in_thread(partial(_note_keys, out, keys))
+            (out / "job.json").write_text(written)
+        await in_thread(partial(shutil.rmtree, copy, ignore_errors=True))
+        await in_thread(partial(shutil.copytree, task, copy, symlinks=True))
+        try:
+            return await self._run(solver, endpoint, key_name, times, out, goes_on, on_ended)
+        finally:
+            await in_thread(partial(shutil.rmtree, copy, ignore_errors=True))
+
+    async def _run(
+        self,
+        solver: AgentSettings | None,
+        endpoint: Endpoint | None,
+        key_name: str,
+        times: int,
+        out: Path,
+        goes_on: bool,
+        on_ended: Callable[[int], None],
+    ) -> Sequence[Trial]:
         # Without a key, Harbor would look for one in variables such as OPENAI_API_KEY and send it to this endpoint.
         key = (endpoint.key if endpoint else None) or "no-key-needed"
         variables = {
@@ -143,16 +180,21 @@ class HarborRunner:
             # So that a solver's `package.module:Class` is found where minicomb finds its own plug-ins.
             "PYTHONPATH": os.pathsep.join(map(os.path.abspath, sys.path)),
         }
-        code = await _run_harbor(out, {**variables, key_name: key}, on_ended or (lambda _: None))
+        # Harbor keeps the trials that have ended, and runs only the others.
+        command = ("job", "resume", "--job-path", str(out)) if goes_on else _RUN
+        code = await _run_harbor(out, command, {**variables, key_name: key}, on_ended)
 
         printed = (out / "harbor.log").read_text(errors="replace").strip()[-2000:]
         if code < 0:
             raise TransientError(f"Harbor stopped with exit code {code}: {printed}")
+        if code and goes_on:
+            (out / "keys").unlink()  # So the next try starts anew.
+            raise TransientError(f"Harbor could not go on with the trials of an earlier start: {printed}")
         # Harbor makes this file when it has accepted everything but the task, and what a service needs installed.
         if code and (not (out / "job.log").exists() or "MissingExtraError" in printed):
             raise SettingsError(
                 "Harbor refused the settings of the trials or the solver. If a key is missing, name its "
-                f"variable in `pass_env` in [trials]. Harbor says: {printed}"
+                f"variable in `pass_env` in [service.harbor]. Harbor says: {printed}"
             )
         if code:
             return [Trial(None, out, f"Harbor could not run the task: {printed}", _NOTHING)] * times
@@ -192,15 +234,6 @@ async def _check_compose() -> None:
         raise SettingsError(f"{_COMPOSE}, which does not work here: {said}")
 
 
-def _links_out(task: Path) -> list[str]:
-    """The links that lead out of the task. Harbor would follow some and show the solver a file of this machine."""
-    links = (path for path in task.rglob("*") if path.is_symlink())
-    root = os.path.realpath(task)
-    return sorted(
-        str(link.relative_to(task)) for link in links if not Path(os.path.realpath(link)).is_relative_to(root)
-    )
-
-
 def _has_time_limit(task: Path) -> bool:
     """Whether the task limits the agent's time, in every step if it has steps."""
     try:
@@ -231,11 +264,66 @@ def _agent(
     }
 
 
-async def _run_harbor(folder: Path, variables: Mapping[str, str], on_ended: Callable[[int], None]) -> int:
-    """Run `job.json`. The task may read any of the `variables`."""
+def _job_before(out: Path) -> dict[str, Any]:
+    """The job that an earlier start of the same call began in `out`, if Harbor got as far as to have it."""
+    if not (out / "config.json").exists():
+        return {}
+    try:
+        return json.loads((out / "job.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _drop_half_results(out: Path) -> None:
+    """Harbor repeats a trial with half a result, but leaves that one there too."""
+    for result in out.glob("*/result.json"):
+        try:
+            json.loads(result.read_bytes())
+        except ValueError:
+            shutil.rmtree(result.parent)
+
+
+def _note_keys(out: Path, keys: str) -> None:
+    """Leave a trace of the keys that a job has. It can only be compared: a random salt and a slow hash."""
+    salt = secrets.token_bytes(16)
+    (out / "keys").write_text(f"{salt.hex()} {_hash(keys, salt)}")
+
+
+def _had_keys(out: Path, keys: str) -> bool:
+    try:
+        salt, noted = (out / "keys").read_text().split()
+        return secrets.compare_digest(noted, _hash(keys, bytes.fromhex(salt)))
+    except (OSError, ValueError):
+        return False
+
+
+def _hash(keys: str, salt: bytes) -> str:
+    return hashlib.scrypt(keys.encode(), salt=salt, n=2**14, r=8, p=1).hex()
+
+
+async def _let_end(log: Path) -> None:
+    """Wait for a Harbor that still writes `log`, because minicomb was killed and Harbor was not. It holds a lock on
+    it for as long as it runs."""
+    with log.open("ab") as opened:
+        async with asyncio.timeout(_LIMIT_S):
+            while True:
+                try:
+                    return fcntl.flock(opened, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    await asyncio.sleep(_LOOK_AGAIN_S)
+
+
+_RUN = ("run", "--yes", "--config", "job.json")
+
+
+async def _run_harbor(
+    folder: Path, command: Sequence[str], variables: Mapping[str, str], on_ended: Callable[[int], None]
+) -> int:
+    """Run Harbor in `folder`. The task may read any of the `variables`."""
     with (folder / "harbor.log").open("wb") as output:
+        fcntl.flock(output, fcntl.LOCK_EX)  # Harbor inherits it, see `_let_end`.
         process = await asyncio.create_subprocess_exec(
-            *(sys.executable, "-P", "-m", "harbor.cli.main", "run", "--yes", "--config", str(folder / "job.json")),
+            *(sys.executable, "-P", "-m", "harbor.cli.main", *command),
             cwd=folder,
             env={
                 **variables,

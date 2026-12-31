@@ -24,7 +24,7 @@ If all three fail, say in the pull request what can go wrong, and what it can re
 
 ## Keep it plain
 
-- **Functions first.** Use a class when there is state to hold. Do not use inheritance to share code. Protocols are for plug-ins.
+- **Functions first.** Use a class when there is state to hold. Do not use inheritance to share code. A protocol is for what minicomb only calls, and where one implementation can replace another, as with plug-ins. The one base class, `Service`, is for authors who get real behaviour from it: saving, retries, types and checks.
 - **Pass what is needed,** as named arguments. A function's signature shows everything it uses, so do not forward `**kwargs`.
 - **Types say what is true.** Use a dataclass for a value with parts, a `Literal` for a fixed set, and never a dictionary whose keys are only known by reading other code.
 - **Underscore for private.** Everything else is a promise. Prefer to promise little. File names have no underscore: [the folders](architecture.md#the-folders) say which modules are private.

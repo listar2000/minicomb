@@ -36,15 +36,15 @@ url = "https://ai-gateway.vercel.sh/v1"
 key_env = "AI_GATEWAY_API_KEY"
 
 [agent.solver]
+service = "harbor"
 harness = "pi"  # Harbor's, not minicomb's
 model = "vercel:deepseek/deepseek-v4.1-flash-1214"
 reply_timeout_s = 3600
 options = { version = "1.11.0", model_api = "openai-completions", reasoning_effort = "high", context_window = 1048576, max_output_tokens = 131072 }
 
-[trials]
-use = "harbor"
+[service.harbor]
 pass_env = ["SAIL_API_KEY", "AI_GATEWAY_API_KEY"]  # the second for the grader
 
-[trials.options]
+[service.harbor.options]
 environment = { type = "sail" }
 retry = { max_retries = 2, min_wait_sec = 10 }

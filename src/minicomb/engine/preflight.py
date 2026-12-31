@@ -15,23 +15,24 @@ from dataclasses import fields, replace
 from typing import Any
 from urllib.parse import urlsplit
 
-from minicomb.engine.plugins import Plugins, spec_of
+from minicomb.engine.plugins import Plugins, services, spec_of
 from minicomb.errors import SettingsError
 from minicomb.providers import ProviderSettings
-from minicomb.settings import DEFAULT, AgentSettings, LLMSettings, TrialSettings, built_in
+from minicomb.settings import DEFAULT, AgentSettings, LLMSettings
 
 
 async def check_settings(plugins: Plugins) -> None:
     """Raise `SettingsError` for what shows without starting anything."""
     settings = plugins.settings
-    if settings.trials != TrialSettings() and not _is_own(settings.trials.use):
-        plugins.get("trials", "")
+    for name in settings.services.keys() & services.keys():
+        plugins.get("service", name)
     for name in dict.fromkeys((DEFAULT, *settings.sandboxes)):
         _check_provider(name, plugins)
     for agent in settings.agents.values():
         if agent.model:
-            _check_sandbox(agent, plugins)
-            await _check_agent_or_solver(agent, plugins)
+            if not agent.service:
+                _check_sandbox(agent, plugins)
+            await _check_agent(agent, plugins)
     # Only the requests of LLMs come from this machine, so only these can be tried here.
     llms: dict[str, list[LLMSettings]] = {}
     for llm in settings.llms.values():
@@ -48,6 +49,8 @@ async def check_settings(plugins: Plugins) -> None:
 async def check_agent(agent: AgentSettings, provider: ProviderSettings, plugins: Plugins) -> None:
     """Raise `SettingsError` when the agent cannot work with its harness, its sandbox and `provider`."""
     try:
+        if agent.service:
+            raise SettingsError(f'only {agent.service} can run it, because its table has `service = "{agent.service}"`')
         sandbox = plugins.settings.sandbox(agent.sandbox)
         if not _is_own(agent.harness):
             await _ask(plugins.get("harness", agent.harness), agent, provider)
@@ -67,15 +70,6 @@ async def check_agent(agent: AgentSettings, provider: ProviderSettings, plugins:
             await _ask(plugins.get("sandbox", agent.sandbox), replace(spec_of(sandbox), reachable=hosts))
     except SettingsError as error:
         raise SettingsError(f"agent.{agent.name}: {error}") from None
-
-
-def not_for_a_solver(agent: AgentSettings) -> str:
-    """What is wrong when the agent is a solver and has settings for its own sandbox, or an empty text."""
-    given = [name for name in ("env", "pass_env", "privileged") if getattr(agent, name)]
-    if not given:
-        return ""
-    keys = "; name the keys that Harbor needs in `pass_env` in [trials]" if "pass_env" in given else ""
-    return f"a solver cannot have `{'` or `'.join(given)}`, because Harbor makes its sandbox{keys}"
 
 
 def _check_provider(name: str, plugins: Plugins) -> None:
@@ -106,33 +100,25 @@ def _check_sandbox(agent: AgentSettings, plugins: Plugins) -> None:
         )
 
 
-async def _check_agent_or_solver(agent: AgentSettings, plugins: Plugins) -> None:
-    """Raise `SettingsError` when the agent can neither work in a sandbox of minicomb nor be a solver. Which one it is
-    shows only later, when the pipeline calls `solve`."""
-    if _is_own(agent.harness):
+async def _check_agent(agent: AgentSettings, plugins: Plugins) -> None:
+    """Raise `SettingsError` when neither its harness nor the service that runs it can work with the agent."""
+    if not agent.service and _is_own(agent.harness):
         return
     provider = plugins.settings.provider(agent.provider)
     if _is_own(provider.use):  # It may give the agent another address than the settings have.
         provider = replace(provider, url="")
+    if not agent.service:
+        return await check_agent(agent, provider, plugins)
+    if agent.service not in services:
+        raise SettingsError(f"agent.{agent.name}: this pipeline has no service {agent.service!r}")
+    if agent.env or agent.pass_env or agent.privileged:
+        raise SettingsError(
+            f"agent.{agent.name}: it cannot have `env`, `pass_env` or `privileged`, because {agent.service} runs it"
+        )
     try:
-        await check_agent(agent, provider, plugins)
+        await plugins.get("service", agent.service).check_agent(agent, provider)
     except SettingsError as error:
-        if problem := await _why_no_solver(agent, provider, plugins):
-            if agent.harness in built_in("harness"):
-                raise
-            told = str(error).removeprefix(f"agent.{agent.name}: ")
-            raise SettingsError(f"agent.{agent.name}: {problem}; if it is no solver: {told}") from None
-
-
-async def _why_no_solver(agent: AgentSettings, provider: ProviderSettings, plugins: Plugins) -> str:
-    if problem := not_for_a_solver(agent):
-        return problem
-    if not _is_own(plugins.settings.trials.use):
-        try:
-            await _ask(plugins.get("trials", ""), agent, provider)
-        except SettingsError as error:
-            return str(error)
-    return ""
+        raise SettingsError(f"agent.{agent.name}: {plugins.clean(error)}") from None
 
 
 async def _ask(plugin: Any, *given: Any) -> None:
