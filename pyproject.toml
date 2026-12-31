@@ -39,6 +39,9 @@ markers = ["live: needs keys and spends money; run within an approved budget"]
 line-length = 120
 target-version = "py312"
 
+[tool.ruff.format]
+docstring-code-format = true
+
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "ANN001", "ANN002", "ANN003", "ASYNC", "TID251", "TID252"]
 ignore = ["ASYNC240"]  # It refuses every use of the disk, also a quick one. A reviewer has to notice the slow ones.

@@ -93,6 +93,8 @@ class SandboxSpec:
 
 @dataclass(frozen=True)
 class ExecResult:
+    """How a command ended."""
+
     exit_code: int
     stdout: str
     stderr: str
@@ -204,6 +206,8 @@ class Message:
 
 @dataclass(frozen=True)
 class CompletionRequest:
+    """What an endpoint is asked: the messages of a session, of which the last one wants a reply."""
+
     model: str
     messages: tuple[Message, ...]
     schema: Mapping[str, Any] | None = None
@@ -214,6 +218,8 @@ class CompletionRequest:
 
 @dataclass(frozen=True)
 class Completion:
+    """What an endpoint answers."""
+
     text: str
     usage: Usage = Usage()
     cut: bool = False

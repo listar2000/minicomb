@@ -20,6 +20,18 @@ class Reject(MinicombError):
 
     `problems` are the problems still open, if checks found any. A text is one problem. `version` has the files of the
     last attempt when a loop ran out of attempts, so a pipeline can catch the rejection and keep some of the work.
+    It is None when a check or your own code gave the item up. This one keeps
+    the draft:
+
+    ```python
+    try:
+        await writer.work(ws, "Write draft.md.", writes="draft.md", until=[quality])
+    except Reject as rejection:
+        last = rejection.version
+        if last is None or not await last.exists("draft.md"):
+            raise
+        await ws.copy("draft.md", of=last)
+    ```
     """
 
     def __init__(self, reason: str, *, problems: Sequence[str] = (), version: Version | None = None) -> None:
@@ -34,7 +46,7 @@ class FileProblem(Reject):
     """A workspace file is missing or unreadable, a Dockerfile in it does not build, or a sandbox lacks a folder to
     download.
 
-    Inside a check it counts as a problem the check found.
+    Inside a check it counts as a problem the check found. In a step it rejects the item, as any `Reject` does.
     """
 
 

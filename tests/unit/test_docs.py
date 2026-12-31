@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from minicomb import Agent, MinicombError, TransientError, step
+from minicomb.cli.api_page import reference
 from minicomb.engine.runner import load_pipeline
 from minicomb.protocols import Completion, CompletionRequest, Message, Usage
 from minicomb.settings import AgentSettings, RunSettings, SandboxSettings, load_plugin, load_settings
@@ -51,6 +52,11 @@ def test_every_link_to_a_file_or_a_heading_leads_somewhere():
             if moves or not target.exists() or (heading and heading not in headings(target)):
                 broken.append(f"{page.relative_to(ROOT)}: {link}")
     assert not broken
+
+
+def test_every_public_name_says_what_it_is_for():
+    found = [each for entries in reference().values() for entry in entries for each in (entry, *entry.parts)]
+    assert [each.name for each in found if (each.module or each.short) and not each.text] == []
 
 
 def test_the_next_release_can_use_every_note():
