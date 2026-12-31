@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -355,6 +356,45 @@ def test_watch_follows_a_run_from_another_terminal_until_it_ends():
         assert run.wait(timeout=10) == 0
     finally:
         run.kill()
+
+
+def test_watch_waits_for_an_item_that_is_in_line(monkeypatch):
+    def rest(seconds):
+        Path("go-on").touch()  # Not before `watch` has looked and found that there is more to come.
+        time.sleep(seconds)
+
+    items("a", "b", "c")
+    monkeypatch.setattr("minicomb.cli.commands.time", SimpleNamespace(sleep=rest, monotonic=time.monotonic))
+    run = start("run", pipeline(WAITING), "items", "--out", "june", "--at-once", "1")
+    try:
+        wait_for_start(run)
+        assert minicomb("watch", "june", "c") == 0
+        assert run.wait(timeout=10) == 0
+    finally:
+        run.kill()
+
+
+def test_a_command_tells_how_its_own_items_ended_whatever_others_do_with_them_later(capsys, monkeypatch):
+    monkeypatch.setenv("PYTHONPATH", str(ROOT))
+    items("a", "b")
+    pipe = pipeline("""
+import sys
+
+@step
+async def pipe(ws):
+    if await ws.read("name.txt") == "b":
+        Path("fixed").touch()
+        entry = "from minicomb.cli import entry; entry()"
+        again = ["run", f"{Path(__file__).name}:pipe", "items", "--out", "june", "--only", "a"]
+        other = await asyncio.create_subprocess_exec(sys.executable, "-c", entry, *again)
+        note(f"exit-{await other.wait()}")
+    elif not Path("fixed").exists():
+        raise KeyError("habitat")
+""")
+    assert minicomb("run", pipe, "items", "--out", "june", "--at-once", "1") == 1
+    assert "1 failed" in capsys.readouterr().out
+    assert calls() == ["exit-0"]
+    assert minicomb("show", "june") == 0, "the record has the last word on the item itself"
 
 
 def test_ctrl_c_stops_a_run_that_can_then_be_resumed():

@@ -358,7 +358,8 @@ class ItemState(Spent):
 
     def ran(self, now: float) -> tuple[tuple[float, float], ...]:
         """When it began and ended each time that it ran. One that is running ends `now`."""
-        return (*self.ran_before, *([(self.started_at, self.ended_at or now)] if self.started_at else []))
+        start = self.started_at  # A clock can be set back.
+        return (*self.ran_before, *([(start, max(start, self.ended_at or now))] if start else []))
 
     def seconds(self, now: float) -> float:
         """How long it has run in all, like its cost."""

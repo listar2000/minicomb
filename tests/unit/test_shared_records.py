@@ -7,8 +7,9 @@ import time
 import pytest
 
 from minicomb import step
+from minicomb.engine import runner
 from minicomb.engine.events import RunState
-from minicomb.engine.record import Command, ItemWriter, Record, RecordWriter, open_record
+from minicomb.engine.record import Command, ItemWriter, Record, RecordWriter, _Place, open_record
 from minicomb.engine.secrets import Secrets
 from tests.support.fakes import FakeSandboxProvider
 from tests.support.world import add_event, queued
@@ -46,10 +47,56 @@ async def test_an_item_that_another_command_takes_meanwhile_is_left_alone(world,
     def take(event):
         if event.kind == when and event.item in (None, "a"):
             assert other.item("b").take()
+            other.add(*queued("b", at=time.time(), pipeline="pipeline", by=other.id))
 
     assert (await world.run(pipeline, {"a": {}, "b": {}}, on_event=take)).keys() == {"a"}
     assert world.state.items.keys() == {"a"}
     assert "item_started" not in [event.kind for event in open_record(world.out).events("b")]
+
+
+@pytest.mark.parametrize("left", [True, False])
+async def test_an_item_runs_although_another_command_stops_its_old_machine_or_looks_what_to_repair(world, left):
+    items = {"item": {}, "other": {}}
+    before = await world.run(pipeline, items)
+    if left:
+        add_event(world.out, "machine_runs", id="left", use="tests.support.fakes:FakeSandboxProvider", options={})
+    other = RecordWriter(world.out, Secrets([]), RunState(), "pipeline", world.settings, None)
+
+    def take(event):
+        if event.kind == "items_chosen" and other.item("item").take():
+            asyncio.get_running_loop().call_later(0.3, other.close)
+
+    assert await world.run(pipeline, items, redo=["pipeline"], on_event=take) == before
+
+
+@pytest.mark.parametrize("in_line", [True, False])
+async def test_what_another_command_did_since_the_plan_was_made_is_not_paid_again(world, monkeypatch, in_line):
+    ran, busy, go_on, check = [], asyncio.Event(), asyncio.Event(), runner.check_settings
+    world.limits["at_once"] = 1
+
+    @step
+    async def pipeline(ws):
+        ran.append(await ws.read("id"))
+        if ran == ["a", "b", "a"]:
+            busy.set()
+            await go_on.wait()
+
+    def redo(*only):
+        run = runner.run_pipeline(pipeline, world.items, world.out, world.settings, redo=["pipeline"], only=only)
+        return asyncio.create_task(run)
+
+    async def check_while_another_runs(plugins):
+        monkeypatch.setattr(runner, "check_settings", check)
+        go_on.set()
+        await (other if in_line else redo("b"))
+
+    await world.run(pipeline, {id: {"id": id} for id in ("a", "b")})
+    if in_line:
+        other = redo()  # It has `b` in line when the plan is made.
+        await busy.wait()
+    monkeypatch.setattr(runner, "check_settings", check_while_another_runs)
+    assert "b" not in (await redo("b")).items, "it says nothing about the work of others"
+    assert ran == (["a", "b", "a", "b"] if in_line else ["a", "b", "b"])
 
 
 async def killed_before_its_end(world):
@@ -150,3 +197,17 @@ async def test_an_item_whose_process_died_ends_once_and_with_what_happened_last_
     assert open_record(world.out).events().count(died) == 1
     told = json.loads((world.out / "items/item/item.json").read_text())
     assert told["ran"][0]["to"] == round(died.at, 6)
+
+
+def test_an_item_that_starts_during_a_look_has_not_died(tmp_path, monkeypatch):
+    path = tmp_path / "items/a/events.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text("")
+    read = _Place.read
+
+    def read_late(*arguments, **named):
+        path.write_text('{"kind": "item_started", "at": 1, "item": "a"}\n')
+        return read(*arguments, **named)
+
+    monkeypatch.setattr(_Place, "read", read_late)
+    assert Record(tmp_path).events() == []

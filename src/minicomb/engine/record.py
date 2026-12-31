@@ -60,10 +60,21 @@ class Record:
 
     @property
     def live(self) -> bool:
-        """Whether a process is running any of its items now."""
+        """Whether a command works in it now."""
         reader = self.follow()
         reader.look()
-        return bool(reader.live)
+        return bool(reader.live or reader.commands)
+
+    def commands(self, *, tidy: bool = False) -> set[str]:
+        """The IDs of the commands that are running items here. `tidy` removes what killed ones left."""
+        going = set()
+        for path in self.path.glob(f"{_RUNNING}*"):
+            with suppress(FileNotFoundError), path.open("rb") as file:  # It goes when the command ends.
+                if not _lock(file, fcntl.LOCK_SH):
+                    going.add(path.name.removeprefix(_RUNNING))
+                elif tidy:
+                    path.unlink()
+        return going
 
     def follow(self, id: str | None = None) -> Follower:
         """For reading the events of all items, or of one, again and again."""
@@ -124,11 +135,12 @@ class _Place:
     died: Event | None = None
     """The end that was added because its process had died, until it is in the file."""
 
-    def read(self, file: BinaryIO, name: Path, *, live: bool) -> list[Event]:
-        """What is new. The last line is left out if it is not whole, because a run is writing it, or was killed then.
-        An item that is not `live` gets the end that its process could not write, so that its clock stands still."""
+    def read(self, file: BinaryIO, name: Path, *, live: bool, end: int) -> list[Event]:
+        """What is new up to the byte `end`. The last line is left out if it is not whole, because a run is writing it,
+        or was killed then. An item that is not `live` gets the end that its process could not write, so that its clock
+        stands still."""
         file.seek(self.at)
-        whole = file.read().rpartition(b"\n")[0]
+        whole = file.read(end - self.at).rpartition(b"\n")[0]
         events = []
         for line in whole.split(b"\n") if whole else ():
             self.lines += 1
@@ -153,7 +165,9 @@ class Follower:
 
     def __init__(self, record: Record, only: str | None = None) -> None:
         self.live: set[str] = set()
-        """The items that a process had at the last look: those that run, and one that is next."""
+        """The items that a command had at the last look: those that run, or whose old machine it was stopping."""
+        self.commands: set[str] = set()
+        """The commands that were going then."""
         self._record = record
         self._only = only
         self._places: dict[str, _Place] = {}
@@ -163,9 +177,16 @@ class Follower:
         `item_stopped`, whether or not that is in the record already."""
         if not self._places:
             _refuse_old(self._record.path)
+        self.commands = self._record.commands()  # First, for the same reason as the lock in `_look`.
         new = [self._look(id) for id in self._record.ids() if self._only in (None, id)]
         # Not sorted, because a clock can be set back, and the events of an item have to stay in their order.
         return [*heapq.merge(*new, key=lambda event: event.at)]
+
+    def goes_on(self, state: RunState) -> bool:
+        """Whether more is to come for the items in `state`, which has the events up to the last look: one runs, or
+        a command that is still going has it in line."""
+        items = state.items.values()
+        return any(not each.ended and (each.id in self.live or each.queued_by in self.commands) for each in items)
 
     def _look(self, id: str) -> list[Event]:
         if id not in self._places:
@@ -175,9 +196,10 @@ class Follower:
         with path.open("rb") as file:
             # The lock first. Otherwise an item that ends now could end unseen.
             live = not _lock(file, fcntl.LOCK_SH)
+            end = _size(file)  # What is written from now on belongs to a process that this look did not see.
             fcntl.flock(file, fcntl.LOCK_UN)
             (self.live.add if live else self.live.discard)(id)
-            return self._places[id].read(file, path, live=live)
+            return self._places[id].read(file, path, live=live, end=end)
 
 
 def open_record(path: Path) -> Record:
@@ -262,7 +284,7 @@ class ItemWriter:
             self.close()
             return False
         place = _Place()
-        events = place.read(self._events, path, live=False)
+        events = place.read(self._events, path, live=False, end=_size(self._events))
         self._events.truncate(place.at)  # A crash may have cut the last line short.
         if place.died:
             self.write(place.died)
@@ -282,7 +304,7 @@ class ItemWriter:
         assert self._events
         event = replace(event, data=self._record.secrets.clean(event.data))
         line = _to_bytes(vars(event)) + b"\n"
-        end = os.fstat(self._events.fileno()).st_size
+        end = _size(self._events)
         try:
             while line:  # A disk that is nearly full takes a part of it, and then raises.
                 line = line[self._events.write(line) :]
@@ -410,6 +432,15 @@ class RecordWriter:
         self.about = {"format": FORMAT, "version": version("minicomb"), **secrets.clean(about)}
         """What `item.json` says of each item that it runs."""
         self._items: dict[str, ItemWriter] = {}
+        self._going: BinaryIO | None = None
+
+    def begin(self) -> None:
+        """Let others see until `close` that this command is going, also between two of its items."""
+        path = self.path / f"{_RUNNING}{self.id}"
+        # Before it is locked, another command may remove it, as one that a killed command left.
+        while not self._going or not os.fstat(self._going.fileno()).st_nlink:
+            self._going = path.open("wb")
+            fcntl.flock(self._going, fcntl.LOCK_EX)  # A reader has it for a moment at most.
 
     def add(self, event: Event) -> Event:
         """Update `state`, and write the event if it is about an item. Return it without keys."""
@@ -425,7 +456,9 @@ class RecordWriter:
         return self._items[id]
 
     def mend(self) -> None:
-        """Repair the items whose files say something else than their events, unless another command has them."""
+        """Repair the items whose files say something else than their events, unless another command has them.
+        Remove what killed commands left."""
+        Record(self.path).commands(tidy=True)
         for id, item in [*self.state.items.items()]:
             if not Record(self.path).agrees(id, item) and self.item(id).take():
                 self.item(id).close()
@@ -433,12 +466,17 @@ class RecordWriter:
     def close(self) -> None:
         for item in self._items.values():
             item.close()
+        if self._going:
+            (self.path / f"{_RUNNING}{self.id}").unlink(missing_ok=True)
+            self._going.close()
 
 
 OUTPUT, WORKSPACE, LAST_ATTEMPT, CALLS = "output", "workspace", "last-attempt", "calls"
 """The folders of an item: three in which its files come home, and one with its saved calls."""
 
 _HISTORY, _EVENTS, _ITEM = "history", "events.jsonl", "item.json"
+_RUNNING = ".running-"
+"""Begins the name of the file on which a command holds a lock while it goes on. Its ID follows."""
 _OLD = "run.json"
 """Up to format 8, a record had this file, and one list of events for all items."""
 
@@ -450,6 +488,10 @@ def _lock(file: BinaryIO, kind: int) -> bool:
     except BlockingIOError:
         return False
     return True
+
+
+def _size(file: BinaryIO) -> int:
+    return os.fstat(file.fileno()).st_size
 
 
 def is_unused(path: Path) -> bool:

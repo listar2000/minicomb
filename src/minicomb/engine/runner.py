@@ -199,10 +199,8 @@ async def run_pipeline(
     record = RecordWriter(out, secrets, state, pipeline.name, settings, command)
     run = Run(settings, plugins, record, on_event)
     try:
-        left = [id for id, item in state.items.items() if item.kept.machines]
-        await in_thread(record.mend)
         plan = await _queue(run, pipeline, plan, again, redo)
-        await _run_items(run, pipeline, {id: folders[id] for id in plan.items}, left)
+        await _run_items(run, pipeline, {id: folders[id] for id in plan.items})
     except ExceptionGroup as group:
         raise unwrapped(group) from group
     finally:
@@ -218,39 +216,62 @@ async def _queue(
     redo: Collection[str],
 ) -> Plan:
     """Write into each item that this command is going to run it, and clear it for that. Return what is left of the
-    plan, because others may have taken some of the items since it was made."""
+    plan, because others may have taken some of the items since it was made. An item with a machine to stop stays
+    locked from here on, or another command could take it for that, and then nobody would run it."""
     record = run.record
+
+    def known(id: str) -> tuple[str, int] | None:
+        """Who queued an item last, and how often it has started. Another command that ran it has changed one."""
+        item = record.state.items.get(id)
+        return (item.queued_by, len(item.ran(0))) if item else None
+
+    before = {id: known(id) for id in plan.items}
+    await in_thread(record.mend)
     queued = replace(plan, items=[], in_use=[*plan.in_use])
     for id in plan.items:
         item = record.item(id)
-        if not await in_thread(item.take):
+        if not await in_thread(item.take) or known(id) != before[id]:
             queued.in_use.append(id)
-        elif _has_to_run(record.state, id, again, redo):
-            asked: dict[str, Any] = {"only": plan.only, "again": [*again], "redo": [*redo]}
-            run.publish("item_queued", id, by=record.id, pipeline=pipeline.name, **asked)
-            await in_thread(
-                item.clear, record.about
-            )  # After the event. A run that is killed in between only does it again.
-            queued.items.append(id)
-        item.close()
+            item.close()
+            continue
+        if not queued.items:
+            await in_thread(record.begin)
+        asked: dict[str, Any] = {"only": plan.only, "again": [*again], "redo": [*redo]}
+        run.publish("item_queued", id, by=record.id, pipeline=pipeline.name, **asked)
+        # After the event. A run that is killed in between only does it again.
+        await in_thread(item.clear, record.about)
+        queued.items.append(id)
+        if not item.kept.machines:
+            item.close()
     queued = replace(queued, replaced=[id for id in plan.replaced if id in queued.items])
     run.publish("items_chosen", **vars(queued))
     return queued
 
 
-async def _run_items(run: Run, pipeline: Step, folders: Mapping[str, Path | None], left: Collection[str]) -> None:
-    """Run the queued items, and stop the sandboxes that earlier runs `left` in some items."""
+async def _run_items(run: Run, pipeline: Step, folders: Mapping[str, Path | None]) -> None:
+    """Run the queued items, and stop the sandboxes that earlier runs left in some items."""
     record, state = run.record, run.record.state
     places = asyncio.Semaphore(run.settings.run.at_once)
     waiting, last = [*folders], deque[str](maxlen=_ALIKE)
 
     async def stop_left(id: str) -> None:
         item = record.item(id)
+        if id in folders:  # `_queue` has kept the lock.
+            return await stop_left_machines(run, item)
         try:
             if await in_thread(item.take):
                 await stop_left_machines(run, item)
         finally:
             item.close()
+
+    async def take(id: str) -> bool:
+        """Take a queued item, unless another command has queued it since."""
+        while not await in_thread(record.item(id).take):
+            newest = await in_thread(Record(record.path).state, id)
+            if newest.items[id].queued_by != record.id:
+                return False
+            await asyncio.sleep(0.05)  # Another command only looks whether there is something to repair.
+        return state.items[id].queued_by == record.id
 
     async def run_one(id: str) -> None:
         try:
@@ -267,7 +288,7 @@ async def _run_items(run: Run, pipeline: Step, folders: Mapping[str, Path | None
             places.release()
 
     async with asyncio.TaskGroup() as group:
-        stopping = {id: group.create_task(stop_left(id)) for id in left}
+        stopping = {id: group.create_task(stop_left(id)) for id in state.machines}
         tasks = [*stopping.values()]
         try:
             while waiting:
@@ -276,19 +297,16 @@ async def _run_items(run: Run, pipeline: Step, folders: Mapping[str, Path | None
                 if id is None:
                     await asyncio.wait([stopping[id] for id in waiting], return_when=asyncio.FIRST_COMPLETED)
                     continue
-                # The next item is taken before there is a place for it. Otherwise, nothing would say for a moment
-                # between two items that this command goes on.
-                if not await in_thread(record.item(id).take) or state.items[id].queued_by != record.id:
-                    record.item(id).close()
-                    waiting.remove(id)
-                    run.publish("item_left", id=id)
-                    continue
                 await places.acquire()
                 if state.no_more:
-                    record.item(id).close()
                     break
                 waiting.remove(id)
-                tasks.append(group.create_task(run_one(id)))
+                if id in stopping or await take(id):
+                    tasks.append(group.create_task(run_one(id)))
+                else:
+                    record.item(id).close()
+                    places.release()
+                    run.publish("item_left", id=id)
             if tasks:
                 await asyncio.wait(tasks)
         except asyncio.CancelledError:

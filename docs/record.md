@@ -29,7 +29,7 @@ A later run reads only the `events.jsonl`, `history/` and `services/` of each it
 
 ## Several commands at the same time
 
-Several `minicomb run` can work in one record, also in different terminals, such as each with its own `--only`. A command leaves an item alone while another one works on it. An item that still waits goes to only one of them, so no item runs twice. `--at-once` and the stop after three failures alike count for each command by itself, so two commands can use twice as many sandboxes.
+Several `minicomb run` can work in one record, also in different terminals, such as each with its own `--only`. A command leaves an item alone while another one works on it. An item that still waits goes to only one of them, so no item runs twice. Each command tells how its own items ended, also if another one runs them again later. While it runs, it has a file in the record whose name begins with `.running-`. If a command was killed, the next one removes its file. `--at-once` and the stop after three failures alike count for each command by itself, so two commands can use twice as many sandboxes.
 
 What a run has of its own is added up from its items: the cost is their sum, and the time counts while any of them ran.
 
