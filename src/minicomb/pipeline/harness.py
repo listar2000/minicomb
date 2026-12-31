@@ -81,21 +81,22 @@ class HarnessSession:
             )
         )
         running.add_done_callback(lambda _: output.end())
-        reading = asyncio.create_task(self._read(output, on_event))
+        asking = list[asyncio.Task[None]]()
+        reading = asyncio.create_task(self._read(output, on_event, asking))
         try:
             done, _ = await asyncio.wait({running, reading}, timeout=limit_s, return_when=asyncio.FIRST_EXCEPTION)
             for task in (running, reading):  # When both failed, the end of the program is why `read` did.
                 if task in done:
                     task.result()
             ended = await running  # After the limit, the program still saves what it did.
-            end = await reading  # This may still ask what the reply cost.
+            await asyncio.gather(*asking)  # The limit is for the agent, so this may take longer.
         finally:
-            running.cancel()
-            reading.cancel()
-            await asyncio.gather(running, reading, return_exceptions=True)
-        if running not in done or ended.exit_code == TIMED_OUT:
+            for task in (running, reading, *asking):
+                task.cancel()
+            await asyncio.gather(running, reading, *asking, return_exceptions=True)
+        if len(done) < 2 or ended.exit_code == TIMED_OUT:
             raise TimeIsUp
-        return self._reply(ended.exit_code, ended.stderr, end)
+        return self._reply(ended.exit_code, ended.stderr, reading.result())
 
     async def entries(self) -> list[Mapping[str, Any]]:
         """Everything in the session so far, as the program keeps it."""
@@ -115,18 +116,28 @@ mkdir -p {MEMORY} || exit
 timeout --signal=INT {limit_s} bash -c {shlex.quote(script)}
 exit  # With that, a program that a signal ended has the exit code that bash gives it."""
 
-    async def _read(self, output: _Output, on_event: Callable[[ReplyEvent], None]) -> ReplyEvent | None:
-        """Pass the events of a reply on, and return how it ended."""
+    async def _read(
+        self, output: _Output, on_event: Callable[[ReplyEvent], None], asking: list[asyncio.Task[None]]
+    ) -> ReplyEvent | None:
+        """Pass the events of a reply on, and return how it ended. A cost that only the service knows follows from a
+        task in `asking`."""
         end = None
         async for event in self._harness.read(output.lines()):
             if event.kind in ("done", "failed"):
                 end = event
             elif event.usage.answers and self._costs_url:
-                cost_usd = await charged(event.usage.answers, self._costs_url, self._key)
-                on_event(replace(event, usage=replace(event.usage, cost_usd=cost_usd)))
+                asking.append(asyncio.create_task(self._ask(event, on_event)))
             else:
                 on_event(event)
         return end
+
+    async def _ask(self, event: ReplyEvent, on_event: Callable[[ReplyEvent], None]) -> None:
+        """Pass `event` on with what the service took for it, or without that if the reply breaks off meanwhile."""
+        cost_usd = None
+        try:
+            cost_usd = await charged(event.usage.answers, self._costs_url, self._key)
+        finally:
+            on_event(replace(event, usage=replace(event.usage, cost_usd=cost_usd)))
 
     def _reply(self, exit_code: int, stderr: str, end: ReplyEvent | None) -> str:
         # A text loses its keys before it is cut, because a part of a key is not recognised later.
