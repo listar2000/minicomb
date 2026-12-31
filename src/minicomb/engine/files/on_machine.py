@@ -332,8 +332,7 @@ def _make_view(view: str, spec: Mapping[str, Any]) -> None:
     os.mkdir(f"{new}/docker")
     _new_network(view)
     ended = {"left": None, "put_back": [], "beside": [], "answers": {}}  # As `_sort` says it of each reply.
-    begun = {"is_laid_out": False, "shows": None, "over": 0, "memo": None, "companies": {}}
-    _store(f"{new}/view.json", {**spec, **ended, **begun})
+    _store(f"{new}/view.json", {**spec, **ended, "is_laid_out": False, "shows": None, "over": 0, "memo": None})
     os.rename(new, f"{VIEWS}/{view}")
 
 
@@ -536,7 +535,7 @@ def _relayed(view: str, env: Mapping[str, str], mark: str | None) -> Iterator[Ma
         mark=mark,
         service_name=env["MODEL_PROVIDER"],
         company=env["MODEL_COMPANY"],
-        companies=_load(f"{VIEWS}/{view}/view.json")["companies"],
+        companies=_load(f"{VIEWS}/{view}/view.json").get("companies"),
         on_company=lambda model, company: _keep_company(view, model, company),
     )
     yield {**env, "MODEL_URL": relay.url, "MODEL_KEY": NO_KEY}
@@ -547,7 +546,7 @@ def _keep_company(view: str, model: str, company: str) -> None:
     """Remember for all replies of the session, also on the next machine, who runs `model` for it."""
     with _locked(view):
         if now := _load(f"{VIEWS}/{view}/view.json"):
-            _store(f"{VIEWS}/{view}/view.json", {**now, "companies": {**now["companies"], model: company}})
+            _store(f"{VIEWS}/{view}/view.json", {**now, "companies": {**now.get("companies", {}), model: company}})
 
 
 def stop(view: str, box: int) -> dict[str, Any]:
