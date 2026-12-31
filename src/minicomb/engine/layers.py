@@ -47,7 +47,8 @@ PIECE = 1 << 20
 
 SETUP = """\
 lacking() {
-    for tool in python3 ip:iproute2 iptables curl; do command -v ${tool%:*} > /dev/null || echo ${tool#*:}; done
+    python3 -S -E -c 'import json' 2> /dev/null || echo python3  # Debian also has a minimal one, without its library.
+    for tool in ip:iproute2 iptables curl; do command -v ${tool%:*} > /dev/null || echo ${tool#*:}; done
 }
 if [ -n "$(lacking)" ] && command -v apt-get > /dev/null; then
     export DEBIAN_FRONTEND=noninteractive
