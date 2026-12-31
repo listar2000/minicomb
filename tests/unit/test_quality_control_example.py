@@ -32,7 +32,8 @@ async def test_a_finding_is_a_probe_whose_reward_two_parties_find_wrong(world, l
     def editor(request):
         findings = json.loads(request.messages[-1].text.split("Begin with the worst.")[1])
         names = [finding["probe"] for finding in findings]
-        return json.dumps([{"title": "Empty files pass", "what": "x", "repair": "x", "probes": names}])
+        fault = {"title": "Empty files pass", "what": "x", "repair": "x", "probes": names}
+        return json.dumps({"faults": [fault]})
 
     world.llm("editor", editor)
     task = {f"task/{name}": text for name, text in TASK.items()}

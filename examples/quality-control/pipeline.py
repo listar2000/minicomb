@@ -35,19 +35,23 @@ editor = LLM("editor")
 
 prompt = prompts(HERE / "prompts")
 
-FAULTS = {
-    "type": "array",
-    "items": {
-        "type": "object",
-        "properties": {
-            "title": {"type": "string"},
-            "what": {"type": "string"},
-            "repair": {"type": "string"},
-            "probes": {"type": "array", "items": {"type": "string"}, "minItems": 1},
-        },
-        "required": ["title", "what", "repair", "probes"],
-        "additionalProperties": False,
+FAULT = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string"},
+        "what": {"type": "string"},
+        "repair": {"type": "string"},
+        "probes": {"type": "array", "items": {"type": "string"}, "minItems": 1},
     },
+    "required": ["title", "what", "repair", "probes"],
+    "additionalProperties": False,
+}
+# An object around the list, because not every model gives a bare list.
+FAULTS = {
+    "type": "object",
+    "properties": {"faults": {"type": "array", "items": FAULT}},
+    "required": ["faults"],
+    "additionalProperties": False,
 }
 
 
@@ -168,7 +172,8 @@ async def conclude(ws, probes: list[Probe], findings: list[Finding], base) -> di
     if findings:
         told = {each.name: each.why for each in probes}
         listed = [asdict(each) | {"what_its_writer_says": told.get(each.probe, "")} for each in findings]
-        faults = await editor.ask(prompt("faults", findings=json.dumps(listed, indent=1)), schema=FAULTS)
+        answer = await editor.ask(prompt("faults", findings=json.dumps(listed, indent=1)), schema=FAULTS)
+        faults = answer["faults"]
         by_name = {each.probe: each for each in findings}
         for fault in faults:
             shown = [by_name[name] for name in fault["probes"] if name in by_name]
