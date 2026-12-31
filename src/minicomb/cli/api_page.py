@@ -11,7 +11,7 @@ import textwrap
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from importlib import import_module
-from typing import Any, get_overloads
+from typing import Any, TypeAliasType, get_overloads
 
 from rich.text import Text
 
@@ -30,6 +30,8 @@ _FIRST = ("Workspace", "step", "Agent", "LLM", "check", "verify", "Rubric", "San
 """What a reader needs first. The rest of a section follows by name."""
 _MADE_BY_MINICOMB = {"Workspace", "Version", "Session", "Work", "Step", "Check", "Report", "Job", "Trial", "Trials"}
 """What a pipeline only gets, so nobody has to know how to make one."""
+_CALLED_BY_MINICOMB = {"Check.judge", "Rubric.judge", "Service.in_run"}
+"""Methods that are no use to anyone else. A `judge` that a pipeline called would also see files that it must not."""
 
 
 @dataclass(frozen=True)
@@ -77,11 +79,8 @@ def _entry(module: Any, name: str, values: Mapping[str, tuple[str, str]]) -> Ent
     if inspect.isclass(thing):
         entry = _class(name, thing)
     elif isinstance(thing, Service):
-        work = _function(name, type(thing).run, leave_out=2)
-        files = "files: Workspace | Version | Path"
-        entry = dataclasses.replace(
-            work, **_calls(name, "await ", [files, *_parameters(type(thing).run, 2)], thing.run)
-        )
+        files, run = _parameters(type(thing).__call__, 1)[0], type(thing).run
+        entry = Entry(name, inspect.getdoc(run) or "", **_calls(name, "await ", [files, *_parameters(run, 2)], run))
     elif isinstance(thing, Check):
         entry = Entry(name, inspect.getdoc(inspect.unwrap(thing)) or "", kind="Check")
     elif callable(thing):
@@ -107,7 +106,7 @@ def _class(name: str, cls: type) -> Entry:
         for value, (kind, told) in _values_in([*tree.body, *(line for init in inits for line in init.body)]).items():
             parts[value] = Entry(f"{on}.{value}", told, kind=kind, owner=name)
         for each, thing in vars(base).items():
-            if each.startswith("_"):
+            if each.startswith("_") or f"{name}.{each}" in _CALLED_BY_MINICOMB:
                 continue
             if isinstance(thing, property):
                 kind = str(thing.fget.__annotations__["return"])
@@ -115,14 +114,18 @@ def _class(name: str, cls: type) -> Entry:
                     f"{on}.{each}", inspect.getdoc(thing) or "", short=f"{on}.{each}", kind=kind, owner=name
                 )
             elif inspect.isfunction(thing):
-                parts[each] = dataclasses.replace(_function(f"{on}.{each}", thing, leave_out=1), owner=name)
+                part = _function(f"{on}.{each}", thing, leave_out=1)
+                call = _definition(each, thing) if written else part.call
+                parts[each] = dataclasses.replace(part, call=call, owner=name)
 
     call = {}
     if not (written or name in _MADE_BY_MINICOMB):
         begin = next((base.__dict__["__init__"] for base in reversed(ours) if "__init__" in base.__dict__), None)
-        call = _calls(name, "", _parameters(begin, 1, cls) if begin else ["text: str"], None)
+        call = _calls(name, "", _parameters(begin, 1, cls) if begin else ["text: str", "/"], None)
         if begin and begin.__doc__ and not begin.__doc__.startswith("Initialize self"):
             text += f"\n\n{inspect.getdoc(begin)}"
+    if "__call__" in vars(cls):
+        text += f"\n\n{inspect.getdoc(vars(cls)['__call__'])}"
     kinds = [base.__name__ for base in ours[-2:-1]]
     return Entry(name, text, kind=kinds[0] if kinds else "", parts=tuple(parts.values()), **call)
 
@@ -142,12 +145,23 @@ def _function(name: str, function: Any, *, leave_out: int = 0) -> Entry:
     return Entry(name, text, **_calls(name, before, _parameters(inner, leave_out), inner))
 
 
+def _definition(name: str, function: Any) -> str:
+    """How a class of one's own defines a method."""
+    begin = "async def" if inspect.iscoroutinefunction(function) else "def"
+    return f"{begin} {name}{_in_brackets(_parameters(function, 0))} -> {function.__annotations__['return']}: ..."
+
+
 def _calls(name: str, before: str, parameters: Sequence[str], function: Any) -> dict[str, Any]:
     """How to call it, whole and in short."""
     result = function and function.__annotations__.get("return")
     if before == "async with ":
         result = re.sub(r"^AsyncIterator\[(.+)\]$", r"\1", result)
-    needed = [each.partition(":")[0] for each in parameters if "=" not in each and each != "*"]
+    by_name = parameters.index("*") if "*" in parameters else len(parameters)
+    needed = [
+        each.partition(":")[0] + ("=..." if n > by_name else "")
+        for n, each in enumerate(parameters)
+        if "=" not in each and each not in ("*", "/")
+    ]
     optional = any("=" in each for each in parameters)
     return {
         "call": f"{before}{name}{_in_brackets(parameters)}{f' -> {result}' if result else ''}",
@@ -174,12 +188,21 @@ def _parameters(function: Any, leave_out: int, cls: type | None = None) -> list[
             by_name = True
         star = {each.VAR_POSITIONAL: "*", each.VAR_KEYWORD: "**"}.get(each.kind, "")
         by_name = by_name or star == "*"
-        kind = "" if each.annotation is each.empty else f": {each.annotation}"
+        kind = "" if each.annotation is each.empty else f": {_written_out(each.annotation, function)}"
         default = made.get(each.name, each.default)
         value = json.dumps(default) if isinstance(default, str) else repr(default)
         value = f"{type(default).__name__}()" if dataclasses.is_dataclass(default) else value
         told.append(f"{star}{each.name}{kind}" + ("" if default is each.empty else f" = {value}"))
     return told
+
+
+def _written_out(kind: str, function: Any) -> str:
+    """A type without the names that only minicomb's own code has for one, such as `Reading`."""
+    for name in re.findall(r"\w+", kind):
+        if isinstance(alias := function.__globals__.get(name), TypeAliasType):
+            told = re.sub(r"\b(?:\w+\.)+(\w)", r"\1", str(alias.__value__)).replace("Checker", "Check | Rubric")
+            kind = re.sub(rf"\b{name}\b", told, kind)
+    return kind
 
 
 def _values_in(body: Iterable[ast.stmt]) -> dict[str, tuple[str, str]]:
@@ -211,8 +234,12 @@ def _values_in(body: Iterable[ast.stmt]) -> dict[str, tuple[str, str]]:
 
 def look_up(asked: str) -> list[Entry]:
     """The entries that `asked` can mean: a full name, or only its last part, as in `copy`."""
-    asked = re.sub(r"^(await |@|minicomb\.)*((harbor|protocols)\.)?|\(.*$", "", asked.strip())
-    everything = [each for entries in reference().values() for entry in entries for each in (entry, *entry.parts)]
+    asked = re.sub(r"^(await |async with |@|minicomb\.)*|\(.*$", "", asked.strip())
+    entries = [entry for section in reference().values() for entry in section]
+    module, _, rest = asked.partition(".")
+    if chosen := [entry for entry in entries if rest and entry.module == f"minicomb.{module}"]:
+        entries, asked = chosen, rest
+    everything = [each for entry in entries for each in (entry, *entry.parts)]
 
     def names(entry: Entry) -> Iterator[str]:
         yield entry.name
