@@ -468,11 +468,11 @@ class InsistentView:
 
 async def work_at_random(maker: Maker, folder: Path, seed: int, seconds: float) -> Counter[str]:
     """Random steps for some time. After a failure, the error names the seed and tells what was done last."""
-    until = time.monotonic() + seconds
     work = Work(maker, folder / "record")
     await work.begin()
+    until = time.monotonic() + seconds  # The start of a machine does not count.
     for number in itertools.count():
-        if time.monotonic() > until:
+        if number and time.monotonic() > until:
             break
         try:
             await work.step(random_step(random.Random(f"{seed}/{number}")))

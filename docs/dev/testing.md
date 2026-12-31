@@ -51,7 +51,7 @@ Some live tests need only Docker, so they need no key and cost nothing: those of
 
 Mark a live test as `alone` if it counts all sandboxes, volumes or images, because the others run side by side.
 
-The random work on an item's history takes ten seconds in a pull request, always with the same numbers, so that nobody's pull request fails by chance. [Each night](../../.github/workflows/random.yml) it runs for 15 minutes with others.
+The tests that do random work take a few seconds in a pull request, always with the same numbers, so that none fails by chance. [Each night](../../.github/workflows/random.yml) they run for about 15 minutes with others.
 
 ## When to write a test
 

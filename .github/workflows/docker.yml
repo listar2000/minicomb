@@ -6,29 +6,16 @@ name: Docker
 on:
   push:
     branches: [main]
+    # Whole items run in these tests, so nearly every part of minicomb matters to them.
     paths: &paths
       - .github/workflows/docker.yml
-      - src/minicomb/archive.py
-      - src/minicomb/engine/fetch.py
-      - src/minicomb/engine/layers.py
-      - src/minicomb/engine/on_machine.py
-      - src/minicomb/errors.py
-      - src/minicomb/pipeline/harness.py
-      - src/minicomb/plugins/endpoint.py
-      - src/minicomb/plugins/harnesses/**
-      - src/minicomb/plugins/sandboxes/docker.py
-      - src/minicomb/protocols.py
-      - src/minicomb/providers.py
-      - src/minicomb/settings.py
-      - src/minicomb/waiting.py
-      - tests/live/conftest.py
-      - tests/live/needs.py
-      - tests/live/scripted_model.py
-      - tests/live/test_docker.py
-      - tests/live/test_fetch.py
-      - tests/live/test_harness.py
-      - tests/live/test_history.py
-      - tests/live/test_sandbox.py
+      - src/minicomb/**
+      - "!src/minicomb/cli/**"
+      - "!src/minicomb/components/**"
+      - tests/conftest.py
+      - tests/live/**
+      - tests/support/**
+      - pyproject.toml
       - uv.lock
   # Not `pull_request_target`, because this runs the code of the pull request.
   pull_request:
@@ -104,7 +91,7 @@ jobs:
       - *boxes
       - run: uv run pytest --durations 10 -k docker -m alone tests/live/test_docker.py tests/live/test_sandbox.py
 
-  harnesses:
+  docker-harnesses:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

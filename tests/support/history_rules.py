@@ -704,8 +704,8 @@ async def test_a_file_that_stays_as_it_is_keeps_its_time(shared, tmp_path):
 
 
 async def test_what_a_reply_does_with_a_file_reaches_no_other_commit_or_view(shared, tmp_path):
-    """C1 and S4, however commits and views share what is the same in them. Each way has a folder with the same files, so
-    what one does could also reach those of another."""
+    """C1 and S4, however commits and views share what is the same in them. Each way has a folder with the same files,
+    so what one does could also reach those of another."""
     many = {"same1": SAME, "same2": SAME, "same3": SAME, "d/same": SAME}
     files: Files = {"a": "1", "run": RUN, "big": "x" * 200_000, "l": Link("a"), **D, **many}
     base = await commit_of(shared, {f"{way}/{name}": what for way in WAYS for name, what in files.items()}, tmp_path)

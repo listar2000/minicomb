@@ -291,7 +291,8 @@ async def test_a_sandbox_is_built_from_a_dockerfile(provider, tmp_path):
 async def existing(use: str) -> set[str]:
     """The IDs of the sandboxes that the platform has now."""
     if use == "docker":
-        shown = subprocess.run(["docker", "ps", "--all", "--quiet", "--no-trunc"], capture_output=True, text=True)
+        listing = ["docker", "ps", "--all", "--quiet", "--no-trunc"]
+        shown = subprocess.run(listing, capture_output=True, text=True, check=True)
         return set(shown.stdout.split())
     if use == "modal":
         import modal

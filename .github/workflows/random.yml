@@ -1,8 +1,7 @@
 name: Random work
 
-# Long random work on many items at once, on Docker, with other random numbers each night. Those of a pull request work for
-# ten seconds and always with the same numbers, so that a pull request never fails by chance. docs/dev/history.md has the
-# rules. To repeat a failure, start this workflow by hand with the seed that it printed.
+# Long random work with other random numbers each night. In a pull request it takes a few seconds and has always the same
+# numbers, so that none fails by chance. To repeat a failure, start this workflow by hand with the seed that it had.
 
 on:
   schedule:
@@ -16,14 +15,17 @@ on:
 permissions:
   contents: read
 
+env:
+  MINICOMB_SEED: ${{ inputs.seed || format('{0}000', github.run_number) }}
+  MINICOMB_SECONDS: 900
+
 jobs:
-  random:
+  # The history of four items on Docker, with a seed for each.
+  history:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
-      MINICOMB_SECONDS: 900
       MINICOMB_MACHINES: 4
-      MINICOMB_SEED: ${{ inputs.seed || format('{0}000', github.run_number) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,3 +38,15 @@ jobs:
       - name: Allow the boxes in which the tests run
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: uv run pytest tests/live/test_history.py -k "random and docker" -s
+
+  # Runs that break off a hundred times, and once more the history of one item.
+  runs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      MINICOMB_BREAKS: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/test.sh -n 2 tests/unit/test_interruptions.py tests/unit/test_layers.py -k "again_and_again or random"
