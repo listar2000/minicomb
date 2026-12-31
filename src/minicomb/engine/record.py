@@ -31,7 +31,7 @@ from minicomb.protocols import Message
 from minicomb.settings import Settings
 from minicomb.workspace import Version
 
-FORMAT = 7
+FORMAT = 8
 """The number of the record's format. Raise it with any change after which older records cannot be read, or are read
 wrongly."""
 
@@ -86,14 +86,14 @@ class Record:
             raise MinicombError(f'{self.path} has no item "{id}"; {instead(id, items)}')
         return items[id]
 
+    def folder(self, id: str) -> Path:
+        """The folder of an item, with all that belongs to it."""
+        return self.path / "items" / id
+
     def folders(self, id: str) -> dict[str, Path]:
-        """Those folders of an item that are there: its files that came home, by `RESULTS`, `WORKSPACE` and
-        `LAST_ATTEMPT`, and by `CALLS`, its saved calls."""
-        own = self.path / "items" / id
-        places = {
-            RESULTS: self.path / "results" / id,
-            **{name: own / name for name in (WORKSPACE, LAST_ATTEMPT, CALLS)},
-        }
+        """Those folders in the folder of an item that are there, by name: its files that came home, in `OUTPUT`,
+        `WORKSPACE` and `LAST_ATTEMPT`, and its saved calls, in `CALLS`."""
+        places = {name: self.folder(id) / name for name in (OUTPUT, WORKSPACE, LAST_ATTEMPT, CALLS)}
         return {name: folder for name, folder in places.items() if folder.exists()}
 
     def versions(self, id: str) -> list[ItemVersion]:
@@ -102,7 +102,7 @@ class Record:
 
     def history(self, id: str) -> Path:
         """The folder of an item's history, for `engine/home.py`."""
-        return self.path / "items" / id / _HISTORY
+        return self.folder(id) / _HISTORY
 
 
 def open_record(path: Path) -> Record:
@@ -148,15 +148,15 @@ type KeptSession = tuple[str, Sequence[Mapping[str, Any]]]
 
 
 class ItemWriter:
-    """One item's folder in the record, while a run writes it."""
+    """One item's folder in the record, while a run writes it. What it needs of the folder is named from there, so that
+    the folder can be moved."""
 
     def __init__(self, record: RecordWriter, id: str) -> None:
         self.id = id
         self._record = record
-        self._folder = record.path / "items" / id
+        self._folder = Record(record.path).folder(id)
         self.history = self._folder / _HISTORY
         """What the history of the item keeps on this computer. Nothing else looks into it."""
-        self._results = record.path / "results" / id
         self._numbers = itertools.count(1)
 
     @property
@@ -166,9 +166,9 @@ class ItemWriter:
 
     def clear(self) -> None:
         """Delete what an earlier end of the item left."""
-        (self._folder / "outcome.json").unlink(missing_ok=True)
-        for folder in (self._results, self._folder / WORKSPACE, self._folder / LAST_ATTEMPT):
-            shutil.rmtree(folder, ignore_errors=True)
+        (self._folder / _ITEM).unlink(missing_ok=True)
+        for name in (OUTPUT, WORKSPACE, LAST_ATTEMPT):
+            shutil.rmtree(self._folder / name, ignore_errors=True)
 
     # Its saved calls
 
@@ -176,7 +176,7 @@ class ItemWriter:
         """Begin with the calls that were saved so far. The files of others are deleted."""
         calls = self.kept.calls
         (self._folder / CALLS).mkdir(parents=True, exist_ok=True)
-        for name in (RESULTS, WORKSPACE, LAST_ATTEMPT):
+        for name in (OUTPUT, WORKSPACE, LAST_ATTEMPT):
             shutil.rmtree(self._folder / f".new-{name}", ignore_errors=True)
         for folder in self._folder.glob(f"{CALLS}/*"):
             if folder.name not in calls:
@@ -206,38 +206,53 @@ class ItemWriter:
     # Its files
 
     def new_folder(self, name: str) -> Path:
-        """An empty folder for `end` to put in its place. `name` is `RESULTS`, `WORKSPACE` or `LAST_ATTEMPT`."""
+        """An empty folder for `end` to put in its place. `name` is `OUTPUT`, `WORKSPACE` or `LAST_ATTEMPT`."""
         new = self._folder / f".new-{name}"
         new.mkdir()
         return new
 
-    def end(self, ended: Mapping[str, Any]) -> None:
-        """Put every `new_folder` in its place, and write the data of `item_ended` where a person finds them."""
+    def end(self, ended: Mapping[str, Any], at: float) -> None:
+        """Put every `new_folder` in its place. Write the data of `item_ended`, which happens `at` that time, with when
+        the item ran and what it cost over all runs, where a person finds them."""
         self._folder.mkdir(parents=True, exist_ok=True)
-        for name in (RESULTS, WORKSPACE, LAST_ATTEMPT):
-            new, place = self._folder / f".new-{name}", self._results if name == RESULTS else self._folder / name
-            if new.exists() and (name == RESULTS) == (ended["status"] == "done"):
-                place.parent.mkdir(exist_ok=True)
-                new.rename(place)
-        _write_json(self._folder / "outcome.json", self._record.secrets.clean(ended))
+        for name in (OUTPUT, WORKSPACE, LAST_ATTEMPT):
+            new = self._folder / f".new-{name}"
+            if new.exists() and (name == OUTPUT) == (ended["status"] == "done"):
+                new.rename(self._folder / name)
+        item = self._record.state.items[self.id]
+        spent = {
+            "ran": [{"from": round(start, 6), "to": round(end, 6)} for start, end in item.ran(at)],
+            "seconds": round(item.seconds(at), 6),
+            "cost": round(item.cost_usd, 6),
+            "some_cost_unknown": item.some_cost_unknown,
+            "some_cost_estimated": item.some_cost_estimated,
+        }
+        _write_json(self._folder / _ITEM, self._record.secrets.clean({**ended, **spent}))
 
-    def new_shared_folder(self, group: str, name: str) -> Path:
-        """An empty folder in the folder `group` of the record, named after the item and `name`."""
+    def new_folder_in(self, group: str, name: str) -> Path:
+        """An empty folder in `group`, a folder of the item, named after `name`, where no service wrote before."""
         for number in itertools.count(1):
-            folder = self._folder.parents[1] / group / f"{_file_name(self.id)}-{_file_name(name)}-{number}"
+            path = f"{group}/{_file_name(name)}-{number}"
+            if path in self.kept.service_folders:
+                continue
+            folder = self._folder / path
             with suppress(FileExistsError):
                 folder.mkdir(parents=True)
                 return folder
         raise AssertionError("the numbers never end")
 
     def path_of(self, folder: Path) -> str | None:
-        """Where in the record a folder is, or None if it is not there."""
-        path, record = folder.resolve(), self._folder.parents[1].resolve()
-        return path.relative_to(record).as_posix() if path.is_relative_to(record) else None
+        """Where in the item's folder another one is, or None if it is not there."""
+        path, own = folder.resolve(), self._folder.resolve()
+        return path.relative_to(own).as_posix() if path.is_relative_to(own) else None
+
+    def is_of_another(self, folder: Path) -> bool:
+        """Whether a folder belongs to another item of the record."""
+        return folder.resolve().is_relative_to(self._folder.parent.resolve()) and self.path_of(folder) is None
 
     def folder_at(self, path: str) -> Path:
         """The folder for what `path_of` gave. Raise `LookupError` when it is gone or cannot be read."""
-        folder = self._folder.parents[1] / path
+        folder = self._folder / path
         try:
             os.listdir(folder)
         except (FileNotFoundError, NotADirectoryError, PermissionError) as error:
@@ -328,10 +343,10 @@ class RecordWriter:
             self._events.close()
 
 
-RESULTS, WORKSPACE, LAST_ATTEMPT, CALLS = "results", "workspace", "last-attempt", "calls"
+OUTPUT, WORKSPACE, LAST_ATTEMPT, CALLS = "output", "workspace", "last-attempt", "calls"
 """The folders of an item: three in which its files come home, and one with its saved calls."""
 
-_HISTORY = "history"
+_HISTORY, _ITEM = "history", "item.json"
 
 
 def _lock(file: BinaryIO, kind: int) -> bool:

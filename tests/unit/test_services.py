@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import http.server
 import io
+import shutil
 import tarfile
 import threading
 from dataclasses import dataclass, field, replace
@@ -136,7 +137,7 @@ async def test_a_service_gets_one_folder_and_its_result_is_reused(world, tables,
     assert await asyncio.to_thread(main, ["show", str(world.out), "item", "1"]) == 0
     page = capsys.readouterr().out
     assert "drawing it 800 wide" in page
-    assert "services/render/item-call-1" in page.replace("\n", "")
+    assert "items/item/services/render/call-1" in page.replace("\n", "")
 
 
 @pytest.mark.parametrize(
@@ -368,6 +369,55 @@ async def test_a_service_gets_files_only_as_its_first_argument(world):
             await both(ws, ws.version)
 
     await world.in_step(use)
+
+
+class Writes(Service[dict]):
+    name = "writes"
+
+    async def run(self, job: Job, text: str, more: Version | None = None) -> list[Version | None]:
+        MADE.append(text)
+        (job.out / "page.md").write_text("".join(page.read_text() for page in job.folder.glob("page.md")) + text)
+        return [job.kept, more]
+
+
+async def test_a_call_with_what_a_service_made_for_another_item_is_refused_before_it_starts(world):
+    """It might return that, and could not be saved after all its work."""
+    MADE.clear()
+    writes, found = Writes(), []
+
+    @step
+    async def pipeline(ws):
+        if not found:
+            found.extend(await writes(ws, "Otters."))
+            return
+        with pytest.raises(TypeError, match="made for another item"):
+            await writes(ws, "Herons.", found[0])
+        with pytest.raises(TypeError, match="made for another item"):
+            await writes(found[0], "Herons.")
+        folder = world.out / "items/a/services/writes/call-1"
+        await ws.copy("page.md", of=(await writes(folder, "Herons."))[0])
+        await ws.copy("page.md", "copy.md", of=found[0])
+
+    world.limits["at_once"] = 1
+    ran = await world.run(pipeline, {"a": {}, "b": {}})
+    assert [item.status for item in ran.values()] == ["done", "done"], ran["b"].reason
+    assert (ran["b"].files, MADE) == ({"copy.md": "Otters.", "page.md": "Otters.Herons."}, ["Otters.", "Herons."])
+
+
+async def test_a_service_never_writes_where_a_saved_call_expects_its_files(world):
+    writes, texts = Writes(), ["Otters.", "Herons."]
+
+    @step
+    async def pipeline(ws):
+        kept = [(await writes(ws, text))[0] for text in texts]
+        assert "Newts." in texts, "the first run stops here"
+        return [await each.read("page.md") for each in kept]
+
+    await world.run_one(pipeline)
+    shutil.rmtree(world.out / "items/item/services/writes/call-2")
+    texts[0] = "Newts."
+    item = await world.run_one(pipeline)
+    assert item.value == ["Newts.", "Herons."], item.reason
 
 
 async def test_a_saved_check_depends_on_the_service_that_it_used(world):

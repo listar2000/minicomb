@@ -126,9 +126,9 @@ async def test_a_link_in_what_a_run_delivers_becomes_the_file(world):
     item = await world.run_one(pipeline, {"style.css": "h1 {}", "fonts/one.ttf": "One"})
 
     assert item.status == "done", item.reason
-    results = world.out / "results" / "item"
-    assert [path.name for path in results.rglob("*")] == ["site", "style.css"], "a link to a folder is left out"
-    assert (results / "site/style.css").read_text() == "h1 {}"
+    output = world.out / "items/item/output"
+    assert [path.name for path in output.rglob("*")] == ["site", "style.css"], "a link to a folder is left out"
+    assert (output / "site/style.css").read_text() == "h1 {}"
 
 
 async def test_an_item_that_takes_too_long_fails(world):
@@ -313,7 +313,7 @@ async def test_a_record_tells_how_an_item_went(world):
 
     assert item.status == "rejected"
     assert item.problems and "review.md" in item.problems[0]
-    assert "results" not in folders
+    assert "output" not in folders
     assert read_files(folders["workspace"]) == {"draft.md": "The end"}
     assert [(call.name, call.outcome) for call in item.kept.calls.values()] == [
         ("writer.work", "done"),

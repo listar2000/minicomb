@@ -59,7 +59,7 @@ model = "{service.provider.name}:{service.model}"
 
     assert main(command) == 0, capsys.readouterr().out
     record = open_record(Path("june"))
-    assert "river" in Path("june/results/bonn/plan.md").read_text().lower()
+    assert "river" in Path("june/items/bonn/output/plan.md").read_text().lower()
     state = record.state()
     assert state.items["bonn"].ended["value"]["attempts"] >= 2
     assert state.tokens > 0

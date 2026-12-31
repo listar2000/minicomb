@@ -18,7 +18,7 @@ from minicomb.errors import FileProblem, MinicombError, SettingsError, Transient
 from minicomb.patterns import checked
 from minicomb.protocols import ExecResult, Sandbox, SandboxSpec
 from minicomb.waiting import in_thread, to_the_end
-from minicomb.workspace import Version, Workspace, kept_version
+from minicomb.workspace import KeptFolder, Version, Workspace
 
 STOP_LIMIT_S = 60
 
@@ -69,7 +69,7 @@ def version_of(files: Workspace | Version | Path) -> Version:
         raise MinicombError(f"{files} is not a folder on this computer")
     if isinstance(files, Workspace):
         return files.version
-    return kept_version(files) if isinstance(files, Path) else files
+    return Version(KeptFolder(files)) if isinstance(files, Path) else files
 
 
 async def exact_copy(files: Version, *patterns: str) -> Path:

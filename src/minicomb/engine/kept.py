@@ -119,6 +119,8 @@ class Kept:
     machines: dict[str, Machine] = field(default_factory=dict)
     """The sandboxes that nobody has stopped, as far as minicomb knows, by their ID."""
     save: Save | None = None
+    service_folders: set[str] = field(default_factory=set)
+    """Where services wrote, in the item's folder. No other call may write there, also when a folder is gone."""
     redone: int = 0
     """How often a run made again what had ended. No agent goes on in a session from before that."""
 
@@ -132,6 +134,8 @@ class Kept:
                 self.calls[data["folder"]] = SavedCall(**call)
             case "calls_gone":
                 self.calls = self.without(data["commits"])
+            case "service_files":
+                self.service_folders.add(data["folder"])
             case "machine_runs":
                 self.machines[data["id"]] = Machine(data["use"], data["options"])
             case "machine_stopped":

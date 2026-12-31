@@ -39,7 +39,7 @@ type EventKind = Literal[
     "checks_started",
     "checks_ended",  # passed: bool, problems: list[str], results: list, as `Report.as_json` gives them
     "service_started",  # agent: str, the agent that a service runs, or the service, model: str, or empty for that
-    "service_files",  # folder: str, in the record, where the service writes
+    "service_files",  # folder: str, in that of the item, where the service writes
     "service_told",  # text: str, how it goes, in place of the last one
     "service_ended",
     "retry_started",  # retry: int, retries: int, wait_s: float, error: str
@@ -90,7 +90,7 @@ class Plan:
     changed: list[str] = field(default_factory=list)
     """Those that ended before and stay as they are, although their folder has changed since then."""
     replaced: list[str] = field(default_factory=list)
-    """Those of `items` that were done, so their results are gone until they are done again."""
+    """Those of `items` that were done, so their output is gone until they are done again."""
 
 
 @dataclass(frozen=True)
@@ -172,8 +172,8 @@ class ItemState(Spent):
     """The saved calls it reused."""
     started_at: float | None = None
     ended_at: float | None = None
-    earlier_s: float = 0
-    """How long it ran in the earlier runs of the record."""
+    ran_before: tuple[tuple[float, float], ...] = ()
+    """When it began and ended each time that it ran before."""
     machines_lost: int = 0
     """How often it started again because its machine had ended, over all runs."""
     unsaved: str = ""
@@ -212,8 +212,9 @@ class ItemState(Spent):
         self.kept.apply(event.kind, event.step, data)
         match event.kind:
             case "item_started":
+                self.ran_before = self.ran(event.at)  # With the time until its machine was lost.
                 self.status = "running"
-                self.started_at = self.started_at or event.at
+                self.started_at = event.at
                 self.steps.clear()  # What went on before its machine was lost.
                 self._problems.clear()
                 self._forget()
@@ -304,9 +305,13 @@ class ItemState(Spent):
         for each in (self._replies, self._texts, self._retries, self._told, self._loops, self._checks, self._attempts):
             _drop(each, of)
 
+    def ran(self, now: float) -> tuple[tuple[float, float], ...]:
+        """When it began and ended each time that it ran. One that is running ends `now`."""
+        return (*self.ran_before, *([(self.started_at, self.ended_at or now)] if self.started_at else []))
+
     def seconds(self, now: float) -> float:
         """How long it has run, over all runs of the record, like its cost."""
-        return self.earlier_s + (self.ended_at or now) - (self.started_at or self.ended_at or now)
+        return sum(end - start for start, end in self.ran(now))
 
 
 def _set_last[K, V](entries: dict[K, V], key: K, value: V) -> None:
@@ -412,7 +417,7 @@ class RunState:
             old = self.items.get(id, ItemState(id))
             self.items[id] = ItemState(
                 id,
-                earlier_s=old.seconds(at),
+                ran_before=old.ran(at),
                 checks=old.checks,
                 attempts_used=old.attempts_used,
                 machines_lost=old.machines_lost,
