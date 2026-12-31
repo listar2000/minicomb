@@ -109,17 +109,25 @@ async def test_a_cost_that_the_service_did_not_say_is_an_estimate(world, monkeyp
 
 
 def test_an_estimate_follows_what_the_provider_asked_so_far():
-    prices, unsaid = Prices(), Usage(1_000_000, 100_000, is_sum=True)
-    small, large = Usage(10_000, 1_000), Usage(30_000, 3_000)
-    public, one = price_of(unsaid, KNOWN), price_of(small, KNOWN)
-    assert public and one
+    def asked(usage: Usage) -> Usage:
+        """Half of the public price, but four times that of cached tokens."""
+        new = replace(usage, input_tokens=usage.input_tokens - usage.cache_read_tokens, cache_read_tokens=0)
+        whole, part = price_of(usage, KNOWN), price_of(new, KNOWN)
+        assert whole and part
+        return replace(usage, cost_usd=part / 2 + 4 * (whole - part))
+
+    unsaid = Usage(1_000_000, 100_000, cache_read_tokens=700_000, is_sum=True)
+    public = price_of(unsaid, KNOWN)
+    assert public
+    prices = Prices()
     assert prices.settled(unsaid, KNOWN, "vercel") == replace(unsaid, cost_usd=public, is_estimate=True)
-    prices.settled(replace(small, cost_usd=2 * one), KNOWN, "vercel")
-    prices.settled(replace(large, cost_usd=10 * one), KNOWN, "vercel")
-    for other in ({"cache_read_tokens": 9_000}, {"is_estimate": True}):
-        said = replace(small, cost_usd=99.0, **other)
-        assert prices.settled(said, KNOWN, "vercel") is said
-    assert prices.settled(unsaid, KNOWN, "vercel").cost_usd == pytest.approx(3 * public)
+    prices.settled(asked(Usage(10_000, 1_000, cache_read_tokens=500)), KNOWN, "vercel")
+    assert (prices.settled(unsaid, KNOWN, "vercel").cost_usd or 0) < 0.8 * public, "a first request has a few of them"
+
+    prices = Prices()
+    for said in (Usage(10_000, 1_000), Usage(20_000, 500, cache_read_tokens=10_000), Usage(9_000, 1, 99.0, True)):
+        prices.settled(said if said.cost_usd else asked(said), KNOWN, "vercel")
+    assert prices.settled(unsaid, KNOWN, "vercel").cost_usd == pytest.approx(asked(unsaid).cost_usd)
     assert prices.settled(unsaid, KNOWN, "proxy").cost_usd == public, "another provider asks something else"
     other = "claude-opus-5-6"
     assert prices.settled(unsaid, other, "vercel").cost_usd == price_of(unsaid, other)

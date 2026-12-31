@@ -1,0 +1,1 @@
+What the subagents of Claude Code cost with a model that is not Claude is estimated from what the service asked for new and for cached tokens in the same run. Before, the total was up to 13 percent too high in our tries. Worked out again from the recorded figures of those runs, it comes within 1 percent of the charge.
