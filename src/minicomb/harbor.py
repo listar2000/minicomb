@@ -95,7 +95,7 @@ class Harbor(Service[dict[str, Any]]):
         return _runner_class()(**self.options, env=self.env)
 
     def check(self) -> None:
-        self._runner  # noqa: B018 - Harbor checks its options when it is made.
+        self._runner.check_place()
 
     async def check_agent(self, agent: AgentSettings, provider: ProviderSettings) -> None:
         await self._runner.check(agent, provider)

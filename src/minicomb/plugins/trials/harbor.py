@@ -10,6 +10,7 @@ import re
 import secrets
 import shutil
 import signal
+import subprocess
 import sys
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
@@ -55,6 +56,19 @@ _COMPOSE = "Harbor runs these trials with Docker Compose"
 _ANSWER_S = 30
 """How long Compose may take to answer before a run starts, when nothing else would end the wait."""
 
+_CHECK_PLACE = """
+import sys
+from harbor.environments.factory import EnvironmentFactory
+from harbor.models.job.config import JobConfig
+
+where = JobConfig.model_validate_json(sys.stdin.read()).environment
+try:
+    EnvironmentFactory.run_preflight(where.type, where.import_path, where.kwargs)
+except Exception as error:
+    sys.exit(str(error))
+"""
+"""It is a program of its own, because Harbor looks for keys in the variables of its process."""
+
 _UNBUILT = re.compile(r"ImageBuildError: Image build for (im-\w+) failed")
 """How Modal's error names an image that it could not build."""
 _LOG_END = "Terminating task due to error"
@@ -89,6 +103,26 @@ class HarborRunner:
         except ValidationError as error:
             wrong = (f"{'.'.join(map(str, each['loc']))}: {each['msg']}" for each in error.errors())
             raise SettingsError(f"Harbor does not accept these options: {'; '.join(wrong)}") from None
+
+    def check_place(self) -> None:
+        """Have Harbor check that it can use the place where the trials run. For Docker, `check` does it."""
+        if self._environment.type == "docker":
+            return
+        command = (sys.executable, "-P", "-c", _CHECK_PLACE)
+        given = json.dumps(self._job)
+        try:
+            asked = subprocess.run(
+                command, input=given, env=self._variables(), capture_output=True, text=True, timeout=_ANSWER_S
+            )
+        except subprocess.TimeoutExpired:
+            raise SettingsError(
+                f"Harbor did not say within {_ANSWER_S} seconds whether it can run trials there"
+            ) from None
+        if asked.returncode:
+            raise SettingsError(
+                f"Harbor cannot run trials there: {asked.stderr.strip()[-2000:]}\n"
+                "If a key is missing, name its variable in `pass_env`"
+            )
 
     async def check(self, solver: AgentSettings, provider: ProviderSettings) -> None:
         """Harbor itself checks the options of its agents."""
@@ -154,9 +188,45 @@ class HarborRunner:
         await in_thread(partial(shutil.rmtree, copy, ignore_errors=True))
         await in_thread(partial(shutil.copytree, task, copy, symlinks=True))
         try:
+            if named := await in_thread(partial(self._key_in, copy)):
+                return [Trial(None, out, named, _NOTHING)] * times
             return await self._run(solver, endpoint, key_name, times, out, goes_on, on_ended)
         finally:
             await in_thread(partial(shutil.rmtree, copy, ignore_errors=True))
+
+    def _variables(self) -> dict[str, str]:
+        """All that Harbor gets, without the key of the solver's provider."""
+        return {
+            **{name: value for name, value in os.environ.items() if name in _PASSED_ON},
+            **self._env,
+            # So that a solver's `package.module:Class` is found where minicomb finds its own plug-ins.
+            "PYTHONPATH": os.pathsep.join(map(os.path.abspath, sys.path)),
+            "HARBOR_TELEMETRY": "off",
+            # Harbor and LiteLLM would add the variables of a `.env` file that they find. Needs python-dotenv 1.2.
+            "PYTHON_DOTENV_DISABLED": "1",
+            # The other kind of traceback can show the values of local variables.
+            "TYPER_STANDARD_TRACEBACK": "1",
+        }
+
+    def _key_in(self, task: Path) -> str | None:
+        """Why Harbor may not have this task, if that would give it a key of the place where the trials run."""
+        place = (self._environment.type or "").partition("-")[0]  # `daytona-v2` has the keys of `daytona`.
+        keys = [name for name in self._env if name.startswith(f"{place.upper()}_")]
+        if place not in ("sail", "modal", "daytona") or not keys:
+            return None
+        try:
+            # Not the text of the file, because TOML can write a letter in other ways.
+            texts = {"task.toml": json.dumps(tomllib.loads((task / "task.toml").read_text()), default=str)}
+            for file in task.rglob("*compose*.y*ml"):
+                if file.is_file():  # Here Harbor too looks for names in the text, and passes on only those.
+                    texts[str(file.relative_to(task))] = file.read_text(errors="replace")
+        except (OSError, ValueError, RecursionError) as error:
+            return f"Nobody can tell whether this task names the key of the place where the trials run: {error}"
+        for name, text in texts.items():
+            for key in keys:
+                if re.search(rf"\$\{{?{key}(?![A-Za-z0-9_])", text):
+                    return f"{name} names {key}, the key of the place where the trials run. Leave it out."
+        return None
 
     async def _run(
         self,
@@ -170,12 +240,7 @@ class HarborRunner:
     ) -> Sequence[Trial]:
         # Without a key, Harbor would look for one in variables such as OPENAI_API_KEY and send it to this endpoint.
         key = (endpoint.key if endpoint else None) or "no-key-needed"
-        variables = {
-            **{name: value for name, value in os.environ.items() if name in _PASSED_ON},
-            **self._env,
-            # So that a solver's `package.module:Class` is found where minicomb finds its own plug-ins.
-            "PYTHONPATH": os.pathsep.join(map(os.path.abspath, sys.path)),
-        }
+        variables = self._variables()
         # Harbor keeps the trials that have ended, and runs only the others.
         command = ("job", "resume", "--job-path", str(out)) if goes_on else _RUN
         code = await _run_harbor(out, command, {**variables, key_name: key}, on_ended)
@@ -303,14 +368,7 @@ async def _run_harbor(
         process = await asyncio.create_subprocess_exec(
             *(sys.executable, "-P", "-m", "harbor.cli.main", *command),
             cwd=folder,
-            env={
-                **variables,
-                "HARBOR_TELEMETRY": "off",
-                # Harbor and LiteLLM would add the variables of a `.env` file that they find. Needs python-dotenv 1.2.
-                "PYTHON_DOTENV_DISABLED": "1",
-                # The other kind of traceback can show the values of local variables.
-                "TYPER_STANDARD_TRACEBACK": "1",
-            },
+            env=variables,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=output,
             stderr=output,
