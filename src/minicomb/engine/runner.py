@@ -161,6 +161,9 @@ def _has_to_run(item: ItemState, rejected: bool, redo: Collection[str]) -> bool:
     )
 
 
+_LOOK_S = 1
+"""How often to look whether someone asked to pause an item."""
+
 _ALIKE = 3
 """After so many items in a row that failed for the same reason, no more start. A service may answer nobody any more, or
 the pipeline has a bug, and each further item would cost time and money only to fail in the same way."""
@@ -239,12 +242,13 @@ async def resume(
 
     Raise `SettingsError` before anything starts when `redo` names something unknown, when other commands have all the
     items that are left, when the items have different keys, and as `run_pipeline` for the settings and for what the
-    pipeline needs. On cancellation, save the history of each item, stop every sandbox, and tell each service to stop.
+    pipeline needs. Cancellation pauses each item that runs, as `engine/pause.py` does with one: it saves its history,
+    stops its sandboxes, and tells each of its services to stop.
     """
     state, plan = await in_thread(_plan, out, item, rejected, redo)
-    done_since = [id for id in plan.items if seen and _progress(state, id) != _progress(seen, id)]
-    items = [id for id in plan.items if id in hows and id not in done_since]
-    plan = replace(plan, items=items, in_use=[*plan.in_use, *done_since])
+    # Those that did not have to run when `hows` were made from `seen` are of another command.
+    in_use = [id for id in plan.items if seen and id not in hows]
+    plan = replace(plan, items=[id for id in plan.items if id in hows], in_use=[*plan.in_use, *in_use])
     different = _different(hows[id] for id in plan.items)
     plugins = [_plugins_for(how.pipeline, how.settings) for how in different]
     whose = [[id for id in plan.items if hows[id] is how] for how in different]
@@ -253,7 +257,8 @@ async def resume(
     for id in plan.items:  # The pipeline may have changed.
         _check_input(hows[id].pipeline, await in_thread(Record(out).entry, id), secrets, f"{id}: ")
     await check_settings(plugins, may_start=True)
-    return await _go_on(out, state, plan, hows, plugins, on_event=on_event, rejected=rejected, redo=redo)
+    options: dict[str, Any] = {"seen": seen, "rejected": rejected, "redo": redo}
+    return await _go_on(out, state, plan, hows, plugins, on_event=on_event, **options)
 
 
 @dataclass(frozen=True)
@@ -279,10 +284,12 @@ async def _go_on(
     plugins: Sequence[Plugins],
     *,
     on_event: Callable[[Event], None] | None,
+    seen: RunState | None = None,
     rejected: bool = False,
     redo: Collection[str] = (),
 ) -> RunState:
-    """Run the items of the `plan`. `plugins` are those of each different one of their `hows`."""
+    """Run the items of the `plan`. `plugins` are those of each different one of their `hows`, and `seen` is as for
+    `resume`."""
     secrets = secrets_of(plugins)
     record = RecordWriter(out, secrets, state)
     made = {
@@ -297,7 +304,8 @@ async def _go_on(
     _check_saves(state, ways)
     run = Run(Settings(), Plugins(Settings()), record, on_event)  # For what belongs to no item that runs.
     try:
-        plan = await _queue(run, ways, plan, rejected, redo)
+        before = {id: _progress(seen or state, id) for id in plan.items}
+        plan = await _queue(run, ways, plan, before, rejected, redo)
         await _run_items(run, {id: ways[id] for id in plan.items})
     except ExceptionGroup as group:
         raise unwrapped(group) from group
@@ -307,33 +315,44 @@ async def _go_on(
 
 
 def _progress(state: RunState, id: str) -> tuple[object, ...]:
-    """Something that changes when another command queues, starts or ends an item."""
+    """Something that changes when another command queues, starts, pauses or ends an item."""
     item = state.items[id]
-    return item.queued_by, len(item.ran(0)), item.status
+    return item.queued_by, len(item.ran(0)), item.status, item.pauses
 
 
-async def _queue(run: Run, ways: Mapping[str, _Way], plan: Plan, rejected: bool, redo: Collection[str]) -> Plan:
+async def _queue(
+    run: Run,
+    ways: Mapping[str, _Way],
+    plan: Plan,
+    before: Mapping[str, object],
+    rejected: bool,
+    redo: Collection[str],
+) -> Plan:
     """Write into each item that this command is going to run it, and clear it for that. Return what is left of the
-    plan, because others may have taken some of the items since it was made. An item with a machine to stop stays
+    plan, because others may have taken some of the items since `_progress` gave what is in `before`. An item that was
+    paused since then stays so, and counts as one that this command left undone. An item with a machine to stop stays
     locked from here on, or another command could take it for that, and then nobody would run it."""
     record = run.record
-    before = {id: _progress(record.state, id) for id in plan.items}
     await in_thread(record.mend)
     queued = Plan(in_use=[*plan.in_use])
     for id in plan.items:
         item = record.item(id)
-        if not await in_thread(item.take) or _progress(record.state, id) != before[id]:
+        is_taken = await in_thread(item.take)
+        is_same = _progress(record.state, id) == before[id]
+        if not is_taken or not (is_same or record.state.items[id].status == "paused"):
             queued.in_use.append(id)
             item.close()
             continue
         if not queued.items:
             await in_thread(record.begin)
-        pipeline = ways[id].pipeline.name
-        # Before the event, so that a kill in between loses no `--set`. After one that comes later, `take` clears it.
-        await in_thread(item.ask, ways[id].asked)
-        about = record.state.items[id].input
-        run.publish("item_queued", id, by=record.id, pipeline=pipeline, input=about, rejected=rejected, redo=[*redo])
-        await in_thread(item.clear)
+        if is_same:
+            pipeline, about = ways[id].pipeline.name, record.state.items[id].input
+            # Before the event, so that a kill in between loses no `--set`. After a later one, `take` clears it.
+            await in_thread(item.ask, ways[id].asked)
+            run.publish(
+                "item_queued", id, by=record.id, pipeline=pipeline, input=about, rejected=rejected, redo=[*redo]
+            )
+            await in_thread(item.clear)
         queued.items.append(id)
         if not item.kept.machines:
             item.close()
@@ -352,11 +371,11 @@ async def _run_items(run: Run, ways: Mapping[str, _Way]) -> None:
 
     async def stop_left(id: str) -> None:
         item = record.item(id)
-        if id in ways:  # `_queue` has kept the lock.
-            return await stop_left_machines(ways[id].run, item)
         try:
-            if await in_thread(item.take):
-                await stop_left_machines(run, item)
+            for _ in range(20):
+                if id in ways or await in_thread(item.take):  # `_queue` has kept the lock of its own.
+                    return await stop_left_machines(ways[id].run if id in ways else run, item)
+                await asyncio.sleep(0.1)  # Someone may only be copying its output.
         finally:
             item.close()
 
@@ -372,13 +391,27 @@ async def _run_items(run: Run, ways: Mapping[str, _Way]) -> None:
             await asyncio.sleep(0.05)  # Another command only looks whether there is something to repair.
         return state.items[id].queued_by == record.id
 
+    async def pause_when_asked(id: str, task: asyncio.Task[None]) -> None:
+        while True:
+            await asyncio.sleep(_LOOK_S)
+            if record.item(id).is_to_pause() and state.items[id].status == "running":  # It may have just ended.
+                task.cancel()
+                return run.publish("item_stopping", id)
+
     async def run_one(id: str) -> None:
+        running = asyncio.current_task()
+        assert running
+        asking = asyncio.create_task(pause_when_asked(id, running))
         try:
-            taken = id in stopping or await take(id)
+            taken = await take(id)
             if taken is None:
                 return
+            if state.items[id].status == "paused":  # The record has it from whoever paused it.
+                return run.show(Event("item_stopped", time.time(), id, data={"how": "paused"}))
             if not taken:
                 return run.publish("item_left", id=id)
+            if record.item(id).is_to_pause():
+                return run.publish("item_stopped", id, how="paused")
             if state.no_more:  # Since it got its place.
                 return
             await run_item(ways[id].run, id, ways[id].pipeline)
@@ -389,8 +422,9 @@ async def _run_items(run: Run, ways: Mapping[str, _Way]) -> None:
             if alike and any(each in state.items and state.items[each].status == "waiting" for each in ways):
                 run.publish("no_more_items", error=item.reason)
         finally:
+            asking.cancel()
             if id in state.items and state.items[id].status == "running":
-                run.publish("item_stopped", id, how="stopped")
+                run.publish("item_stopped", id, how="paused")
             record.item(id).close()
             places.release()
 

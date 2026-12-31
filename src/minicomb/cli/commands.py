@@ -29,6 +29,7 @@ from minicomb.cli.output import (
     Phase,
     describe_item,
     describe_part,
+    describe_pause,
     describe_plan,
     describe_run,
     describe_runs,
@@ -47,6 +48,7 @@ from minicomb.engine.export import export
 from minicomb.engine.inputs import input_file, read_entries
 from minicomb.engine.names import RECORDS, find
 from minicomb.engine.parts import Parts
+from minicomb.engine.pause import pause
 from minicomb.engine.plugins import Plugins
 from minicomb.engine.preflight import machines_to_try
 from minicomb.engine.record import Command, Record
@@ -236,7 +238,7 @@ def _resume(
 
     NAME is that of the run or the item, or the beginning of it. Without one, it is the run that was started last.
 
-    It goes on with each item that was stopped or failed, and makes no finished call again. The pipeline and the
+    It goes on with each item that is waiting, paused or failed, and makes no finished call again. The pipeline and the
     settings are read again from where the run was started, so you can repair them before.
 
     \b
@@ -279,6 +281,48 @@ def _resume(
     _tell_of_trying(different)
     run = functools.partial(resume, record.path, hows, item, rejected=rejected, redo=redo, seen=state)
     return _work(run, lambda: record, item, events)
+
+
+@_cli.command("pause", epilog=_MORE)
+@_NAME
+@_RECORDS
+def _pause(name: str | None, records: Path) -> int:
+    """Pause a run or an item.
+
+    NAME is that of the run or the item, or the beginning of it. Without one, it is the run that was started last.
+
+    Each item that has not ended is saved, and its sandboxes stop. An agent may be paused in the middle of a reply. The
+    items go on when you resume them, as after a crash, and their time limit stands still until then.
+
+    \b
+    For example:
+      minicomb pause
+      minicomb pause happy-winter
+
+    The exit code is 0, 1 if something of this did not work, which a note says, and 2 if there is nothing to pause.
+    """
+    record, item = _find(records, name)
+    _load_keys_of(record, [item] if item else record.ids())
+    asked = False
+
+    def on_wait(count: int) -> None:
+        nonlocal asked
+        if not asked:
+            _say(f"Waiting for {count} item{'' if count == 1 else 's'} to stop. A last save can take two minutes.")
+        asked = True
+
+    lines, notes = describe_pause(record, _until_stopped(pause(record.path, item, on_wait)))
+    print_all(*lines)
+    for note in notes:
+        print_note(note)
+    return 1 if notes else 0
+
+
+def _load_keys_of(record: Record, ids: Iterable[str]) -> None:
+    """The keys of the sandbox providers of these items are where the run found them, or here."""
+    folders = [_settings_of(command).parent for id in ids if (command := record.command(id))]
+    for folder in dict.fromkeys([*folders, Path()]):
+        load_keys(folder)
 
 
 def _alike(commands: Mapping[str, Command], ids: Iterable[str]) -> Iterable[tuple[Command, list[str]]]:
@@ -622,9 +666,7 @@ def _export(name: str | None, to: Path, version: str | None, records: Path) -> i
     """
     record, item = _find(records, name)
     if item and version is not None:
-        if begun := record.command(item):  # The key of the sandbox provider is where the run found it.
-            load_keys(_settings_of(begun).parent)
-        load_keys(Path())
+        _load_keys_of(record, [item])
     done = _until_stopped(export(record, to, item, version))
     if item:
         what = f"The output of {item} is" if version is None else f"The files of {item} are"

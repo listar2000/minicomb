@@ -27,6 +27,7 @@ MARKS: dict[Status, tuple[str, str]] = {
     "failed": ("!", "red"),
     "running": ("▸", "cyan"),
     "waiting": ("·", "dim"),
+    "paused": ("‖", "blue"),
 }
 """The mark and the colour of each status. Its name is always there too, so nobody has to see the colour."""
 

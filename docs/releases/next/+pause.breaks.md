@@ -1,0 +1,1 @@
+**Ctrl-C and `kill` pause the items that are running.** So their status is `paused` and not `waiting`, also in [`show --json`](/docs/cli.md#as-json), and `item_stopped` in the events says `paused` and not `stopped`. The time that `item_timeout_s` allows [counts on](/docs/record.md#pausing) when such an item is resumed, or one that was cut off by a crash.

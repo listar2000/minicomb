@@ -68,7 +68,7 @@ async def test_every_page_can_be_had_as_json(world, show):
 
     run, item, attempt = show(), show("heron"), show("heron", "2")
     heron, owl = run["items"]
-    no_items = dict.fromkeys(["waiting", "running", "done", "rejected", "failed"], 0)
+    no_items = dict.fromkeys(["waiting", "running", "paused", "done", "rejected", "failed"], 0)
     assert (run["phase"], run["counts"]) == ("ended", {**no_items, "rejected": 1, "done": 1})
     assert (heron["status"], heron["reason"].partition(":")[0]) == (
         "rejected",
@@ -138,7 +138,7 @@ async def test_json_says_where_an_item_is(world, show, capsys, monkeypatch):
     await world.interrupt(pipeline, {"heron": {}}, agent="painter")
     stopped = show()
     (heron,) = stopped["items"]
-    assert (stopped["phase"], heron["status"]) == ("ended", "waiting")
+    assert (stopped["phase"], heron["status"]) == ("ended", "paused")
     at = {"step": "pipeline", "attempt": 1, "attempts": 1, "checking": False}
     assert heron["cut_off"] == at | {"agent": "painter"}
 

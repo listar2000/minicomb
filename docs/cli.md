@@ -19,7 +19,7 @@ A `note:` before the run points out what is probably a mistake, such as a model 
 
 **The record gets a copy of every file and folder** before the first item starts. From then on you can change or delete yours. The record grows by their size, and a run for which the disk is too small doesn't start. If a folder has your records in it, as with `minicomb run pipeline.py:check .`, the copy is without `records/runs/`. The folder of your records itself can't be an input. The copy is also without the `.env` files with your keys: the two that minicomb [reads](settings.md#what-overrides-what), beside your settings and in `~/.minicomb/`, and the one in the folder where you are. If such a file is a link, the file that it leads to is left out too, whatever its name. Any other `.env` in the folder is copied. In the copy and in prompts, keys are replaced as [everywhere in a record](record.md#record). A file whose name holds a key can't be kept, so then nothing starts either.
 
-**Ctrl-C is safe.** It stops the sandboxes and keeps the record, as `kill` and closing the terminal do. To let a run outlive its terminal, start it with `nohup`. If your own code hangs, press Ctrl-C again after a second.
+**Ctrl-C is safe.** It [pauses](record.md#pausing) the items that are running, as `kill` and closing the terminal do. To let a run outlive its terminal, start it with `nohup`. If your own code hangs, press Ctrl-C again after a second.
 
 A run starts no more items when three in a row [fail for the same reason](providers/README.md#when-a-provider-stops-answering).
 
@@ -66,14 +66,14 @@ A prompt that begins like an option, such as `--dry`, goes into an input file to
 Each run and each item gets a name of three words, such as `brave-silver-otter`, drawn at random. A name means one thing in a folder of records, so a command needs nothing else to find a run or an item.
 
 - **The beginning is enough** if only one name has it: `minicomb show happy-winter`. If several do, the command names them and does nothing. In a script, write the whole name, because a later run may get one that begins in the same way.
-- **Without a name,** `resume`, `show` and `export` take the run that was started last, and name it.
+- **Without a name,** `resume`, `pause`, `show` and `export` take the run that was started last, and name it.
 - **The records are in `records/`** in the folder where you are. `--records FOLDER` names another one, for each command.
 
 `minicomb show --all` lists all runs. `minicomb show` lists the items of the last one, each with what it started from: the name of its file or folder, and the beginning of its prompt. `minicomb show --json` also has those that a page with more than 20 of them only counts.
 
 ## `minicomb resume [NAME]`
 
-Goes on with a run, or with one item. The record has the inputs and the command, and the pipeline and the settings are read again from where they were. It takes each item that was stopped or cut off, or that `failed`, and says first how many these are. What it can reuse depends on [what each call uses](record.md#resuming).
+Goes on with a run, or with one item. The record has the inputs and the command, and the pipeline and the settings are read again from where they were. It takes each item that is waiting or paused, that was cut off, or that `failed`, and says first how many these are. What it can reuse depends on [what each call uses](record.md#resuming).
 
 | Option | What it does |
 | --- | --- |
@@ -89,6 +89,14 @@ Goes on with a run, or with one item. The record has the inputs and the command,
 **[Several commands](record.md#several-commands-at-the-same-time) can work in one record.** Each leaves alone what another one works on, and says so. If that is all that is left, it starts nothing, and the exit code is 2.
 
 The exit code is 0 when every item that it went on with is done, also if there was none. It is 1 when one is not or you stopped it, and 2 for a mistake. So 0 doesn't say that every item of the run is done: a rejected one stays rejected without `--rejected`, or a `--redo` of a step that it called.
+
+## `minicomb pause [NAME]`
+
+[Pauses](record.md#pausing) a run, or one item: each item that has not ended is saved, and its sandboxes stop. It works from another terminal, whichever command is running the items. `minicomb resume` goes on with them.
+
+The command waits until that has happened, which takes up to two minutes for a last save, or longer if something hangs. After five minutes, or when you press Ctrl-C, it stops waiting and says which items are not paused yet. The commands that run them have been asked and still do it, unless they die before. Ctrl-C can take up to two minutes if the sandboxes that a killed command left do not stop.
+
+The exit code is 0, 1 if something of this did not work, and 2 for a mistake, or if there is nothing to pause. With 1, a `note:` says what: a last save failed, a command died before its last save, a sandbox may still run, another command has gone on with an item meanwhile, or an item is not paused yet.
 
 ## `minicomb show [NAME [ATTEMPT]]`
 

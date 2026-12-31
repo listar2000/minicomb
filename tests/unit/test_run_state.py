@@ -127,7 +127,7 @@ def test_an_item_that_was_cut_off_knows_where_it_was():
             event("step_ended", "a", "pipe/draft", outcome="failed"),
             event("step_ended", "a", "pipe", outcome="failed"),
             event("item_ended", "b", status="done", reason=None),
-            Event("item_stopped", 60, "a", data={"how": "stopped"}),
+            Event("item_stopped", 60, "a", data={"how": "paused"}),
         ]
     )
     assert state.items["a"].cut_off == Place("pipe/draft", "writer", 2, 3), "before its steps ended"
@@ -202,7 +202,7 @@ def test_a_failed_save_is_told_until_there_is_another_one_or_another_machine():
     failed = event("save_failed", "a", error="refused")
     save = {"save": "s", "settings": "", "use": "some", "options": {}, "until": 1.0, "seconds": 1.0}
     assert fold([*started("a"), failed]).items["a"].unsaved == "refused"
-    stopped = event("item_stopped", "a", how="stopped")
+    stopped = event("item_stopped", "a", how="paused")
     assert fold([*started("a"), failed, stopped]).items["a"].unsaved == "refused"
     assert not fold([*started("a"), failed, event("machine_saved", "a", **save)]).items["a"].unsaved
     assert not fold([*started("a"), failed, event("item_started", "a")]).items["a"].unsaved
@@ -230,7 +230,7 @@ def test_the_time_of_a_run_counts_while_any_of_its_items_ran():
             *queued("a", "b", at=5),
             at("item_started", 10, "a"),
             at("item_started", 12, "b"),
-            at("item_stopped", 15, "a", how="stopped"),
+            at("item_stopped", 15, "a", how="paused"),
             at("item_ended", 18, "b", status="rejected", reason="too shy"),
             *queued("a", at=100),
             at("item_started", 102, "a"),
@@ -239,3 +239,19 @@ def test_the_time_of_a_run_counts_while_any_of_its_items_ran():
     assert state.seconds(104) == 8 + 2
     assert (state.items["a"].seconds(104), state.items["b"].seconds(104)) == (5 + 2, 6)
     assert state.started_at == 10
+
+
+def test_the_time_limit_counts_only_while_the_pipeline_works():
+    def used_s(*events: tuple[float, str, dict[str, Any]]) -> float:
+        began = Event("item_started", 10, "a"), Event("step_started", 10, "a", "pipe")
+        after = [Event(kind, at, "a", "pipe", data) for at, kind, data in events]  # ty: ignore[invalid-argument-type]
+        return fold([*queued("a"), *began, *after]).items["a"].used_s
+
+    paused, died = {"how": "paused"}, {"how": "died"}
+    assert used_s((15, "item_stopping", {}), (60, "item_stopped", paused)) == 5, "without its last save"
+    assert used_s((15, "step_ended", {"outcome": "done"}), (60, "item_stopped", died)) == 5, "its files came home"
+    assert used_s((15, "machine_lost", {"error": "gone"}), (20, "item_started", {}), (60, "item_stopped", died)) == 50
+    assert (
+        used_s((15, "item_ended", {"status": "failed", "reason": "late"}), (60, "item_queued", queued("a")[0].data))
+        == 0
+    )

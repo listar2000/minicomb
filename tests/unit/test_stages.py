@@ -221,7 +221,7 @@ async def test_a_run_that_goes_on_in_a_later_round_does_not_count_the_earlier_on
     writer, judge, critic, editor = ("", "writer"), ("", "judge"), ("review", "critic"), ("review", "editor")
 
     await world.interrupt(pipeline, {"heron": {}}, agent="writer", reply=3)
-    assert read(world)[1][writer].items == {"heron": "waiting"}
+    assert read(world)[1][writer].items == {"heron": "paused"}
     await world.run(pipeline, {"heron": {}})
     assert [stage.items for stage in seen[-1].values()] == [{"heron": "running"}, {}, {}, {}], "it comes there again"
     is_fixed = True

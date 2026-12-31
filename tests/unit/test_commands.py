@@ -78,8 +78,8 @@ def test_ctrl_c_does_not_cut_the_clean_up_short_however_often_it_is_pressed(caps
     assert Path("stopped").exists()
     output = capsys.readouterr().out
     [item] = last_run().state().items.values()
-    assert re.search(rf"Waiting  1\n  {item.id} +0:00 +stopped\n", output), output
-    assert item.status == "waiting"
+    assert re.search(rf"Paused  1\n  {item.id} +0:00 +stopped\n", output), output
+    assert item.status == "paused"
 
 
 def test_a_later_ctrl_c_ends_a_run_whose_pipeline_blocks_the_event_loop():
@@ -92,7 +92,7 @@ def test_a_later_ctrl_c_ends_a_run_whose_pipeline_blocks_the_event_loop():
 
     assert run.returncode == 1
     assert "Traceback" not in output
-    assert last_run().events()[-1].data == {"how": "stopped"}
+    assert last_run().events()[-1].data == {"how": "paused"}
 
 
 @pytest.mark.parametrize("options", [[], ["--dry"]])
@@ -164,7 +164,7 @@ async def slow(ws):
     assert run.wait(timeout=10) == 1, "and not 120, as when Python cannot write what is left"
     record = last_run()
     assert not record.live
-    assert next(iter(record.state().items.values())).status == "waiting"
+    assert next(iter(record.state().items.values())).status == "paused"
 
 
 def test_the_page_tells_that_a_run_died(capsys):
@@ -178,7 +178,7 @@ def test_the_page_tells_that_a_run_died(capsys):
     assert main(["show", "--follow"]) == 1
     shown = capsys.readouterr().out
     assert "died" in shown
-    told = f"These sandboxes may still run: box-1 of {name}, at docker. `minicomb resume {last_run().path.name}` stops"
+    told = f"These sandboxes may still run: box-1 of {name}, at docker. `minicomb pause {name}` stops them."
     assert told in " ".join(shown.split()), "and not whichever run is the last"
     assert main(["show", name]) == 0
     assert "waiting" in capsys.readouterr().out, "nothing is running any more"
