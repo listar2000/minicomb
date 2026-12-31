@@ -1,10 +1,10 @@
 """What code can decide about a task, and how its parts are put together."""
 
-import json
 from difflib import unified_diff
 from pathlib import Path
 
 from minicomb import Reject, Workspace, check, open_sandbox, verify
+from minicomb.components import pack
 from minicomb.harbor import oracle_passes, solve, valid
 
 HERE = Path(__file__).parent
@@ -79,21 +79,19 @@ async def make_environment(ws: Workspace) -> None:
 
 async def make_task(ws: Workspace) -> None:
     """Write the Harbor task in `task/` from what the agents made."""
-    await ws.remove("task/")
-    await make_environment(ws)
-    statement = (await ws.read("instruction.md")).rstrip() + "\n"
-    await ws.write("task/instruction.md", statement + (HERE / "template/note.md").read_text())
-    await ws.copy("tests", "task/tests")
-    await ws.copy(HERE / "template/test.sh", "task/tests/test.sh")
-    await ws.copy(HERE / "template/solve.sh", "task/solution/solve.sh")
-    for name in await reference(ws):
-        await ws.copy(f"original/{name}", f"task/solution/files/{name}")
     source = await ws.json("source.json")
-    about = {key: source[key] for key in ("repository", "commit", "licence")}
-    about["feature"] = (await ws.json("feature.json"))["title"]
-    lines = [f"{key} = {json.dumps(value)}" for key, value in about.items()]
-    settings = (HERE / "template/task.toml").read_text()
-    await ws.write("task/task.toml", "\n".join([settings, "[metadata]", *lines, ""]))
+    fill = {key: source[key] for key in ("repository", "commit", "licence")}
+    fill["feature"] = (await ws.json("feature.json"))["title"]
+    fill["statement"] = (await ws.read("instruction.md")).rstrip()
+    files = {f"solution/files/{name}": f"original/{name}" for name in await reference(ws)}
+    await pack(
+        ws,
+        HERE / "template/task",
+        "task",
+        fill=fill,
+        files={"tests": "tests", "tests/test.sh": HERE / "template/test.sh", **files},
+    )
+    await make_environment(ws)
 
 
 # Checks
