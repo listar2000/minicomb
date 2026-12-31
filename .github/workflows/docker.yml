@@ -89,7 +89,7 @@ jobs:
         env:
           VERSION: ${{ matrix.docker }}
       - run: >
-          uv run pytest -n 4 --durations 10 -k docker -m "not alone"
+          uv run pytest -n 4 --durations 10 -k "docker and not (modal or sail)" -m "not alone"
           --part ${{ github.event_name == 'pull_request' && matrix.part || matrix.of-all }}
           tests/live/test_history.py tests/live/test_fetch.py tests/live/test_docker.py tests/live/test_sandbox.py
 
