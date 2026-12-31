@@ -1,6 +1,8 @@
 """Make a business request, a messy database and the right query from a blueprint, and turn them into a Harbor task."""
 
+import hashlib
 import json
+import re
 import tomllib
 from pathlib import Path
 
@@ -29,7 +31,7 @@ investigator, reviser = Agent("investigator"), Agent("reviser")
 ask = prompts(HERE / "prompts")
 
 
-@step(input="./", writes=["task/", "record.json"])
+@step(input="blueprint.json", writes=["task-*/", "record.json"])
 async def make_task(ws, tries=4, rounds=1) -> dict:
     if rounds < 1:
         raise SettingsError("Set pipeline.rounds to at least 1 to try the task")
@@ -57,8 +59,10 @@ async def make_task(ws, tries=4, rounds=1) -> dict:
         asked = await end.task.read("request.txt")
         scores = await end.task.json("scores.json")
 
+    blueprint = await ws.json("blueprint.json")
+    await ws.copy("task", await folder_name(ws, blueprint["topic"]))
     record = {
-        "blueprint": await ws.json("blueprint.json"),
+        "blueprint": blueprint,
         "request": asked,
         "scores": scores,
         "solver": {"passed": trials.passes, "of": trials.valid},
@@ -67,6 +71,13 @@ async def make_task(ws, tries=4, rounds=1) -> dict:
         record["rounds"] = history(end)
     await ws.write_json("record.json", record)
     return {"request": asked, "solver": f"{trials.passes} of {trials.valid}"}
+
+
+async def folder_name(ws, title: str) -> str:
+    """The name of the finished task in `task/`. Its end comes from the files, so equal titles do not clash."""
+    words = re.findall(r"[a-z0-9]+", title.lower())
+    files = json.dumps(await ws.at("task").hashes(), sort_keys=True)
+    return "-".join(["task", *words])[:50].rstrip("-") + "-" + hashlib.sha256(files.encode()).hexdigest()[:8]
 
 
 async def revise(ws, reminder, now):

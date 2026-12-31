@@ -1,0 +1,1 @@
+**Each [example](/examples/README.md) has an `inputs.json`,** and starts with `minicomb run pipeline.py:<name> -i inputs.json`. An input is a file such as `items/csvq.json`, and only `office-work` takes folders. Each finished task is in a folder such as `task-<name>-<id>/`, and different tasks have different names. We have not run them with real models in this form.

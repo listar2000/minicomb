@@ -21,7 +21,7 @@ There is no judge: code decides all. Change a model in [`minicomb.toml`](minicom
 
 ## What else you can change
 
-- **Inputs.** An input is one `scenario.json` with a name and a description of the app, and two are here. One paragraph is enough. [The data set](https://huggingface.co/datasets/Snowflake/AgentWorldModel-1K) of the source has a thousand.
+- **Inputs.** An input is a file such as [`items/contracts.json`](items/contracts.json), with a name and a description of the app. One paragraph is enough. Two are here, listed in [`inputs.json`](inputs.json). [The data set](https://huggingface.co/datasets/Snowflake/AgentWorldModel-1K) of the source has a thousand.
 - **Tasks for each app.** `--set pipeline.requests=5`.
 - **Tries of the solver.** `--set pipeline.trials=4`.
 - **The size of the machine.** All agents of an app share one, with `cpus = 8` and `memory_mb = 4096`. In a run with 4 processors all of them were busy, and with either number the memory in use peaked at 1.4 GB. With `--set pipeline.at_once=10`, ten tasks at once instead of five, it was 2.8 GB. Sail counts the processors of all apps that run at once against your plan, so take fewer to run many apps side by side.
@@ -33,11 +33,12 @@ You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and o
 
 ```sh
 export AI_GATEWAY_API_KEY=... SAIL_API_KEY=...
-minicomb run pipeline.py:build_app items/*/
+minicomb run pipeline.py:build_app -i inputs.json
 minicomb show
+minicomb export --to tasks/
 ```
 
-The finished tasks are in `records/runs/<run>/<item>/output/tasks/`. With the default models, one app with ten tasks took 23 to 34 minutes and $3 to $3.60.
+Each finished task is then a folder such as `tasks/contracts/task-03-<name>-<id>/`, and `report.json` beside them says how the solver did. With the default models, one app with ten tasks took 23 to 34 minutes and $3 to $3.60.
 
 ## Source
 

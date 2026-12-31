@@ -1,0 +1,4 @@
+{"items": [
+  {"file": "items/contracts.json", "output": "contracts"},
+  {"file": "items/insurance-claims.json", "output": "insurance-claims"}
+]}

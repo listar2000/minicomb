@@ -21,7 +21,7 @@ Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set a
 
 ## What else you can change
 
-- **Inputs.** An input is one `seed.json` with a question and links to start from, and one is here. Copy `seeds/leader-lease/` under another name and change it. A good question asks how something fails, and has at least one link where that is discussed.
+- **Inputs.** An input is a file with a question and links to start from. One is here, listed in [`inputs.json`](inputs.json). Copy [`seeds/leader-lease.json`](seeds/leader-lease.json) under another name, change it, and add it to the list. A good question asks how something fails, and has at least one link where that is discussed.
 - **The emulator.** [`emulator.json`](emulator.json) lists what works in Floci 2.2.0. Change it for a newer version, or for another emulator.
 - **The judge's bar.** The criteria and the points are in [`pipeline.py`](pipeline.py).
 - **Where it runs.** On Modal by default. With `--set sandbox.default.use=docker`, it runs on your machine and needs no Modal account.
@@ -32,11 +32,12 @@ You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and a
 
 ```sh
 export AI_GATEWAY_API_KEY=... MODAL_TOKEN_ID=... MODAL_TOKEN_SECRET=...
-minicomb run pipeline.py:find_task seeds/*/
+minicomb run pipeline.py:find_task -i inputs.json
 minicomb show
+minicomb export --to ideas/
 ```
 
-The result is in `records/runs/<run>/<item>/output/`. Start with its `README.md`. Our last runs took 5 to 6 minutes and less than $0.10.
+The idea is then in `ideas/leader-lease/`. Start with its `README.md`. Our last runs took 5 to 6 minutes and less than $0.10.
 
 ## Source
 

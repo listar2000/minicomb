@@ -4,6 +4,8 @@ The stages, prompts and numbers are those of the data generator behind Chroma's 
 where we differ.
 """
 
+import hashlib
+import json
 import random
 from asyncio import gather
 
@@ -38,7 +40,7 @@ explorer, bridger, collector = Agent("explorer"), Agent("bridger"), Agent("colle
 verifier, solver = LLM("verifier"), Agent("solver")
 
 
-@step(input="./", writes=["task/", "research.json"])
+@step(input="company.json", writes=["task-*/", "research.json"])
 async def research(ws, extensions: int = 1, trials: int = 4) -> dict:
     """One item is one company. Each extension leads on to another company, as one more hop."""
     if extensions < 1:
@@ -62,6 +64,9 @@ async def research(ws, extensions: int = 1, trials: int = 4) -> dict:
     tried = await solve(ws.at("task"), solver, times=trials, replacements=2)
     rewards = [await tried.logs.json(name) for name in await tried.logs.files("*/verifier/reward.json")]
     measured = {name: round(sum(each[name] for each in rewards) / len(rewards), 2) for name in rewards[0]}
+    # A solver may see the name of its task, so this one says nothing about the companies.
+    files = json.dumps(await ws.at("task").hashes(), sort_keys=True)
+    await ws.copy("task", f"task-filings-{hashlib.sha256(files.encode()).hexdigest()[:8]}")
     await ws.write_json("research.json", found | {"attempts": attempts, "solver": measured})
     return {
         "companies": tickers,
