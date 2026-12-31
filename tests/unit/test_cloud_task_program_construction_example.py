@@ -2,9 +2,11 @@
 
 import sys
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 
+from minicomb.harbor import Trial, Trials
 from tests.support.world import write_files
 
 PLAN = {"profile": "native-elf-floci", "build_mode": "source", "engines": []}
@@ -22,6 +24,29 @@ def test_a_program_in_several_parts_is_refused(example, tmp_path):
     problems = [*program_problems(tmp_path / "built", PLAN, {})]
     assert len(problems) == 2 and "helper: " in problems[0] and "link: " in problems[1]
     assert [*program_problems(tmp_path / "nothing", PLAN, {})] == ["native-elf-floci requires an ELF program"]
+
+
+@pytest.mark.parametrize("reward", [1.0, 0.0])
+async def test_the_probe_keeps_the_trial_logs_and_shows_what_failed(example, world, monkeypatch, reward):
+    reference = sys.modules["reference"]
+    log = "Connected" if reward else "Connection refused"
+    kept = "preparation-runs/1/probe"
+
+    async def use(ws):
+        logs = ws.fork()
+        await logs.write("trial-1/verifier/probe.log", log)
+        trials = Trials((Trial(reward, Path("trial-1")),), logs.version)
+        monkeypatch.setattr(reference, "solve", AsyncMock(return_value=trials))
+
+        problems = await reference._probe(ws, [], kept)
+        assert await ws.read(f"{kept}/verifier/probe.log") == log
+        if reward:
+            assert problems == []
+        else:
+            [problem] = problems
+            assert log in problem
+
+    await world.in_step(use, {"reference/program": "program", "preparation/probe.sh": "exit 0"})
 
 
 @pytest.mark.parametrize(
