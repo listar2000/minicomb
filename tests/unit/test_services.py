@@ -401,7 +401,16 @@ async def test_a_call_with_what_a_service_made_for_another_item_is_refused_befor
     world.limits["at_once"] = 1
     ran = await world.run(pipeline, {"a": {}, "b": {}})
     assert [item.status for item in ran.values()] == ["done", "done"], ran["b"].reason
-    assert (ran["b"].files, MADE) == ({"copy.md": "Otters.", "page.md": "Otters.Herons."}, ["Otters.", "Herons."])
+    assert ran["b"].files == {"copy.md": "Otters.", "page.md": "Otters.Herons."}
+
+    world.out = world.out.rename(world.out.with_name("moved"))
+
+    @step
+    async def pipeline(ws):
+        await writes(ws, "Newts.", found[0])
+
+    assert "made for another item" in (await world.run(pipeline, {"c": {}}))["c"].reason
+    assert MADE == ["Otters.", "Herons."]
 
 
 async def test_a_service_never_writes_where_a_saved_call_expects_its_files(world):

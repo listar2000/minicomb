@@ -120,7 +120,7 @@ class _Place:
     """After so many bytes."""
     lines: int = 0
     unfinished: Event | None = None
-    """What happened last, if the item was started and has no end yet."""
+    """The latest event since the item was started, if it has no end yet."""
     died: Event | None = None
     """The end that was added because its process had died, until it is in the file."""
 
@@ -136,7 +136,7 @@ class _Place:
             if event.kind in ("item_started", "item_ended", "item_stopped"):
                 self.unfinished = event if event.kind == "item_started" else None
             elif self.unfinished:
-                self.unfinished = event
+                self.unfinished = max(self.unfinished, event, key=lambda each: each.at)  # A clock can be set back.
             if event != self.died:
                 events.append(event)
             self.died = None
@@ -384,10 +384,6 @@ class ItemWriter:
         """Where in the item's folder another one is, or None if it is not there."""
         path, own = folder.resolve(), self._folder.resolve()
         return path.relative_to(own).as_posix() if path.is_relative_to(own) else None
-
-    def is_of_another(self, folder: Path) -> bool:
-        """Whether a folder belongs to another item of the record."""
-        return folder.resolve().is_relative_to(self._folder.parent.resolve()) and self.path_of(folder) is None
 
     def folder_at(self, path: str) -> Path:
         """The folder for what `path_of` gave. Raise `LookupError` when it is gone or cannot be read."""

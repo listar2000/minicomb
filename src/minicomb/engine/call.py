@@ -327,7 +327,7 @@ class Call:
         given, contents = dict(arguments), {}
         for version in versions_in(given):
             source = version.source
-            if isinstance(source, KeptFolder) and source.by_service and self.item.is_of_another(source.path):
+            if isinstance(source, KeptFolder) and source.by_service and self.item.path_of(source.path) is None:
                 told = "was made for another item; copy what you need of it into the workspace first, with `ws.copy`"
                 raise TypeError(f"{source.path} {told}")
             contents[id(version)] = await digest(version, None)

@@ -131,15 +131,18 @@ def test_whoever_follows_several_items_gets_each_event_once_and_those_of_an_item
     assert new() == []
 
 
-async def test_an_item_whose_process_died_ends_once_and_with_what_happened_last_in_it(world):
+@pytest.mark.parametrize("clock", [0, -100])
+async def test_an_item_whose_process_died_ends_once_and_with_what_happened_last_in_it(world, clock):
     await world.run_one(pipeline)
     path = world.out / "items/item/events.jsonl"
-    *lines, last = path.read_text().splitlines()[:4]
-    path.write_text("\n".join([*lines, last, '{"kind": "te']))
+    *lines, last = map(json.loads, path.read_text().splitlines()[:4])
+    latest = last["at"] if clock == 0 else lines[-1]["at"]  # So it never ends before something in it began.
+    last["at"] += clock
+    path.write_text("\n".join([*map(json.dumps, [*lines, last]), '{"kind": "te']))
     reader = open_record(world.out).follow()
 
     died = reader.look()[-1]
-    assert (died.kind, died.data, died.at) == ("item_stopped", {"how": "died"}, json.loads(last)["at"])
+    assert (died.kind, died.data, died.at) == ("item_stopped", {"how": "died"}, latest)
     assert reader.look() == []
 
     await world.run_one(pipeline)
