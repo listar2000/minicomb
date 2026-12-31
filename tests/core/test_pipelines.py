@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from minicomb import Agent, Reject, check, open_sandbox, step, verify
-from tests.support.world import on_fakes, read_files
+from tests.support.world import read_files
 
 
 async def test_labels_in_each_language_are_checked_and_the_good_part_of_a_rejection_is_kept(world):
@@ -52,7 +52,6 @@ async def test_labels_in_each_language_are_checked_and_the_good_part_of_a_reject
     assert all("fr: label.md has no title" in message for message in again)
 
 
-@on_fakes
 async def test_a_check_renders_pages_in_a_sandbox_and_keeps_them_for_the_pipeline(world):
     @check(writes=["logs/", "site/"])
     async def renders(ws):

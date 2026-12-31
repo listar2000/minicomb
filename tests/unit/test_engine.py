@@ -509,14 +509,14 @@ async def test_a_damaged_file_of_the_record_is_named(world):
 
 
 async def test_a_full_disk_is_no_reason_to_delete_the_history(world, monkeypatch):
-    def history_for(provider):
+    def is_full(**_):
         raise OSError(errno.ENOSPC, "No space left on device")
 
     @step
     async def pipeline(ws):
         pass
 
-    monkeypatch.setattr("minicomb.engine.item.history_for", history_for)
+    monkeypatch.setattr("minicomb.engine.item.History", is_full)
     item = await world.run_one(pipeline)
     assert "No space left on device" in item.reason
     assert "damaged" not in item.reason

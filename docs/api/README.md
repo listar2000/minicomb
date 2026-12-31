@@ -121,7 +121,6 @@ Every public call of minicomb, with what it takes, what it costs and when it rai
 | [`Sandbox.upload(source, target)`](plugins.md#sandboxupload) | Make the sandbox folder `target` equal the local folder `source`, removing files `source` lacks. |
 | [`Sandbox.download(source, target)`](plugins.md#sandboxdownload) | Make the local folder `target` equal the sandbox folder `source`. |
 | [`Sandbox.save(folder, keep_s)`](plugins.md#sandboxsave) | Keep a copy of a folder at the provider for this long, and return what `SandboxSpec.saved` takes. |
-| [`Sandbox.restart()`](plugins.md#sandboxrestart) | End everything that runs in the sandbox, and keep its files. |
 | [`Sandbox.stop()`](plugins.md#sandboxstop) | Remove the sandbox. |
 | [`SandboxProvider`](plugins.md#class-sandboxprovider) | A platform that creates sandboxes, such as Docker or Modal. |
 | [`SandboxProvider.create(spec)`](plugins.md#sandboxprovidercreate) | Start a sandbox. |

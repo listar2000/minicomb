@@ -181,7 +181,9 @@ def _run(
         for doubt in _doubts(how):
             print_note(doubt)
         if machines_to_try(Plugins(how.settings)):
-            print_all("The run itself first tries a container here, before anything is paid.", stderr=True)
+            print_all(
+                "The run itself tries a container on this computer first, before it pays for anything.", stderr=True
+            )
         print_json(secrets.clean(input_file(items)))
         return 0
     assert out
@@ -593,6 +595,7 @@ def _fetch(record: Path, item: str, version: str, to: Path) -> int:
     The exit code is 0, or 2 if there is no such version or its files are gone.
     """
     opened, id = _open("fetch", record, item), _id(item)
+    opened.item(id)  # Raises an error for an unknown one.
     if begun := opened.command(id):  # The key of the sandbox provider is where the run found it.
         load_keys(_settings_of(begun).parent)
     load_keys(Path())

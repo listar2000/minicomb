@@ -33,8 +33,6 @@ async def check_settings(plugins: Plugins, *, may_start: bool) -> None:
         _check_provider(name, plugins)
     for agent in settings.agents.values():
         if agent.model:
-            if agent.privileged and not agent.service and not plugins.get("sandbox", DEFAULT).mounts:
-                raise SettingsError(f"agent.{agent.name}: `privileged` works only where all agents share one sandbox")
             await _check_agent(agent, plugins)
     if may_start and (machines := machines_to_try(plugins)):
         await try_machine(machines, plugins.spec_for_agents())
@@ -90,7 +88,7 @@ async def check_agent(agent: AgentSettings, provider: ProviderSettings, plugins:
 def _check_provider(name: str, plugins: Plugins) -> None:
     """Raise `SettingsError` when a sandbox provider of someone's own lacks something that every one needs."""
     provider = plugins.get("sandbox", name)
-    if absent := [each for each in ("mounts", "saves", "create", "stop", "forget") if not hasattr(provider, each)]:
+    if absent := [each for each in ("create", "stop", "forget") if not hasattr(provider, each)]:
         use = plugins.settings.sandbox(name).use
         raise SettingsError(
             f"sandbox.{name}: {use} has no `{absent[0]}`; docs/sandboxes/custom.md says what a provider needs"

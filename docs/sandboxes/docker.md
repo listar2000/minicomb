@@ -26,10 +26,10 @@ An item's files and the sessions of its agents are in a Docker volume called `mi
 Minicomb removes a volume when its last save is 30 days old. A later run does that, whatever it works on, and leaves volumes alone that minicomb did not make. To remove all of them at once, while nothing runs, also the new ones and those of everybody else who uses this Docker:
 
 ```sh
-docker volume ls --quiet --filter label=minicomb.save --filter 'name=^minicomb-' | xargs docker volume rm
+docker volume ls --quiet --filter label=minicomb.save --filter 'name=^minicomb-[0-9a-f]{32}$' | xargs docker volume rm
 ```
 
-`docker volume prune --all` deletes them too, and `docker system prune` does not. An item whose volume is gone makes its calls again and pays for them again, and so does one that goes on with another Docker, such as on another computer. If you bring a volume back from a backup, give it its label `minicomb.save` again, or minicomb refuses it.
+`docker volume prune --all` deletes them too, and `docker system prune` does not. An item whose volume is gone makes its calls again and pays for them again, and so does one that goes on with another Docker, such as on another computer. If you bring a volume back from a backup, make it with its old name and the label `minicomb.save=SECONDS`, the time when it was first made, in seconds since 1970. Without them, minicomb refuses it.
 
 ## What the container may do
 

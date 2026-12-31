@@ -19,8 +19,8 @@ The specification is the docstrings in `src/minicomb`, the user guides in `docs/
 | Command | What it does |
 | --- | --- |
 | `uv sync --all-extras` | Install everything. |
-| `uv run pytest tests/core/test_loops.py` | Run the tests you are working on. |
-| `uv run pytest -n auto tests/core tests/unit` | Run all tests that need no key. |
+| `scripts/test.sh tests/core/test_loops.py` | Run the tests you are working on, in a container. |
+| `scripts/test.sh -n auto tests/core tests/unit` | Run all tests that need no key. |
 | `uv run pre-commit run --all-files` | Format, lint and check types, as CI does. |
 | `uv run pre-commit install` | Do the same before each commit. Run it once, in the main clone and not in a worktree. |
 

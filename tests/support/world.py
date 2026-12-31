@@ -20,8 +20,7 @@ A test says what each agent, LLM and trial does, runs a pipeline, and looks at h
         assert len(world.replies("writer")) == 1
 
 `world.run` does the same for several items. Calling either again resumes the run, without the folders of the items.
-`world.in_step` is for a test that needs only a workspace. The `world` fixture is in `tests/conftest.py`, and the core
-suite has one for each kind of history, in `tests/core/conftest.py`.
+`world.in_step` is for a test that needs only a workspace. The `world` fixture is in `tests/conftest.py`.
 """
 
 from __future__ import annotations
@@ -34,8 +33,6 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
-
-import pytest
 
 from minicomb import step
 from minicomb.engine.events import Event, RunState
@@ -52,14 +49,8 @@ from minicomb.settings import (
     SandboxSettings,
     Settings,
 )
-from tests.support import fakes, this_machine
+from tests.support import fakes
 from tests.support.fakes import AgentReply, FakeEndpoint, FakeSandbox, Script, TrialRun, play
-
-on_fakes = pytest.mark.parametrize("world", ["copies"], indirect=True)
-"""For a test that is not about the history and needs something that only the fake sandbox has."""
-
-only_layers = pytest.mark.parametrize("world", ["layers"] if this_machine.is_ready() else [], indirect=True)
-"""For a test about a machine that can get lost while a save is on its way."""
 
 KEY_ENV = "MINICOMB_TEST_KEY"
 """The variable that holds the fake providers' key. The `world` fixture sets it to `KEY`."""
@@ -102,8 +93,6 @@ class World:
         self.folder = folder
         self.out = folder / "record"
         self.items = folder / "items"
-        self.history = "copies"
-        """`layers` if its items are to have real machines, which only a computer that nobody needs afterwards has."""
         self.limits: dict[str, Any] = {}
         """Fields of `RunSettings`, such as `attempts`. Retries never wait unless this says so."""
         self.arguments: dict[str, Any] = {}
@@ -153,14 +142,9 @@ class World:
         self._trials = script
 
     @property
-    def harness(self) -> str:
-        """What the settings of its agents name."""
-        return f"tests.support.{'this_machine:Harness' if self.history == 'layers' else 'fakes:FakeHarness'}"
-
-    @property
     def settings(self) -> Settings:
         fake = "tests.support.fakes:Fake"
-        sandbox = "tests.support.this_machine:WorldMachines" if self.history == "layers" else f"{fake}SandboxProvider"
+        harness = f"{fake}Harness"
         providers = [
             ProviderSettings(alias, use=f"{fake}Endpoint", url="http://fake.invalid", key_env=KEY_ENV)
             for alias in ("fake", "elsewhere")
@@ -168,12 +152,12 @@ class World:
         return Settings(
             run=RunSettings(**{"retry_wait_s": 0, **self.limits}),
             agents={
-                "default": AgentSettings(harness=self.harness, model="default/1", provider="fake"),
-                **{name: replace(agent, harness=agent.harness or self.harness) for name, agent in self._agents.items()},
+                "default": AgentSettings(harness=harness, model="default/1", provider="fake"),
+                **{name: replace(agent, harness=agent.harness or harness) for name, agent in self._agents.items()},
             },
             llms=self._llms,
             providers={provider.name: provider for provider in providers},
-            sandboxes={"default": SandboxSettings(use=sandbox, cpus=1, lifetime_s=600)},
+            sandboxes={"default": SandboxSettings(use=f"{fake}SandboxProvider", cpus=1, lifetime_s=600)},
             pipeline=self.arguments,
         )
 

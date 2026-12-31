@@ -19,9 +19,6 @@ from minicomb.cli import commands, main
 from minicomb.engine.record import open_record
 from tests.support.world import KEY, KEY_ENV, read_files, write_files
 
-# What a command does and prints has nothing to do with where the history is.
-pytestmark = pytest.mark.parametrize("world", ["copies"], indirect=True)
-
 ROOT = Path(__file__).parents[2]
 OTHER_KEY_ENV = "MINICOMB_OTHER_TEST_KEY"
 
@@ -107,10 +104,19 @@ def minicomb(*arguments: str) -> int | str | None:
         return exit.code
 
 
+WITH_A_WORLD = """
+from pathlib import Path
+from minicomb.cli import entry
+from tests.support.world import World
+World(Path())
+entry()
+"""
+
+
 def start(*arguments: str) -> subprocess.Popen[str]:
     """Run a command in a process of its own."""
     return subprocess.Popen(
-        [sys.executable, "-c", "from minicomb.cli import entry; entry()", *arguments],
+        [sys.executable, "-c", WITH_A_WORLD, *arguments],
         env={**os.environ, "PYTHONPATH": str(ROOT)},
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -454,14 +460,14 @@ def test_a_command_tells_how_its_own_items_ended_whatever_others_do_with_them_la
     given = items("a", "b")
     pipe = pipeline("""
 import sys
+from tests.core.test_cli import WITH_A_WORLD
 
 @step
 async def pipe(ws):
     if await ws.read("input/name.txt") == "b":
         Path("fixed").touch()
-        entry = "from minicomb.cli import entry; entry()"
         again = ["resume", "june", "a"]
-        other = await asyncio.create_subprocess_exec(sys.executable, "-c", entry, *again)
+        other = await asyncio.create_subprocess_exec(sys.executable, "-c", WITH_A_WORLD, *again)
         note(f"exit-{await other.wait()}")
     elif not Path("fixed").exists():
         raise KeyError("habitat")

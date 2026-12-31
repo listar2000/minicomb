@@ -13,9 +13,7 @@ from minicomb.engine.line import digest
 from minicomb.engine.record import open_record
 from minicomb.errors import TransientError
 from minicomb.pipeline import agent
-from tests.support.world import KEY_ENV, only_layers, score
-
-pytestmark = only_layers
+from tests.support.world import KEY_ENV, score
 
 
 async def saved(world):

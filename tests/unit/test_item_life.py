@@ -20,17 +20,10 @@ from minicomb.engine.runner import check_run
 from minicomb.errors import MinicombError, SettingsError, TransientError
 from minicomb.protocols import ReplyEvent
 from tests.support import fakes
-from tests.support.this_machine import OneFolder, ThisMachine, WorldMachines
-from tests.support.world import add_event, only_layers
+from tests.support.fakes import FakeSandbox, FakeSandboxProvider
+from tests.support.world import add_event
 
-pytestmark = only_layers
-
-
-@pytest.fixture
-def world(world, request):
-    """A world in which each item keeps its files on a machine."""
-    world.history = request.param
-    return world
+USE = "tests.support.fakes:FakeSandboxProvider"
 
 
 @step
@@ -67,16 +60,12 @@ async def test_when_the_last_save_has_expired_the_run_says_first_what_that_costs
     assert gone.data["count"] == 4
 
 
-async def test_the_files_of_an_item_at_another_provider_are_not_given_up_silently(world, monkeypatch):
+async def test_the_files_of_an_item_at_another_provider_are_not_given_up_silently(world):
     world.agent("writer", writer)
     await world.run_one(two_pages)
     change_save(world, use="elsewhere")
 
     with pytest.raises(SettingsError, match=r'elsewhere has .* item.*with `use = "elsewhere"`'):
-        await world.run_one(two_pages)
-    monkeypatch.setattr(ThisMachine, "saves", False)
-    change_save(world, use="tests.support.this_machine:WorldMachines")
-    with pytest.raises(SettingsError, match="WorldMachines has the files of item"):
         await world.run_one(two_pages)
     assert len(world.replies("writer")) == 2
 
@@ -84,9 +73,8 @@ async def test_the_files_of_an_item_at_another_provider_are_not_given_up_silentl
 async def test_the_next_run_stops_what_a_killed_one_left_and_names_what_it_cannot_stop(world, monkeypatch, capsys):
     world.agent("writer", writer)
     await world.run_one(two_pages)
-    use = "tests.support.this_machine:WorldMachines"
     for name in ("left", "stuck"):
-        add_event(world.out, "machine_runs", id=name, use=use, options={})
+        add_event(world.out, "machine_runs", id=name, use=USE, options={})
     stopped = []
 
     async def stop(self, id):
@@ -95,7 +83,7 @@ async def test_the_next_run_stops_what_a_killed_one_left_and_names_what_it_canno
         await asyncio.sleep(0.1)
         stopped.append(id)
 
-    monkeypatch.setattr(WorldMachines, "stop", stop)
+    monkeypatch.setattr(FakeSandboxProvider, "stop", stop)
     item = await world.run_one(two_pages)
 
     assert item.status == "done", item.reason
@@ -107,7 +95,7 @@ async def test_the_next_run_stops_what_a_killed_one_left_and_names_what_it_canno
     assert machines[ended + 1].data["id"] == started[-1], "it may need what the one before had"
     assert open_record(world.out).state().machines.keys() == {"item"}
     assert main(["show", str(world.out), "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["sandboxes_left"] == {"item": {"stuck": use}}
+    assert json.loads(capsys.readouterr().out)["sandboxes_left"] == {"item": {"stuck": USE}}
     assert main(["show", str(world.out)]) == 0
     assert "may still run: stuck" in " ".join(capsys.readouterr().out.split())
 
@@ -125,14 +113,14 @@ async def test_a_machine_that_does_not_stop_keeps_no_other_item_waiting(world, m
 
     items = {id: {"id": id} for id in ("item", "other")}
     await world.run(pipeline, items)
-    add_event(world.out, "machine_runs", id="left", use="tests.support.this_machine:WorldMachines", options={})
+    add_event(world.out, "machine_runs", id="left", use=USE, options={})
 
     async def stop(self, id):
         if how == "is cancelled":
             raise asyncio.CancelledError
         await asyncio.sleep(60)
 
-    monkeypatch.setattr(WorldMachines, "stop", stop)
+    monkeypatch.setattr(FakeSandboxProvider, "stop", stop)
     monkeypatch.setattr(item, "_STOP_LIMIT_S", 0.5)
     assert [item.status for item in (await world.run(pipeline, items)).values()] == ["done", "done"]
     assert open_record(world.out).state().machines.keys() == {"item"}, "nobody knows whether it still runs"
@@ -141,9 +129,9 @@ async def test_a_machine_that_does_not_stop_keeps_no_other_item_waiting(world, m
 
 
 async def test_a_provider_of_someones_own_that_lacks_something_is_refused(world, monkeypatch):
-    monkeypatch.delattr(ThisMachine, "forget")
+    monkeypatch.delattr(FakeSandboxProvider, "forget")
     given = Entry(folder=world.folder)  # After another test, `two_pages` wants one.
-    with pytest.raises(SettingsError, match=r"WorldMachines has no `forget`; docs/sandboxes/custom\.md"):
+    with pytest.raises(SettingsError, match=r"FakeSandboxProvider has no `forget`; docs/sandboxes/custom\.md"):
         await check_run(two_pages, [given], world.settings)
 
 
@@ -210,7 +198,7 @@ async def test_a_save_that_fails_is_told_on_both_pages(world, monkeypatch, capsy
     match fault:
         case "refused":
             why = "no room for another save"
-            monkeypatch.setattr(OneFolder, "save", AsyncMock(side_effect=MinicombError(why)))
+            monkeypatch.setattr(FakeSandbox, "save", AsyncMock(side_effect=MinicombError(why)))
         case "too slow":
             why = "the last save took longer than 0.5 s"
             monkeypatch.setattr(layers, "LAST_SAVE_LIMIT_S", 0.5)
@@ -250,7 +238,7 @@ async def test_an_item_goes_on_after_the_disk_was_too_full_to_tell_that_a_save_f
             await asyncio.sleep(0.01)
 
     monkeypatch.setattr(RecordWriter, "add", add_if_it_fits)
-    monkeypatch.setattr(OneFolder, "save", AsyncMock(side_effect=MinicombError("no room for another save")))
+    monkeypatch.setattr(FakeSandbox, "save", AsyncMock(side_effect=MinicombError("no room for another save")))
     world.agent("writer", writer)
 
     async with asyncio.timeout(60):
@@ -395,7 +383,7 @@ async def test_a_stop_says_when_the_end_of_a_long_reply_is_in_no_save(world, mon
 
 
 async def test_a_save_that_was_asked_for_while_one_failed_is_made(world, monkeypatch):
-    began, asked, save = asyncio.Event(), asyncio.Event(), OneFolder.save
+    began, asked, save = asyncio.Event(), asyncio.Event(), FakeSandbox.save
 
     async def fail_first(*given):
         if not began.is_set():
@@ -414,7 +402,7 @@ async def test_a_save_that_was_asked_for_while_one_failed_is_made(world, monkeyp
             while not open_record(world.out).item("item").kept.save:
                 await asyncio.sleep(0.02)
 
-    monkeypatch.setattr(OneFolder, "save", fail_first)
+    monkeypatch.setattr(FakeSandbox, "save", fail_first)
     world.agent("writer", writer)
     item = await world.run_one(pipeline)
 

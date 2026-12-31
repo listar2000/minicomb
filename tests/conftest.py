@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.support import box
+from tests.support import box, this_machine
 from tests.support.fakes import FakeTrialRunner
 from tests.support.world import KEY, KEY_ENV, World
 
@@ -26,6 +26,8 @@ def home(tmp_path_factory, monkeypatch) -> Path:
 @pytest.fixture
 def world(tmp_path, monkeypatch) -> World:
     """The world outside minicomb, for this test to script. See `tests/support/world.py`."""
+    if not this_machine.is_ready():
+        pytest.skip("it makes a machine of this computer; `scripts/test.sh` runs it in a container")
     monkeypatch.setenv(KEY_ENV, KEY)
     monkeypatch.setattr("minicomb.harbor._runner_class", lambda: FakeTrialRunner)
     return World(tmp_path)

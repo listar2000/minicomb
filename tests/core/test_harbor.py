@@ -1,6 +1,7 @@
 """Checks and trials for Harbor tasks. The trials run a task's scripts as local processes."""
 
 import subprocess
+import sys
 from typing import Any
 
 import pytest
@@ -46,7 +47,11 @@ async def problems_in(world: World, tasks: dict[str, dict[str, str]], check: Any
     return {id: item.value for id, item in items.items()}
 
 
-async def test_valid_names_each_file_that_is_missing_or_does_not_parse(world):
+@pytest.mark.parametrize("installed", [True, False])
+async def test_valid_names_each_file_that_is_missing_or_does_not_parse(world, monkeypatch, installed):
+    if not installed:  # Then nothing may import Harbor.
+        monkeypatch.setattr(harbor, "distributions", lambda **_: [])
+        monkeypatch.setitem(sys.modules, "harbor", None)
     broken = {name.replace("/", "-"): {**TASK} for name in TASK}
     for name in TASK:
         del broken[name.replace("/", "-")][name]

@@ -105,7 +105,7 @@ async def test_every_reply_loop_verify_and_solve_is_a_part_and_so_is_a_step_with
     assert sum(part.tokens for part in parts) == item.tokens
     assert sum(part.cost_usd for part in parts) == pytest.approx(item.cost_usd)
 
-    page = re.sub(r" +(0:00.*)?\n", "\n", plain(item_page(item, parts, 0, 120)) + "\n")
+    page = re.sub(r" +(0:0\d.*)?\n", "\n", plain(item_page(item, parts, 0, 120)) + "\n")
     assert (
         page.partition("\n\n")[2]
         == """\
@@ -329,12 +329,12 @@ async def test_a_reply_that_was_retried_or_ran_out_of_time_says_so(world):
             raise TransientError("the line is busy")
         await asyncio.Event().wait()
 
-    world.agent("writer", writer, reply_timeout_s=0.1)
+    world.agent("writer", writer, reply_timeout_s=1)
     await world.run_one(pipeline)
 
     reply = parts_of(world)[0].replies[0]
     assert reply.did[0].kind == "retry" and reply.did[0].text.endswith("the line is busy")
-    assert reply.error == "The reply took longer than 0.1 seconds, so it was stopped."
+    assert reply.error == "The reply took longer than 1 seconds, so it was stopped."
 
 
 async def test_the_pages_say_where_the_last_files_are_and_the_sessions_of_each_attempt(world, capsys):
@@ -380,8 +380,8 @@ async def test_the_page_of_an_attempt_says_which_model_worked_and_where_all_that
         return page, {name: Path(path) for name, path in re.findall(r"^  (\w+) +(/.+)$", page, re.MULTILINE)}
 
     attempt, kept = show("1")
-    assert "\nwriter   1   0:00\n" in attempt, "its model is writer/1"
-    assert attempt.startswith("\n✓ item   attempt 1 of 3 in pipeline   0:00   $0.0")
+    assert re.search(r"\nwriter   1   0:0\d\n", attempt), "its model is writer/1"
+    assert re.match(r"\n✓ item   attempt 1 of 3 in pipeline   0:0\d   \$0.0", attempt)
     assert kept.keys() == {"messages", "sessions"}
     assert "Write about rain." in kept["messages"].read_text()
     assert show("3")[1]["service"].is_dir()

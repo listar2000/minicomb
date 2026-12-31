@@ -80,13 +80,13 @@ class SandboxSpec:
     lifetime_s: float = 6 * 3600
     """The provider stops the sandbox after this long, even if minicomb has died."""
     saved: str | None = None
-    """What `Sandbox.save` returned, to start with the folder that it saved. Only for a provider that has `saves`. The
-    provider may then keep the image, size and network of the sandbox that was saved. Raise `SaveGone` when there is no
-    such save."""
+    """What `Sandbox.save` returned, to start with the folder that it saved. The provider may then keep the image,
+    size and network of the sandbox that was saved. Raise `SaveGone` when there is no such save."""
     kept: str | None = None
-    """The folder that `Sandbox.save` will be called with. Only the machine of an item has one, so only there does root
-    need the rights that `SandboxProvider.mounts` speaks of. A sandbox with only `saved` is to read the save, maybe
-    while the machine that made it still runs."""
+    """The folder that `Sandbox.save` will be called with. Only the machine of an item has one, on which all its
+    agents work. So there, root has to be able to do all that root may do on a Linux machine, such as mount file systems
+    and make networks and control groups. A sandbox with only `saved` is to read the save, maybe while the machine that
+    made it still runs."""
     privileged: bool = False
     """Whether an agent in it is to have all rights on it, so that Docker works there. Only given to `check`."""
 
@@ -127,8 +127,8 @@ class Sandbox(Protocol):
 
         A nonzero exit is a result, not an error. On timeout the command is killed and the exit code is 124. When the
         call is cancelled, the command is killed too. In both cases, everything else that runs in the sandbox may end
-        with it. `on_output` receives standard output as it arrives. Secrets belong in `env` or `stdin`, never in
-        `command`.
+        with it, but not in one with `SandboxSpec.kept`. `on_output` receives standard output as it arrives. Secrets
+        belong in `env` or `stdin`, never in `command`.
 
         The call returns soon after the command itself has ended, even if a process that it left in the background
         holds the output open. That process goes on running, but what it still prints may be lost, and printing may end
@@ -152,14 +152,8 @@ class Sandbox(Protocol):
 
     async def save(self, folder: str, keep_s: float) -> str:
         """Keep a copy of a folder at the provider for this long, and return what `SandboxSpec.saved` takes. Commands go
-        on running meanwhile. A file that did not change since `sync` is whole in the copy. Only called when the
-        provider has `saves`. If a save is no copy, but the disk with which the sandbox goes on working, the provider
-        also has `saves_in_place = True`."""
-        ...
-
-    async def restart(self) -> None:
-        """End everything that runs in the sandbox, and keep its files. Its `lifetime_s` may start again. Only called
-        when the provider has no `mounts`."""
+        on running meanwhile. A file that did not change since `sync` is whole in the copy. If a save is no copy, but
+        the disk with which the sandbox goes on working, the provider has `saves_in_place = True`."""
         ...
 
     async def stop(self) -> None:
@@ -170,12 +164,6 @@ class Sandbox(Protocol):
 @runtime_checkable
 class SandboxProvider(Protocol):
     """A platform that creates sandboxes, such as Docker or Modal."""
-
-    mounts: bool
-    """Whether root in its sandboxes may do all that root may do on a Linux machine, such as mount file systems and make
-    networks and control groups. Then one sandbox can hold all views of an item."""
-    saves: bool
-    """Whether it has `Sandbox.save`. Otherwise an item starts again from nothing when its sandbox is lost."""
 
     async def create(self, spec: SandboxSpec) -> Sandbox:
         """Start a sandbox.

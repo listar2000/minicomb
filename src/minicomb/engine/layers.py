@@ -1,4 +1,4 @@
-"""Views that are all on one machine, of a provider that has `mounts`.
+"""The views of an item, which are all on one machine.
 
 A view shows a commit through OverlayFS, so no content is copied for it, however large the workspace is. `on_machine.py`
 does what has to be done there, one process for each question. The commits are on this computer too, so the machine gets
@@ -22,17 +22,19 @@ from contextvars import copy_context
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from minicomb.engine import trees
 from minicomb.engine.history import KEPT_S, Reading, ViewSpec
-from minicomb.engine.home import Home
 from minicomb.engine.store import Store
 from minicomb.engine.trees import CommitId, Committed, File, Names, new_id
 from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SaveGone, SettingsError, TransientError
 from minicomb.folders import content_of, files_and_links
 from minicomb.protocols import WORKSPACE, ExecResult, Sandbox, SandboxProvider, SandboxSpec
 from minicomb.waiting import in_thread, to_the_end
+
+if TYPE_CHECKING:
+    from minicomb.engine.home import Home
 
 MODULES = ("errors", "folders", "patterns", "engine/on_machine", "engine/secrets", "engine/store", "engine/trees")
 """What runs on the machine."""
@@ -164,15 +166,19 @@ class Layers:
         return [*self._commits] if getattr(self._provider, "saves_in_place", False) else None
 
     async def holds(self) -> Collection[CommitId]:
+        """The commits whose contents are on the machine. It is started if there is a save. Raise `SaveGone` if the
+        provider does not have the save any more. From then on, there is none."""
         if self._saved:
             await self.running()
         return self._commits
 
     async def bring(self, files: Collection[File]) -> None:
+        """Bring the contents of these files to `Home.brought`."""
         machine = await self.running()
         await self.home.reach(lambda: self._bring(machine, files, self.home.brought))
 
     async def open(self, at: CommitId, spec: ViewSpec) -> _View:
+        """As `History.open`."""
         view = _View(self, spec)
         reading = {name: (it.commit, it.folder) for name, it in spec.reading.items() if isinstance(it, Reading)}
         shown = {"sees": spec.sees, "writes": spec.writes, "evidence": spec.evidence, "folder": spec.folder}
@@ -185,6 +191,7 @@ class Layers:
         return view
 
     async def close(self) -> Collection[CommitId]:
+        """As `History.close`. Return the commits whose contents the last save has."""
         is_late: object = False
         if not self.home.is_over:
             settling, lost = asyncio.create_task(self._settle()), asyncio.create_task(self.home.lost.wait())
@@ -350,7 +357,7 @@ class Layers:
     def save_soon(self) -> None:
         """Save the machine in the background, once it is quiet. If a save is under way, another one follows it (F2)."""
         self._asked_at = time.monotonic()
-        self._asked += self._provider.saves
+        self._asked += 1
         self._start_saving()
 
     def _start_saving(self) -> None:

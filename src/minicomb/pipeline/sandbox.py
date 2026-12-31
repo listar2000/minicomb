@@ -143,9 +143,6 @@ class _RetryingSandbox:
     async def save(self, folder: str, keep_s: float) -> str:
         return await self._sandbox.save(folder, keep_s)
 
-    async def restart(self) -> None:
-        await self._sandbox.restart()
-
     async def stop(self) -> None:
         await self._sandbox.stop()
 

@@ -25,7 +25,6 @@ from minicomb.engine.record import Record, is_record, open_record
 from minicomb.engine.runner import How, resume, run_pipeline
 from minicomb.engine.store import Store, copy_file
 from minicomb.harbor import solve
-from tests.support import this_machine
 from tests.support.world import KEY, World, score, write_files
 
 pytestmark = pytest.mark.filterwarnings("ignore:This process .* is multi-threaded:DeprecationWarning")
@@ -339,17 +338,15 @@ def check_work(world):
 
 
 @pytest.mark.timeout(3600)
-@pytest.mark.parametrize("history", ["copies", *(["layers"] if this_machine.is_ready() else [])])
-def test_an_item_that_breaks_off_again_and_again_ends_as_if_it_had_not(world, history):
+def test_an_item_that_breaks_off_again_and_again_ends_as_if_it_had_not(world):
     """With another MINICOMB_SEED and more MINICOMB_BREAKS, it looks further."""
     seed = int(os.environ.get("MINICOMB_SEED", 1))
-    breaks = int(os.environ.get("MINICOMB_BREAKS", 4 if history == "layers" else 12))  # Real machines take longer.
+    breaks = int(os.environ.get("MINICOMB_BREAKS", 4))
     choose = random.Random(seed)
 
     def new_world(name):
-        new = World(world.folder.parent / f"{history}-{name}")
+        new = World(world.folder.parent / name)
         new.folder.mkdir()
-        new.history = history
         write_files(new.items / "item", {f"{bird}/bird.txt": bird for bird in BIRDS})
         return new
 
@@ -364,7 +361,7 @@ def test_an_item_that_breaks_off_again_and_again_ends_as_if_it_had_not(world, hi
     broken = items = 0
     while broken < breaks:
         items += 1
-        world = new_world(items)
+        world = new_world(str(items))
         # A command that is killed after the item has ended leaves its lock file, and maybe a machine, to the next one.
         while not has_ended(world) or kept_in(world).machines or [*world.out.glob(".running-*")]:
             if world.out.exists() and not is_record(world.out):  # Nobody deletes what a killed start left.

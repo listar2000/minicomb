@@ -10,7 +10,6 @@ import pytest
 from minicomb import Agent, check, step
 from minicomb.engine.record import open_record
 from minicomb.harbor import solve
-from tests.support.world import only_layers
 
 
 async def test_a_lost_machine_costs_no_call_that_had_finished(world):
@@ -70,7 +69,6 @@ async def test_a_loop_that_loses_its_machine_goes_on_from_the_last_reply_it_fini
     assert "draft.md has 1 lines and needs 3" in replies[2].message
 
 
-@only_layers
 @pytest.mark.parametrize("saved", [0, 1])
 async def test_a_loop_goes_on_from_the_last_reply_that_a_save_holds(world, saved):
     @check

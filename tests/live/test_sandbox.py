@@ -109,8 +109,6 @@ async def test_output_arrives_while_the_command_runs(sandbox):
 
 
 async def test_an_output_arrives_whole_while_the_sandbox_is_saved(provider):
-    if not provider.saves:
-        pytest.skip("it does not save")
     sandbox = await provider.create(SandboxSpec(image=IMAGE, lifetime_s=600, kept="/tmp"))
     try:
         saved = await check_an_output_while_it_is_saved(provider, sandbox)

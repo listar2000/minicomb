@@ -9,29 +9,25 @@ import shutil
 import sysconfig
 import time
 import traceback
-from collections.abc import Callable, Coroutine
+from collections.abc import Coroutine
 from contextlib import suppress
 from dataclasses import asdict, dataclass, replace
-from functools import partial
 from pathlib import Path
 from typing import Any
 
 from minicomb.engine.call import Call, Life, Run
 from minicomb.engine.codec import versions_in
 from minicomb.engine.context import on_made, repeating, saved_command
-from minicomb.engine.copies import Copies
 from minicomb.engine.events import Status
 from minicomb.engine.history import KEPT_S
 from minicomb.engine.home import History
 from minicomb.engine.kept import Machine, worth
-from minicomb.engine.layers import Layers
 from minicomb.engine.line import commit_of, main_workspace
 from minicomb.engine.record import LAST_ATTEMPT, OUTPUT, WORKSPACE, ItemWriter, readable
 from minicomb.engine.step import Step, needs_of
 from minicomb.engine.trees import committed, kinds_of, new_id
 from minicomb.errors import Reject, told_by
 from minicomb.folders import copy_folder, new_folder, scratch
-from minicomb.protocols import SandboxProvider
 from minicomb.settings import DEFAULT, load_plugin
 from minicomb.waiting import in_thread, to_the_end
 from minicomb.workspace import KeptFolder, Version, Workspace
@@ -41,11 +37,6 @@ _STOP_LIMIT_S = 120
 
 _PATIENCE = 3
 """An item gives up after so many starts, one after the other, that found no more to reuse than the one before."""
-
-
-def history_for(provider: SandboxProvider) -> Callable[..., History]:
-    """The kind of history for items whose sandboxes come from `provider`."""
-    return partial(History, Layers if provider.mounts else Copies)
 
 
 async def stop_left_machines(run: Run, item: ItemWriter) -> None:
@@ -166,7 +157,7 @@ class _Item:
             life.lose()  # This comes first, because the disk may be too full for the event.
             self._run.publish("machine_lost", item.id, error=why)
 
-        return history_for(provider)(
+        return History(
             folder=item.history,
             provider=provider,
             spec=plugins.spec_for_agents,
