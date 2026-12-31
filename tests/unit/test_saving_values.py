@@ -11,8 +11,9 @@ from typing import Any, NamedTuple
 
 import pytest
 
-from minicomb import LLM, Agent
+from minicomb import LLM, Agent, step
 from minicomb.engine.codec import decode, encode
+from tests.support.world import KEY
 
 
 @dataclass(frozen=True)
@@ -181,3 +182,42 @@ def test_code_that_is_gone_or_does_not_fit_any_more_is_a_lookup_error(rules, nam
 
     with pytest.raises(LookupError, match=name):
         decode(encoded, no_files)
+
+
+async def test_a_path_to_nothing_neither_repeats_the_call_nor_keeps_a_key_in_its_result(world):
+    (world.folder / "disk").mkdir()
+    world.out.symlink_to(world.folder / "disk")  # So one path can be spelled in two ways.
+    planned, made, got = world.out / "items/item/page.md", [], []
+
+    @step
+    async def plan(ws):
+        made.append(1)
+        return [f"by {KEY}", planned, planned.resolve()]
+
+    @step
+    async def pipeline(ws):
+        got.append(await plan(ws))
+        assert len(got) == 2, "the first run stops here"
+
+    await world.run_one(pipeline)
+    await world.run_one(pipeline)
+    assert (got, len(made)) == ([["by [secret]", planned, planned.resolve()]] * 2, 1)
+
+
+async def test_a_step_can_tell_two_spellings_of_a_path_in_the_record(world, monkeypatch):
+    folder, seen = world.out / "items/item", []
+    names = [folder / "calls/page.md", folder / "history/../calls/page.md", Path("calls/page.md")]
+
+    @step
+    async def look(ws, name):
+        seen.append(name)
+
+    @step
+    async def pipeline(ws):
+        await look(ws, names[len(seen)])
+        raise AssertionError("each run stops here")
+
+    for _ in names:
+        await world.run_one(pipeline)
+        monkeypatch.chdir(folder)
+    assert seen == names

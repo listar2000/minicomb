@@ -13,7 +13,9 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterat
 from contextlib import asynccontextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, is_dataclass
+from functools import partial
 from itertools import count
+from pathlib import Path
 from typing import Any, Literal
 from weakref import WeakKeyDictionary
 
@@ -33,7 +35,7 @@ from minicomb.engine.line import (
     version_at,
 )
 from minicomb.engine.plugins import Plugins
-from minicomb.engine.record import ItemWriter, KeptSession, RecordWriter
+from minicomb.engine.record import ItemWriter, KeptSession, OwnPath, RecordWriter
 from minicomb.engine.trees import CommitId, Committed
 from minicomb.errors import MinicombError, Reject, SettingsError, TransientError
 from minicomb.folders import new_folder, scratch
@@ -332,7 +334,10 @@ class Call:
                 raise TypeError(f"{source.path} {told}")
             contents[id(version)] = await digest(version, None)
         seen = {patterns: await digest(mine, patterns) for patterns in dict.fromkeys(sees)} if mine else {}
-        encoded, own = (encode(some, lambda version: contents[id(version)]) for some in (given, dict(self.given)))
+        locate = partial(self._locate, given=True)
+        encoded, own = (
+            encode(some, lambda version: contents[id(version)], locate) for some in (given, dict(self.given))
+        )
         whole = [self.name, mine and mine.folder, encoded, [seen[patterns] for patterns in sees if mine]]
         return _hash(whole), _hash([self.name, mine and mine.folder, own])
 
@@ -348,9 +353,10 @@ class Call:
         call.names[alike] += 1
         return _hash([alike, call.names[alike]])[:32]
 
-    def _load(self, saved: SavedCall) -> Any:
+    def _load(self, saved: SavedCall, *, must_exist: bool = True) -> Any:
         """The value that it returned, or the `Reject` that it raised. Raise `LookupError` when a class or a function in
-        it is not in the code any more, or when a folder of the item is gone."""
+        it is not in the code any more, or when a folder of the item is gone. With `must_exist`, also when
+        what a path there led to is."""
 
         def load(told: Mapping[str, str]) -> Version:
             if "path" in told:
@@ -358,15 +364,20 @@ class Call:
             assert self.life.workspace
             return version_at(self.life.workspace, told["commit"], told["folder"])
 
+        def find(told: str | Mapping[str, Any]) -> Path:
+            if isinstance(told, str):
+                return Path(told)
+            return self.item.path_at(OwnPath(*told["in_item"]), must_exist=must_exist)
+
         if saved.rejection:
-            return decode_rejection(saved.rejection, saved.result, load)
-        return decode(saved.result, load)
+            return decode_rejection(saved.rejection, saved.result, load, find)
+        return decode(saved.result, load, find)
 
     def _as_saved(self, value: Any) -> Any:
         """A value or a `Reject` as a later run gets it, which is without keys, so that both do the same with it."""
         assert self.saved
         with suppress(LookupError):  # Then no later run reuses it.
-            return self._load(self.saved)
+            return self._load(self.saved, must_exist=False)
         return value
 
     def _given_now(self) -> dict[str, str]:
@@ -450,10 +461,10 @@ class Call:
             told[id(version)] = self._place_of(version)
         rejection, problems = None, ()
         if isinstance(result, Reject):
-            rejection, encoded = encode_rejection(result, lambda version: told[id(version)])
+            rejection, encoded = encode_rejection(result, lambda version: told[id(version)], self._locate)
             problems = result.problems
         else:
-            encoded = encode(result, lambda version: told[id(version)])
+            encoded = encode(result, lambda version: told[id(version)], self._locate)
         base, end = changed if changed and changed[0] != changed[1] else (None, None)
         folder = self.saved.folder if self.saved else self.item.new_call(self.name)
         call = SavedCall(
@@ -492,6 +503,12 @@ class Call:
         raise TypeError(
             f"minicomb cannot save a version of {version.source.path}, which is not in the item's folder of the record"
         )
+
+    def _locate(self, path: Path, *, given: bool = False) -> str | dict[str, Any]:
+        """How the record names a path. One in the item's folder starts there, so that the record can be moved. In an
+        argument (`given`) only its name counts, because a step may make the file that it is given."""
+        own = self.item.own_path(path)
+        return str(path) if own is None else {"in_item": own.name if given else [*own]}
 
     @asynccontextmanager
     async def running(self) -> AsyncIterator[None]:

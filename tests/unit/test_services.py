@@ -538,6 +538,48 @@ async def test_a_service_never_writes_where_a_saved_call_expects_its_files(world
     assert item.value == ["Newts.", "Herons."], item.reason
 
 
+async def test_a_path_that_a_service_returned_leads_to_its_file_after_the_record_was_moved(world):
+    outside, text, read = world.folder / "birds.md", ["Otters."], []
+
+    class Draws(Service[dict]):
+        name = "draws"
+
+        async def run(self, job: Job) -> list[Path]:
+            (job.out / "page.md").write_text(text[-1])
+            if len(text) > 1:
+                (job.out / "warnings.md").write_text("It may bite.")
+            return [job.out / "page.md", job.out / "warnings.md", outside]
+
+    draws = Draws()
+
+    @step
+    async def reads(ws, page, warnings, notes):
+        read.append((page.read_text(), warnings.exists()))
+        notes.touch()  # That it is there now makes no other call of this.
+
+    @step
+    async def pipeline(ws):
+        page, warnings, other = await draws(ws)
+        await reads(ws, page, warnings, page.with_name("notes.md"))
+        assert len(text) == 4, "the first runs stop here"
+        return [page.read_text(), warnings.exists(), other == outside]
+
+    first, moved = world.out, world.out.with_name("moved")
+    await world.run_one(pipeline)
+    first.rename(moved)
+    text.append("Herons.")
+    await world.run_one(pipeline)
+    world.out = moved
+    text += ["Newts.", "Owls."]
+    item = await world.run_one(pipeline)
+    assert item.value == ["Otters.", False, True], item.reason
+    assert read == [("Otters.", False), ("Herons.", True)], "the moved record reuses its step"
+
+    shutil.rmtree(moved / "items/item/services")
+    item = await world.run_one(pipeline, redo=["reads"])
+    assert item.value == ["Owls.", True, True], item.reason
+
+
 async def test_a_saved_check_depends_on_the_service_that_it_used(world):
     ran = []
 

@@ -22,7 +22,7 @@ from contextlib import suppress
 from dataclasses import asdict, dataclass, fields, is_dataclass, replace
 from importlib.metadata import version
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, NamedTuple
 from uuid import uuid4
 
 from minicomb.engine.events import Event, ItemState, RunState, fold
@@ -256,6 +256,17 @@ type KeptSession = tuple[str, Sequence[Mapping[str, Any]]]
 """An agent's name, and the entries of its session."""
 
 
+class OwnPath(NamedTuple):
+    """A path below the folder of an item, which can be moved."""
+
+    name: str
+    """As seen from that folder."""
+    is_resolved: bool
+    """Whether it was spelled with the real place of the folder, and not with the one that the command line gave."""
+    was_there: bool
+    """Whether it led to something. If not, a later run does not need it to."""
+
+
 class ItemWriter:
     """One item's folder in the record. Nothing is written there but between `take` and `close`. What it needs of the
     folder is named from there, so that the folder can be moved."""
@@ -415,6 +426,23 @@ class ItemWriter:
         except (FileNotFoundError, NotADirectoryError, PermissionError) as error:
             raise LookupError(f"{folder} is gone or cannot be read") from error
         return folder
+
+    def own_path(self, path: Path) -> OwnPath | None:
+        """What to call a path below the item's folder, or None for any other. Only the spelling counts, because a step
+        can tell a link from what it leads to."""
+        for own, is_resolved in ((self._folder, False), (self._folder.resolve(), True)):
+            if path.is_relative_to(own):
+                name = path.relative_to(own).as_posix()
+                leads_out = os.path.normpath(name).split("/")[0] == ".."
+                return None if leads_out else OwnPath(name, is_resolved, os.path.lexists(path))
+        return None
+
+    def path_at(self, own: OwnPath, *, must_exist: bool) -> Path:
+        """The path for what `own_path` gave. With `must_exist`, raise `LookupError` when what was there is gone."""
+        path = (self._folder.resolve() if own.is_resolved else self._folder) / own.name
+        if must_exist and own.was_there and not os.path.lexists(path):
+            raise LookupError(f"{path} is gone")
+        return path
 
 
 class RecordWriter:
