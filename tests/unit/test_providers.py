@@ -107,8 +107,11 @@ def test_a_provider_that_is_added_works_in_every_run_and_its_key_is_shown_nowher
     assert stat.S_IMODE((home / ".env").stat().st_mode) == 0o600
     providers("add", "vercel", key="sk-the-first-one")
     providers("add", "second", "--use", "vercel", key="sk-the-second-one")
+    providers("add", "openrouter", "--use", "proxy", "--url", "https://host/v1", key="sk-the-third-one")
     keys = (home / ".env").read_text()
-    assert ("sk-the-first-one" in keys, "sk-the-second-one" in keys) == (True, True), "each account has its own"
+    for variable in ("AI_GATEWAY_API_KEY='sk-the-first-one'", "SECOND_KEY='sk-the-second-one'"):
+        assert variable in keys, "each account has its own"
+    assert "OPENROUTER_KEY='sk-the-third-one'" in keys, "it has the name of a built-in one, and is none"
 
 
 def test_the_key_nearest_to_the_run_wins_and_the_page_says_where_it_is(home, providers, service, monkeypatch):
@@ -164,6 +167,7 @@ def test_adding_a_provider_again_changes_its_key_and_nothing_else(home, provider
         (("add", "vercel"), f"{KEY} x", "no key can have"),
         (("add", "proxy", "--url", "https://other/v1"), KEY, "already"),
         (("add", "open"), KEY, "add key_env in"),
+        (("add", "openrouter-api", "--url", "https://host/v1"), KEY, "OPENROUTER_API_KEY already"),
     ],
 )
 def test_a_mistake_in_adding_a_provider_changes_nothing(home, providers, arguments, key, told):

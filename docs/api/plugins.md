@@ -197,7 +197,7 @@ All sessions of a run use the same object, so it must not remember anything abou
 - `Harness.run: str`: A bash script for one reply. It gets the message as its standard input, and starts in [`WORKSPACE`](plugins.md#workspace). It has these variables:
 
   - `MODEL`, the ID of the model
-  - `MODEL_PROVIDER`, the service that has the model: `vercel` or `bedrock`, which a program may know by itself, or nothing for any other, which has only an address
+  - `MODEL_PROVIDER`, the service that has the model, if it is a built-in provider such as `vercel`. The program may know it by itself. It is nothing for any other, which has only an address
   - `MODEL_REGION`, the region of `bedrock`, or nothing
   - `MODEL_URL`, the address of the service
   - `MODEL_KEY`, its key, or nothing when it has none

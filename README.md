@@ -185,7 +185,7 @@ To run the pipeline at the top, follow [Your first task](docs/harbor.md#your-fir
 
 | Guide | What it covers |
 | --- | --- |
-| [Providers](docs/providers/README.md) | The services that have the models: Vercel AI Gateway, Amazon Bedrock, your [subscription plans](docs/providers/plans.md), or another proxy. |
+| [Providers](docs/providers/README.md) | The services that have the models: Vercel AI Gateway, OpenRouter, Amazon Bedrock, your [subscription plans](docs/providers/plans.md), or another proxy. |
 | [Harnesses](docs/harnesses/README.md) | The programs that agents work with: Pi or Claude Code. |
 | [Sandboxes](docs/sandboxes/README.md) | Where agents work: Docker, Modal or Sail. |
 | [Plug-ins](docs/plugins.md) | How minicomb finds one of your own. |

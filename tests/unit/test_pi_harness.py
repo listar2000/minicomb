@@ -10,11 +10,14 @@ from minicomb.plugins.harnesses.pi import PiHarness
 from minicomb.protocols import ReplyEvent, Usage
 
 
-def says(*content, stop="stop", spent=(0, 0, 0, 0), cost=0.0, has_price=True, may_pass=False, **error) -> str:
+def says(
+    *content, stop="stop", spent=(0, 0, 0, 0), cost=0.0, has_price=True, is_estimate=False, may_pass=False, **error
+) -> str:
     names = ("input", "output", "cacheRead", "cacheWrite")
     usage = dict(zip(names, spent, strict=True)) | {"totalTokens": sum(spent), "cost": {"total": cost}}
     message = {"role": "assistant", "content": content, "usage": usage, "stopReason": stop, **error}
-    return line("message_end", message=message, has_price=has_price, may_pass=may_pass)
+    price = {"has_price": has_price, "is_estimate": is_estimate}
+    return line("message_end", message=message, may_pass=may_pass, **price)
 
 
 def line(kind: str, **fields: Any) -> str:
@@ -67,6 +70,7 @@ async def test_a_reply_reports_text_tools_and_what_each_request_spent():
         (says(HERON, spent=(9, 9, 0, 0), cost=0.5, has_price=False), [told(9, 9, None)]),
         (says(HERON, spent=(9, 9, 0, 0), cost=0.0), [told(9, 9, None)]),
         (says(HERON), [told(0, 0, None)]),
+        (says(HERON, spent=(9, 9, 0, 0), cost=0.5, is_estimate=True), [Usage(9, 9, 0.5, is_estimate=True)]),
         (IS_REFUSED, []),
         (says(HERON, stop="aborted", spent=(9, 1, 0, 0), cost=0.5), [told(9, 1, 0.5)]),
         (
@@ -74,11 +78,20 @@ async def test_a_reply_reports_text_tools_and_what_each_request_spent():
                 "session_compact",
                 usage={**dict.fromkeys(("input", "output", "cacheRead", "cacheWrite"), 5)} | {"cost": {"total": 0.5}},
                 has_price=True,
+                is_estimate=False,
             ),
             [told(15, 5, 0.5, read=5, written=5)],
         ),
     ],
-    ids=["the price of another model", "no price", "no word on it", "no answer", "stopped", "a summary"],
+    ids=[
+        "the price of another model",
+        "no price",
+        "no word on it",
+        "one of several prices",
+        "no answer",
+        "stopped",
+        "a summary",
+    ],
 )
 async def test_a_cost_is_only_told_when_pi_knows_it(printed, spent):
     assert [event.usage for event in await read(printed) if event.kind == "usage"] == spent

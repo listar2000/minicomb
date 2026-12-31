@@ -16,7 +16,7 @@ from rich.text import Text
 
 from minicomb.cli.text import READABLE, in_columns, path_here, typed, wrap
 from minicomb.errors import SettingsError
-from minicomb.providers import BUILT_IN, ProviderSettings, home, is_alias
+from minicomb.providers import ProviderSettings, home, is_alias
 from minicomb.settings import load_plugin, registered_providers
 
 
@@ -96,8 +96,13 @@ def add_provider(alias: str, given: Mapping[str, Any]) -> list[Text]:
         load_plugin("provider", provider.use, {"url": provider.url, "key": key or None})  # It checks both.
 
     variable = provider.key_env
-    if key and provider != known and alias not in BUILT_IN:  # Never the usual variable, which has another key.
+    if key and provider != known and provider.service != alias:  # Never the usual variable, which has another key.
         variable = f"{alias.upper().replace('-', '_')}_KEY"
+        others = [each.name for each in registered_providers().values() if each.key_env == variable]
+        if others:
+            raise SettingsError(
+                f'the key of "{others[0]}" is in {variable} already; choose another name than "{alias}"'
+            )
         given = {**given, "key_env": variable}
     home().mkdir(mode=0o700, parents=True, exist_ok=True)
     if variable and key:
