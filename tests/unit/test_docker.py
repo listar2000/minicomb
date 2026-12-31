@@ -111,6 +111,17 @@ async def test_a_save_is_gone_only_if_docker_says_so_of_its_volume(docker, said,
     assert type(caught.value) is expected
 
 
+async def test_a_volume_that_lost_its_label_is_refused_and_not_replaced(docker, tmp_path):
+    """Somebody may have brought it back from a backup. As a save that is gone, it would be removed."""
+    docker(f"echo $1 $2 >> '{tmp_path}/calls'")
+    with pytest.raises(MinicombError, match=r"minicomb-1 lacks the label minicomb\.save") as caught:
+        await DockerProvider().create(SandboxSpec(image="nest", saved="minicomb-1:/mc", kept="/mc"))
+    assert type(caught.value) is MinicombError
+    await DockerProvider().forget("minicomb-1:/mc")
+    calls = (tmp_path / "calls").read_text()
+    assert "volume rm" not in calls and "run" not in calls
+
+
 async def test_a_setup_that_fails_may_work_later_and_leaves_no_image(docker, tmp_path):
     images = tmp_path / "images"
     images.mkdir()

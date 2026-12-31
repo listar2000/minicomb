@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 import minicomb.harbor  # noqa: F401
-from minicomb import SettingsError, step
+from minicomb import SettingsError, TransientError, step
 from minicomb.engine.inputs import Entry
 from minicomb.engine.plugins import Plugins
 from minicomb.engine.preflight import check_agent
@@ -136,7 +136,10 @@ async def test_an_own_harness_may_have_its_model_in_the_sandbox():
         await check_agent(replace(agent, harness="pi"), provider, Plugins(Settings()))
 
 
-async def test_a_computer_that_cannot_hold_an_item_is_noticed_before_anything_is_paid(service, monkeypatch, tmp_path):
+@pytest.mark.parametrize("error", [SettingsError, TransientError])
+async def test_a_computer_that_cannot_hold_an_item_is_noticed_before_anything_is_paid(
+    service, monkeypatch, tmp_path, error
+):
     """`--dry` starts nothing, and a pipeline without agents may not need Docker at all."""
     happened = []
 
@@ -145,7 +148,7 @@ async def test_a_computer_that_cannot_hold_an_item_is_noticed_before_anything_is
 
     async def refuses(*_) -> None:
         happened.append("tried")
-        raise SettingsError("no rights")
+        raise error("no rights")
 
     async def pay(*_) -> None:
         happened.append("paid")
@@ -155,11 +158,11 @@ async def test_a_computer_that_cannot_hold_an_item_is_noticed_before_anything_is
     monkeypatch.setattr(OpenAIEndpoint, "check", pay)
     await check(judge(service, "small") + '[agent.writer]\nmodel = "far:some/model"\n' + FAR.replace("proxy", "far"))
     assert happened == ["paid"]
-    with pytest.raises(SettingsError, match="no rights"):
-        await run_pipeline(pipeline, None, tmp_path / "june", load_settings(Path("minicomb.toml")))
+    with pytest.raises(error, match="no rights"):
+        await run_pipeline(pipeline, [Entry()], tmp_path / "june", load_settings(Path("minicomb.toml")))
     assert happened == ["paid", "tried"]
     await check(judge(service, "small"))
-    await run_pipeline(pipeline, None, tmp_path / "july", load_settings(Path("minicomb.toml")))
+    await run_pipeline(pipeline, [Entry()], tmp_path / "july", load_settings(Path("minicomb.toml")))
     assert happened == ["paid", "tried", "paid", "paid"]
 
 

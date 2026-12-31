@@ -11,14 +11,13 @@ may expect that the run has started, and it can raise `SettingsError` when it is
 
 from __future__ import annotations
 
-from contextlib import suppress
 from dataclasses import replace
 from typing import Any
 from urllib.parse import urlsplit
 
 from minicomb.engine.layers import try_machine
 from minicomb.engine.plugins import Plugins, services, spec_of
-from minicomb.errors import SettingsError, TransientError
+from minicomb.errors import SettingsError
 from minicomb.protocols import SandboxProvider
 from minicomb.providers import ProviderSettings
 from minicomb.settings import DEFAULT, AgentSettings, LLMSettings
@@ -38,8 +37,7 @@ async def check_settings(plugins: Plugins, *, may_start: bool) -> None:
                 raise SettingsError(f"agent.{agent.name}: `privileged` works only where all agents share one sandbox")
             await _check_agent(agent, plugins)
     if may_start and (machines := machines_to_try(plugins)):
-        with suppress(TransientError):  # Then the first item finds out, and tries again.
-            await try_machine(machines, plugins.spec_for_agents())
+        await try_machine(machines, plugins.spec_for_agents())
     # Only the requests of LLMs come from this machine, so only these can be tried here.
     llms: dict[str, list[LLMSettings]] = {}
     for llm in settings.llms.values():

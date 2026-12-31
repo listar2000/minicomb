@@ -248,7 +248,7 @@ from minicomb import Agent
 Agent(name: str)
 ```
 
-A model that works in a sandbox. The settings table `agent.<name>` says which model, harness and sandbox.
+A model that works in a sandbox. The settings table `agent.<name>` says which model and harness.
 
 - `agent.name: str`
 

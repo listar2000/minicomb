@@ -210,15 +210,16 @@ class DockerProvider:
         await to_the_end(_remove(id))
 
     async def forget(self, saved: str) -> None:
-        # It fails while a container has the volume.
-        await _docker("volume", "rm", "--force", _volume(saved))
+        with suppress(SaveGone):
+            if await _label_of(volume := _volume(saved)):
+                await _docker("volume", "rm", "--force", volume)  # It fails while a container has it.
 
     async def _clean(self, image: str, keep_s: float) -> None:
         """Remove what expired, once. Which volumes are not even that old, their labels say."""
         if self._has_cleaned:
             return
         self._has_cleaned = True
-        with suppress(MinicombError, TimeoutError):
+        with suppress(MinicombError, TimeoutError, ValueError):
             async with asyncio.timeout(CLEAN_S):
                 listed = await _checked("volume", "ls", "--format", f'{{{{.Name}}}} {{{{.Label "{LABEL}"}}}}')
                 made = re.findall(r"^(minicomb-[0-9a-f]{32}) (\d+)$", listed.stdout, re.MULTILINE)
@@ -377,7 +378,9 @@ class DockerMachine(DockerSandbox):
 
     async def start(self, image: str) -> None:
         self._image, volume = image, _volume(self._save)
-        if not self._is_saved:
+        if self._is_saved:
+            await _check_volume(volume)
+        else:
             await _checked("volume", "create", "--label", f"{LABEL}={time.time():.0f}", volume)
         try:
             await self._run(image, *MACHINE, "--volume", f"{self._save}:nocopy", name=volume)
@@ -385,9 +388,14 @@ class DockerMachine(DockerSandbox):
             raise
         except MinicombError as error:
             if "is already in use by container" in str(error):
-                raise TransientError(f"docker: another container called {volume} has the files of this item") from None
+                raise TransientError(
+                    f"docker: another container called {volume} has the files of this item; if no run is at work, "
+                    "remove it with `docker rm --force`"
+                ) from None
             raise _refused(error) from error
-        await _check_volume(volume)  # Only now, because Docker makes an empty one if somebody has just removed it.
+        if not await _label_of(volume):  # Somebody has just removed it, and Docker made an empty one.
+            self._is_saved = False
+            raise SaveGone(f"docker has no volume {volume} any more")
 
     async def prepare(self) -> None:
         prepared = await _docker("exec", self.container, "bash", "-ec", PREPARE)
@@ -403,8 +411,12 @@ class DockerMachine(DockerSandbox):
         return self._save
 
     async def _keep(self, keep_s: float) -> None:
-        until = f"{self._save.partition(':')[2]}/{UNTIL}"
-        noted = await self.exec(f"echo $(($(date +%s) + {math.ceil(keep_s)})) > {until}.new && mv {until}.new {until}")
+        folder = self._save.partition(":")[2]
+        noted = await self.exec(
+            f"cd {folder} && now=$(date +%s) && [[ $now =~ ^[0-9]{{10}}$ ]] && "
+            f"echo $((now + {math.ceil(keep_s) + 1})) > {UNTIL}.new && sync {UNTIL}.new && "
+            f"mv {UNTIL}.new {UNTIL} && sync ."
+        )
         if noted.exit_code:
             raise _error(_said(noted))
 
@@ -432,29 +444,43 @@ def _volume(save: str) -> str:
 async def _remove_if_old(name: str, image: str, now: float) -> None:
     """Remove a volume if its last save has expired. Meanwhile nobody can begin to write to it, because a container that
     never runs has the name that this needs. Another one only lets Docker read the file, so no image sees the volume."""
-    if (await _docker("create", "--pull", "never", "--name", name, image, "true")).exit_code:
+    holding = await _docker("create", "--pull", "never", "--name", name, image, "true")
+    if holding.exit_code:
         return  # Somebody works with it.
-    containers = [name]
+    containers = [holding.stdout.strip()]
     try:
         await _check_volume(name)
-        looking = await _checked("create", "--pull", "never", "--volume", f"{name}:/volume:ro,nocopy", image, "true")
+        volume = ("--volume", f"{name}:/volume:ro,nocopy")
+        looking = await _checked("create", "--pull", "never", "--name", f"{name}-look", *volume, image, "true")
         containers.append(looking.stdout.strip())
         with tempfile.TemporaryDirectory() as folder:
             await _checked("cp", f"{containers[1]}:/volume/{UNTIL}", folder)
-            until = int(Path(folder, UNTIL).read_text())
-        await _checked("rm", "--volumes", containers.pop())
-        if until < now:
+            until = Path(folder, UNTIL).read_text().strip()
+        await _checked("rm", "--volumes", containers[1])
+        del containers[1]
+        if re.fullmatch(r"\d{10}", until) and int(until) < now:
             await _checked("volume", "rm", name)
     finally:
         await _docker("rm", "--volumes", *containers)
 
 
 async def _check_volume(name: str) -> None:
+    """Raise `SaveGone` when there is no such volume, and refuse one that only looks like it."""
+    if not await _label_of(name):
+        raise MinicombError(
+            f"docker's volume {name} lacks the label {LABEL}, so minicomb did not make it. If you brought it back "
+            "yourself, make it again with that label, or remove it to start the item from nothing"
+        )
+
+
+async def _label_of(name: str) -> str:
+    """When minicomb made this volume, or nothing if somebody else did."""
     found = await _docker("volume", "inspect", "--format", f'{{{{index .Labels "{LABEL}"}}}}', name)
-    if found.exit_code and not found.stderr.rstrip().endswith(f"get {name}: no such volume"):
+    if found.exit_code:
+        if found.stderr.rstrip().endswith(f"get {name}: no such volume"):
+            raise SaveGone(f"docker has no volume {name}")
         raise _error(_said(found))
-    if not found.stdout.strip():
-        raise SaveGone(f"docker has no volume {name} of minicomb")
+    return found.stdout.strip()
 
 
 async def _remove(name: str) -> None:

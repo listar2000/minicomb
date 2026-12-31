@@ -10,7 +10,7 @@ image = "python:3.12"
 
 It needs a running Docker and the `docker` command, and no account. On Linux, your user has to be [in the group `docker`](https://docs.docker.com/engine/install/linux-postinstall/). It is tested on Linux with Docker 26.1.4 and 29.10.2. Podman is not supported. We have not tried Docker Desktop on a Mac.
 
-An item has one container, in which all its agents work. That needs Linux 6.8 or newer, which `uname -r` shows, and [some rights](#what-the-container-may-do) that ordinary containers do not have. Before a run pays for anything, minicomb tries such a container for a moment, and an error says what your Docker refuses. Amazon Linux 2023 had an older one until August 2026, and [can be updated](https://docs.aws.amazon.com/linux/al2023/ug/kernel-update.html).
+An item has one container, in which all its agents work. That needs Linux 6.8 or newer, which `uname -r` shows, and [some rights](#what-the-container-may-do) that ordinary containers do not have. Before a run with an agent pays for anything, minicomb tries such a container for a moment, and an error says what your Docker refuses. If only something passing was wrong, such as a download, start the run again. Amazon Linux 2023 had an older one until August 2026, and [can be updated](https://docs.aws.amazon.com/linux/al2023/ug/kernel-update.html).
 
 - A Dockerfile is built with a network, also for a sandbox that has none.
 - An agent needs `network = true`. It has to reach its model, and Docker cannot open a closed network for one host. A sandbox without an agent, such as that of a check, can do without a network.
@@ -23,13 +23,13 @@ An item has one container, in which all its agents work. That needs Linux 6.8 or
 
 An item's files and the sessions of its agents are in a Docker volume called `minicomb-*`, which stays when the container is gone. So a run that broke off [goes on from there](../record.md#resuming), and `minicomb fetch` finds the files. The volume can hold what an agent read, and keys too if an agent wrote them down.
 
-Minicomb removes a volume when its last save is 30 days old. A later run does that, whatever it works on, and leaves volumes alone that minicomb did not make. To remove all of them at once, while nothing runs:
+Minicomb removes a volume when its last save is 30 days old. A later run does that, whatever it works on, and leaves volumes alone that minicomb did not make. To remove all of them at once, while nothing runs, also the new ones and those of everybody else who uses this Docker:
 
 ```sh
-docker volume ls --quiet --filter label=minicomb.save --filter name=minicomb- | xargs docker volume rm
+docker volume ls --quiet --filter label=minicomb.save --filter 'name=^minicomb-' | xargs docker volume rm
 ```
 
-`docker volume prune --all` deletes them too, and `docker system prune` does not. An item whose volume is gone makes its calls again and pays for them again, and so does one that goes on with another Docker, such as on another computer.
+`docker volume prune --all` deletes them too, and `docker system prune` does not. An item whose volume is gone makes its calls again and pays for them again, and so does one that goes on with another Docker, such as on another computer. If you bring a volume back from a backup, give it its label `minicomb.save` again, or minicomb refuses it.
 
 ## What the container may do
 

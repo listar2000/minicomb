@@ -109,8 +109,7 @@ What is probably a mistake, but not certainly, is only [a `note:`](cli.md#minico
 | `harness` | A Harbor agent: its name, such as `terminus-2`, or `package.module:Class`. |
 | `reply_timeout_s` | How long it may work on the task, or on each of its steps. A shorter limit of the task holds, unless only some of its steps have one. |
 | `options` | Arguments of the Harbor agent. |
-| `sandbox` | Not used. The task describes its environment, and `[service.harbor]` says where it runs. |
-| `env`, `pass_env`, `privileged` | An error, because Harbor makes the sandbox. `[service.harbor]` has [a `pass_env` of its own](harbor.md#keys) for the keys that Harbor needs. |
+| `env`, `pass_env`, `privileged` | An error, because Harbor makes the sandbox, as the task describes it. `[service.harbor]` says where, and has [a `pass_env` of its own](harbor.md#keys) for the keys that Harbor needs. |
 
 [Harbor](harbor.md) says which of its agents to choose, where trials run, and which keys Harbor gets.
 

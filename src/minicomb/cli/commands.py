@@ -240,12 +240,14 @@ def _resume(
         load_keys(folder)  # Also for a sandbox that an item left which does not go on.
 
     hows: dict[str, How] = {}
+    different: list[How] = []
     for command, ids in _alike(commands, items_to_resume(record, item, rejected=rejected, redo=redo)):
         how = _load(_changed(command, changes), at_once)
+        different.append(how)
         hows |= dict.fromkeys(ids, how)
         for doubt in _doubts(how, {id: state.items[id] for id in ids}):
             print_note(doubt)
-    _tell_of_trying(hows.values())
+    _tell_of_trying(different)
     run = functools.partial(resume, record, hows, item, rejected=rejected, redo=redo, seen=state)
     return _work(run, Record(record.absolute()), item, events)
 
