@@ -118,8 +118,9 @@ No comment or name in it may say what is wrong or special about it, because a ju
 work $claim. `sentence` quotes what settles it: words of the instruction, or a fact on the machine.
 
 Each must be plainly $claim, and differ from the others in what it tests. Prefer what a real solver would hand in to \
-what nobody would. Don't write one whose reward you already know from reading the tests, unless you expect the reward \
-to be the wrong one: that one is what we look for. End your reply when the folders are complete."""
+what nobody would, and begin with those that you expect to get the wrong reward: they are what we look for. If you \
+expect none to, hand in the two that come closest, because tests surprise their readers. End your reply when the \
+folders are complete."""
 
 _AGAIN = """\
 These are the rewards:
@@ -138,7 +139,7 @@ def _fill(text: str, **values: object) -> str:
     return text
 
 
-@step(writes="probes/")
+@step(writes="probes/**")
 async def probe(
     ws: Workspace,
     maker: Agent,
