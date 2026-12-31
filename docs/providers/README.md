@@ -109,7 +109,7 @@ Minicomb looks only at the reason, so a mistake in your pipeline that fails ever
 Minicomb shows what each item, agent and attempt cost. It takes what the service says, and otherwise an estimate:
 
 1. **The service.** Vercel AI Gateway and OpenRouter say with each answer what it cost, and so do some proxies.
-2. **Public prices.** Minicomb takes the tokens, and the prices in [genai-prices](https://github.com/pydantic/genai-prices). What the service still had in its cache counts at its own, lower price. If the provider said what other requests of the run to this model cost, the estimate goes up or down by as much as those differed from the public prices.
+2. **Public prices.** Minicomb takes the tokens, and the prices in [genai-prices](https://github.com/pydantic/genai-prices). What the service still had in its cache counts at its own, lower price. If the provider asked more or less than that for other requests to this model since the run began or was resumed, the estimate goes up or down as much. Only requests that found nothing in the cache count for this, because companies differ most in what a cached token costs. So the estimate can still be a little off.
 
 For a solver, minicomb takes [what Harbor reports](../harbor.md#cost).
 

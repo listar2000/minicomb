@@ -109,14 +109,20 @@ async def test_a_cost_that_the_service_did_not_say_is_an_estimate(world, monkeyp
 
 
 def test_an_estimate_follows_what_the_provider_asked_so_far():
-    prices, said, unsaid = Prices(), Usage(10_000, 1_000, 0.5), Usage(20_000, 2_000, is_sum=True)
-    public = price_of(unsaid, KNOWN)
-    assert public
+    prices, unsaid = Prices(), Usage(1_000_000, 100_000, is_sum=True)
+    small, large = Usage(10_000, 1_000), Usage(30_000, 3_000)
+    public, one = price_of(unsaid, KNOWN), price_of(small, KNOWN)
+    assert public and one
     assert prices.settled(unsaid, KNOWN, "vercel") == replace(unsaid, cost_usd=public, is_estimate=True)
-    assert prices.settled(said, KNOWN, "vercel") is said
-    prices.settled(replace(said, cost_usd=9.0, is_estimate=True), KNOWN, "vercel")
-    assert prices.settled(unsaid, KNOWN, "vercel").cost_usd == pytest.approx(1.0)
+    prices.settled(replace(small, cost_usd=2 * one), KNOWN, "vercel")
+    prices.settled(replace(large, cost_usd=10 * one), KNOWN, "vercel")
+    for other in ({"cache_read_tokens": 9_000}, {"is_estimate": True}):
+        said = replace(small, cost_usd=99.0, **other)
+        assert prices.settled(said, KNOWN, "vercel") is said
+    assert prices.settled(unsaid, KNOWN, "vercel").cost_usd == pytest.approx(3 * public)
     assert prices.settled(unsaid, KNOWN, "proxy").cost_usd == public, "another provider asks something else"
+    other = "claude-opus-5-6"
+    assert prices.settled(unsaid, other, "vercel").cost_usd == price_of(unsaid, other)
 
 
 async def test_a_model_without_a_price_is_named_and_its_tokens_are_counted(world, monkeypatch, capsys):
