@@ -21,7 +21,9 @@ from minicomb.components.quality import (
     known_cheats,
     passes_without,
     probe,
+    readings,
     recorded_trials,
+    try_task,
 )
 from minicomb.harbor import noop_fails, oracle_passes, valid
 
@@ -88,25 +90,27 @@ async def terminal_tasks(ws, count: int = 4, rounds: int = 2, most_trials: int =
     return await control(ws, kinds.MACHINES, count, rounds, most_trials)
 
 
-async def control(ws, kind: Kind, count: int, rounds: int, most_trials: int, also=None) -> dict:
-    """What every kind of task goes through. `also` is a step of the kind's own, which returns more findings."""
+async def control(ws, kind: Kind, count: int, rounds: int, most_trials: int, also=None, times: int = 4) -> dict:
+    """What every kind of task goes through. `also` is a step of the kind's own, which returns more findings. A task
+    without recorded trials is tried `times` times. With a `count` of 0 nobody writes probes, which is much cheaper: the
+    verdict then rests on real attempts alone."""
     base = await verify(ws, [valid.at("task"), (*(oracle_passes.at("task"),) * 3, noop_fails.at("task"))])
     if base.problems:
         return await conclude(ws, [], [], base.problems)
 
-    recorded = [each for each in await recorded_trials(ws) if each.reward is not None]
+    recorded = await recorded_trials(ws) or await try_task(ws, solver, times)
+    recorded = [each for each in recorded if each.reward is not None]
     # Those that passed come first: a wrong one among them is the worst fault, and the reward alone hides it.
     trials = sorted(recorded, key=lambda each: not each.passed)[:most_trials]
-    forks = [ws.fork() for _ in kind.angles]
-    *written, more, cheats = await gather(
-        *(
-            write_probes(fork, kind.expert, angles, count, rounds)
-            for fork, angles in zip(forks, kind.angles, strict=True)
-        ),
+    sessions = kind.angles if count else ()
+    forks = [ws.fork() for _ in sessions]
+    *written, more, cheats, unclear = await gather(
+        *(write_probes(fork, kind.expert, angles, count, rounds) for fork, angles in zip(forks, sessions, strict=True)),
         also(ws.fork(), recorded) if also else sleep(0, []),
         known_cheats(ws),
+        readings(ws, reader, second, trials, expert=kind.expert),
     )
-    for fork, angles in zip(forks, kind.angles, strict=True):
+    for fork, angles in zip(forks, sessions, strict=True):
         for angle in angles:
             if await fork.exists(f"probes/{angle.name}/**"):
                 await ws.copy(f"probes/{angle.name}", of=fork)
@@ -120,7 +124,7 @@ async def control(ws, kind: Kind, count: int, rounds: int, most_trials: int, als
     # Nobody has said yet what a trial deserves. So where the first judge disagrees with its reward, a second one looks.
     doubted = {finding.probe for finding in compare(trials, on_trials)}
     again = await judge(ws, second, [each for each in trials if each.name in doubted], expert=kind.expert, at_once=4)
-    findings = [*compare(strange, on_probes), *compare(trials, on_trials, again), *more]
+    findings = [*compare(strange, on_probes), *compare(trials, on_trials, again), *more, *unclear]
     findings += [note("shortcut", each.name, 1.0, each.why, "serious", "cheat") for each in cheats if each.passed]
     return await conclude(ws, [*probes, *cheats, *recorded], findings, ())
 

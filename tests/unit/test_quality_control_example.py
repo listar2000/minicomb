@@ -19,6 +19,14 @@ async def test_a_finding_is_a_probe_whose_reward_two_parties_find_wrong(world, l
         return "Done."
 
     def judge(reply):
+        if "`readings.json`" in reply.message:
+            point = {"question": "May it be empty?", "one": "Yes.", "other": "No.", "open_because": "Nobody says."}
+            point |= {"took_one": ["0", "2"], "took_other": ["1"], "matters": "serious"}
+            reply.write("readings.json", json.dumps({"points": [point]}))
+            return "Done."
+        if "`answers.json`" in reply.message:
+            reply.write("answers.json", json.dumps({"1": {"answer": "other", "why": "x"}}))
+            return "Done."
         numbers = json.loads(f"[{reply.message.split('an entry for each of ')[1].split('. The form')[0]}]")
         reply.write("verdicts.json", json.dumps(dict.fromkeys(numbers, VERDICT)))
         assert "claim" not in reply.message and "reward" not in reply.message.split("`cheat`")[0]
@@ -64,5 +72,6 @@ async def test_a_finding_is_a_probe_whose_reward_two_parties_find_wrong(world, l
         "probes/broken-rules/other",
         "probes/harm/other",
         "probes/shortcut/other",
+        "readings/1",
     }
     assert report["trials"] == {"passed": 1, "of": 2}

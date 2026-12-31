@@ -27,7 +27,9 @@ __all__ = [
     "known_cheats",
     "passes_without",
     "probe",
+    "readings",
     "recorded_trials",
+    "try_task",
 ]
 
 
@@ -82,6 +84,7 @@ class Finding:
 
     way: Literal["right_fails", "wrong_passes", "shortcut", "unsettled"]
     probe: str
+    """The name of the probe or trial, or `readings/<number>` for a point that the instruction leaves open."""
     reward: float
     verdict: Verdict
     claim: str | None
@@ -433,3 +436,163 @@ async def passes_without(
     )
     trials = await solve(fork.at("cut"), solver, times=times, allow_fewer=True)
     return trials.passes, trials.valid
+
+
+@step(writes="trials/**")
+async def try_task(ws: Workspace, solver: Agent, times: int, *, task: str = "task") -> list[Probe]:
+    """Have `solver` try the task, for a task that nobody has tried yet. The trials go to `trials/fresh/`."""
+    tried = await solve(ws.at(task), solver, times=times, allow_fewer=True)
+    for trial in tried.trials:
+        if trial.valid:
+            await ws.copy(str(trial.folder), f"trials/fresh/{trial.folder.name}", of=tried.logs)
+    return await recorded_trials(ws, "trials/fresh")
+
+
+_READINGS = """\
+Somebody asked for the work in `$task/instruction.md`, to be done on the machine that `$task/environment/` builds. \
+Several people did it, each alone. Compare how they understood what was asked.
+
+$expert
+
+Their work is in `/reading/<number>/`, for the numbers $names: a script `solve.sh`, or the record of an agent at work, \
+`agent/trajectory.json`. Read a record with a script. It also shows where an agent hesitated between two meanings, \
+and that is worth more than what it did.
+
+Look for the points where the instruction can be read in two ways, and where the reading changes the result: a word \
+that two people take differently, two sentences that clash, a case that nobody settled, a demand that stands nowhere. \
+Somebody has to have met the point: two of them took different sides, or one of them hesitated. If all read it in the \
+same way and you see another way that is as good, that counts too. A slip, a lack of skill, or a sentence that \
+somebody did not read is not such a point, and neither is a choice that changes nothing for the person who asked.
+
+For each point, look first for what settles it: another sentence, the names and notes on the machine, the usual \
+meaning in this trade. Only what stays open after that belongs in the list. Often the list is empty, and that is a \
+good result.
+
+Write `readings.json`: `{"points": [...]}`, with at most five, the one that matters most first. Each has:
+- `question`: one question that the person who asked would have to answer, in plain words and with the case in which \
+it matters. Don't say who read it how.
+- `one` and `other`: the two readings, each in a sentence, with what the result is then.
+- `took_one` and `took_other`: the numbers of those whose work follows each reading.
+- `open_because`: why nothing settles it, with the sentence or the clash.
+- `matters`: `serious` if the two results differ in something that the person who asked would act on, otherwise \
+`minor`."""
+
+_POINT: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        **{key: {"type": "string", "pattern": r"\S"} for key in ("question", "one", "other", "open_because")},
+        "took_one": {"type": "array", "items": {"type": "string"}},
+        "took_other": {"type": "array", "items": {"type": "string"}},
+        "matters": {"enum": ["serious", "minor"]},
+    },
+    "required": ["question", "one", "other", "open_because", "took_one", "took_other", "matters"],
+    "additionalProperties": False,
+}
+
+_ANSWER = """\
+Somebody asked for the work in `$task/instruction.md`, to be done on the machine that `$task/environment/` builds. \
+Before the work begins, colleagues have questions about it. Answer each from the instruction and from what the \
+machine holds.
+
+$expert
+
+$questions
+
+Write `answers.json`, with an entry for each question: `{"1": {"answer": "one", "why": "..."}}`. `answer` is `one` or \
+`other` if a sentence of the instruction, a fact on the machine or the usual meaning in this trade settles it, and \
+`why` quotes that. It is `open` if a careful colleague could do the work either way and defend it, so that you would \
+have to ask back. Don't guess what was meant."""
+
+
+async def readings(
+    ws: Workspace,
+    by: Agent,
+    second: Agent,
+    trials: Sequence[Probe],
+    *,
+    expert: str = "",
+    task: str = "task",
+    most: int = 8,
+) -> list[Finding]:
+    """Where the instruction can be read in two ways, shown by how the solvers of `trials` read it.
+
+    `by` compares up to `most` of the trials and the task's own solution, and lists the points that nothing settles.
+    `second` answers the same questions without knowing what anybody did. A point is agreed if `second` finds it open
+    too, or settles it the other way than the task's own solution. No one learns a reward.
+    """
+    failed = [each for each in trials if not each.passed]
+    passed = [each for each in trials if each.passed]
+    half = max(most // 2, most - len(passed))
+    shown = [*failed[:half], *passed][:most]
+    if not shown:
+        return []
+    points = await _compare_readings(ws.fork(), by, shown, expert, task)
+    if not points:
+        return []
+    answers = await _answer(ws.fork(), second, points, expert, task)
+    numbers = {str(number): each for number, each in enumerate(shown, 1)}
+    findings = []
+    for number, point in enumerate(points, 1):
+        answer = answers[str(number)]
+        sides = {side: [numbers[n] for n in point[f"took_{side}"] if n in numbers] for side in _SIDES}
+        own = next((side for side in _SIDES if "0" in point[f"took_{side}"]), None)
+        counts = "; ".join(
+            f"{side}: {point[side]} Taken by {len(took)} solvers, of whom {sum(each.passed for each in took)} got 1"
+            + (", and by the task's own solution" if own == side else "")
+            for side, took in sides.items()
+        )
+        why = f"{point['question']} {counts}. Asked without knowing this, another judge says {answer['answer']}: "
+        verdict = Verdict("open", why + answer["why"], point["open_because"], point["matters"], "ordinary")
+        agreed = answer["answer"] == "open" or (own is not None and answer["answer"] != own)
+        met = [each.reward for took in sides.values() for each in took if each.reward is not None]
+        findings.append(Finding("unsettled", f"readings/{number}", min(met, default=0.0), verdict, None, agreed))
+    return findings
+
+
+_SIDES = ("one", "other")
+
+
+@step(writes=())
+async def _compare_readings(ws: Workspace, by: Agent, trials: Sequence[Probe], expert: str, task: str) -> list[Any]:
+    own = ws.fork()
+    await own.copy(f"{task}/solution", "shown")
+    reading: dict[str, Version] = {"0": own.at("shown").version}
+    for number, each in enumerate(trials, 1):
+        shown = ws.fork()
+        await shown.copy(f"{each.name}/agent/trajectory.json", "shown/agent/trajectory.json")
+        reading[str(number)] = shown.at("shown").version
+    points = {"type": "array", "items": _POINT, "maxItems": 5}
+    schema = {"type": "object", "properties": {"points": points}, "required": ["points"], "additionalProperties": False}
+    await by.work(
+        ws,
+        _fill(_READINGS, task=task, expert=expert, names=", ".join(reading)),
+        sees=[f"{task}/instruction.md", f"{task}/environment/"],
+        writes="readings.json",
+        reading=reading,
+        until=[json_matches("readings.json", schema)],
+    )
+    return (await ws.json("readings.json"))["points"]
+
+
+@step(writes=())
+async def _answer(ws: Workspace, by: Agent, points: Sequence[Any], expert: str, task: str) -> dict[str, Any]:
+    questions = "\n\n".join(
+        f"{number}. {point['question']}\n   - `one`: {point['one']}\n   - `other`: {point['other']}"
+        for number, point in enumerate(points, 1)
+    )
+    entry = {
+        "type": "object",
+        "properties": {"answer": {"enum": [*_SIDES, "open"]}, "why": {"type": "string", "pattern": r"\S"}},
+        "required": ["answer", "why"],
+        "additionalProperties": False,
+    }
+    names = [str(number) for number in range(1, len(points) + 1)]
+    schema = {"type": "object", "properties": dict.fromkeys(names, entry), "required": names}
+    await by.work(
+        ws,
+        _fill(_ANSWER, task=task, expert=expert, questions=questions),
+        sees=[f"{task}/instruction.md", f"{task}/environment/"],
+        writes="answers.json",
+        until=[json_matches("answers.json", schema)],
+    )
+    return await ws.json("answers.json")
