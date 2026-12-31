@@ -100,7 +100,7 @@ A copy of a folder goes without what a pattern with `!` leaves out. A link right
 
 A link out of the workspace is left out, and so is one to the whole workspace from a folder that stands alone. An item fails if links add more than 200,000 files to one such folder, or more than 64 copies of folders in each other, because folders full of links to each other could fill your disk.
 
-The record also has a list of the files of every version. The provider keeps the last save for 30 days. `minicomb fetch` gets the versions still available. For `agent.work`, the record can also have the thoughts and commands of the latest session, as the harness reports them.
+The record also has a list of the files of every version. The provider keeps the last save for 30 days. `minicomb export --version` gets the versions still available. For `agent.work`, the record can also have the thoughts and commands of the latest session, as the harness reports them.
 
 **So for you:** name in the pipeline's `writes` only what you want to pass on. Large files in between may stay in the folder, and never travel.
 

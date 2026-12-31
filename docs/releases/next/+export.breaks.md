@@ -1,0 +1,1 @@
+**`minicomb export RECORD ITEM --version VERSION --to FOLDER` takes the place of `minicomb fetch`.** The files are in a folder of the item in `FOLDER`, such as `before/heron/`, so `FOLDER` need not be empty. In Python, [`export`](/docs/record.md#every-version-of-the-files) of `minicomb.engine.export` does the same.

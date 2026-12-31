@@ -19,16 +19,16 @@ runs/june/
 
 Resuming reads only the `item.json`, `events.jsonl`, `input/`, `history/` and `services/` of each item. You can build on `output/`, `workspace/`, `last-attempt/`, `item.json` and `events.jsonl`. For a script, [`minicomb show --json`](cli.md#as-json) has what the pages say. When no command works in it, you can copy, move or rename the whole record, and resuming still finds the saved calls.
 
-- **`item.json`** is there before the item starts, with what was asked for. Its `input` has the prompt, and the path of the file or folder as you gave it. `output` is the name that the input file has for its output, or the ID. It gets a `status` when the item has ended, and only then the rest. `ran` says when it began and ended each time that it ran, also after a lost machine, in seconds since the Unix epoch, and `seconds` and `cost` count all of them. If `some_cost_unknown` is true, the cost in dollars may be higher, and with `some_cost_estimated` a part of it is [an estimate](providers/README.md#what-it-costs).
+- **`item.json`** is there before the item starts, with what was asked for. Its `input` has the prompt, and the path of the file or folder as you gave it. `output` is the name of its folder when you export it, from the input file, or else the ID. It gets a `status` when the item has ended, and only then the rest. `ran` says when it began and ended each time that it ran, also after a lost machine, in seconds since the Unix epoch, and `seconds` and `cost` count all of them. If `some_cost_unknown` is true, the cost in dollars may be higher, and with `some_cost_estimated` a part of it is [an estimate](providers/README.md#what-it-costs).
 - **`input.json`** is an [input file](cli.md#the-input-file) for the same inputs. So `minicomb run PIPELINE -i runs/june/input.json --out RECORD` starts a new run from them, also when your files are gone.
-- **`output/`** has what the pipeline's own step [`writes`](pipelines.md#steps), so it is all you need to pass on. A link stays one if what it leads to is there too. A link to another file of the step becomes that file, and any other is left out. If a pattern with `*` and a slash at its end, such as `*/` or `tasks/*/`, delivers several folders, each of them [stands alone](under-the-hood.md#what-comes-to-your-computer).
+- **`output/`** has what the pipeline's own step [`writes`](pipelines.md#steps), so it is all you need to pass on. [`minicomb export`](cli.md#minicomb-export-record-item---to-folder) copies it out of the record. A link stays one if what it leads to is there too. A link to another file of the step becomes that file, and any other is left out. If a pattern with `*` and a slash at its end, such as `*/` or `tasks/*/`, delivers several folders, each of them [stands alone](under-the-hood.md#what-comes-to-your-computer).
 - **`workspace/`** has the files as the pipeline's own step had them, without what was only in a fork or in a step that did not finish.
 - **`sessions/`** in the folder of a saved call has a file for each session of an agent, also a judge's, if the [harness](harnesses/README.md) keeps them: what the model thought, each command, and what it printed. It is saved after each reply, so it is there when an item fails later.
 - **`services/<name>/`** has a folder for each call of that [service](services.md), such as `call-1/`. If you delete one whose files the call returned, resuming makes the call again. In `harbor/`, each has the `logs` of a `solve`, and in `jobs/` what [Harbor's web page](harbor.md#looking-into-trials) shows.
 
 **Look for secrets before you pass a record on.** Minicomb takes out each key that `key_env` or `pass_env` names, except [in a form that it does not find](settings.md#keys-for-an-agent). It does not know other secrets. If an agent has a key from `pass_env`, treat all sessions as if they held it. While a service such as Harbor runs, its folder [may hold a key](harbor.md#looking-into-trials), also after a crash. Resuming replaces only the keys that it knows, and only in a folder where the service goes on.
 
-**A record is as trusted as code,** because resuming imports the modules that it names, and `fetch` the sandbox provider. Do not use one from someone whose code you would not run. A version of minicomb reads only records in its own format. For any other, it stops and names the version that wrote it.
+**A record is as trusted as code,** because resuming imports the modules that it names, and `export --version` the sandbox provider. Do not use one from someone whose code you would not run. A version of minicomb reads only records in its own format. For any other, it stops and names the version that wrote it.
 
 ## Several commands at the same time
 
@@ -38,19 +38,19 @@ What a run has of its own is added up from its items: the cost is their sum, and
 
 ## Every version of the files
 
-Each reply, command or step that changes files makes a new [version](glossary.md#version) of the item's files. [`minicomb show RECORD ITEM`](cli.md#the-page-of-an-item) lists them, also those that a check turned down, and [`minicomb fetch`](cli.md#minicomb-fetch-record-item-version---to-folder) puts the files of one into a folder. In Python:
+Each reply, command or step that changes files makes a new [version](glossary.md#version) of the item's files. [`minicomb show RECORD ITEM`](cli.md#the-page-of-an-item) lists them, also those that a check turned down, and [`minicomb export --version`](cli.md#minicomb-export-record-item---to-folder) copies all files of one. In Python:
 
 ```python
 from pathlib import Path
 
-from minicomb.engine.fetch import fetch
+from minicomb.engine.export import export
 from minicomb.engine.record import open_record
 
 record = open_record(Path("runs/june"))
 for version in record.versions("otter"):
     print(version.id, version.by, version.agent, version.files["changed"]["first"])
 
-await fetch(record, "otter", "b6d0852", Path("otter-b6d0852"))
+await export(record, Path("before"), "otter", "b6d0852")  # They are in before/otter/ then.
 ```
 
 The record always has the names, sizes and hashes of the files of each version. Their contents are on the item's [machine](glossary.md#machine). The [sandbox provider](sandboxes/README.md) saves them in the background, usually seconds after a change, and keeps the last save for 30 days, also when the item has ended. What no save has is lost with the machine. With Docker, the save is [a volume on your computer](sandboxes/docker.md#where-the-files-are).

@@ -162,7 +162,7 @@ An AI model, by the ID that its [provider](#provider) has for it. The settings w
 
 ## Output
 
-The files that the [pipeline](#pipeline) `writes`, once its [item](#item) is done, in the item's folder in the [record](#record). Each item has one output, however many [tasks](#task) are in it.
+The files that the [pipeline](#pipeline) `writes`, once its [item](#item) is done, in the item's folder in the [record](#record). Each item has one output, however many [tasks](#task) are in it. `minicomb export` [copies it](cli.md#minicomb-export-record-item---to-folder) out of the record.
 
 ## Part
 
@@ -290,7 +290,7 @@ A [judge](#judge)'s answer to a [rubric](#rubric): points, a reason and quotes f
 
 ## Version
 
-A [workspace](#workspace) as it was at one moment. It never changes, a pipeline can [read it and copy from it](pipelines.md#versions-and-forks), and `minicomb fetch` [brings its files here](record.md#every-version-of-the-files).
+A [workspace](#workspace) as it was at one moment. It never changes, a pipeline can [read it and copy from it](pipelines.md#versions-and-forks), and `minicomb export --version` [copies its files](record.md#every-version-of-the-files) to a folder.
 
 ## View
 

@@ -177,7 +177,7 @@ To run the pipeline at the top, follow [Your first task](docs/harbor.md#your-fir
 | Guide | What it covers |
 | --- | --- |
 | [Settings](docs/settings.md) | `minicomb.toml`, and what overrides what. |
-| [Command line](docs/cli.md) | `run`, `watch`, `show`, `fetch` and `providers`, and how to read their pages. |
+| [Command line](docs/cli.md) | `run`, `resume`, `watch`, `show`, `export` and `providers`, and how to read their pages. |
 | [Record](docs/record.md) | What a run saves, and the exact rules of resuming. |
 | [Harbor](docs/harbor.md) | Running solvers at Harbor tasks. |
 

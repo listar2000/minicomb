@@ -17,7 +17,7 @@ from minicomb.engine.plugins import spec_of
 from minicomb.engine.record import Record
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.trees import CommitId
-from minicomb.errors import MinicombError, SaveGone, SettingsError, TransientError, instead
+from minicomb.errors import MinicombError, SaveGone, TransientError, instead
 from minicomb.settings import SandboxSettings, load_plugin
 from minicomb.waiting import to_the_end
 
@@ -26,15 +26,13 @@ LIFETIME_S = 3600
 
 
 async def fetch(record: Record, id: str, version: str, to: Path) -> list[str]:
-    """Put the files of a version of the item `id` into the folder `to`, which has to be new or empty. `version` is its
-    ID, or a beginning of it that no other has. Return the IDs of sandboxes that were started and could not be stopped.
-    They end by themselves after `LIFETIME_S`.
+    """Put the files of a version of the item `id` into the folder `to`, which is not there yet. `version` is its ID, or
+    a beginning of it that no other has. Return the IDs of sandboxes that were started and could not be stopped. They
+    end by themselves after `LIFETIME_S`.
 
     Raise `MinicombError` when there is no such version, or when its files are gone."""
     record.item(id)  # Raises an error for an unknown one.
     commit = _find(record, id, version)
-    if to.exists() and not (to.is_dir() and next(to.iterdir(), None) is None):
-        raise SettingsError(f"{to} is not an empty folder; name another one")
     left = set[str]()
     if not await _try(record, id, None, commit, to, left):
         await _fetch_from_save(record, id, commit, to, left)

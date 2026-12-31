@@ -314,6 +314,49 @@ async def pipe(ws, tone):
     assert calls() == looked, "no finished call is made again"
 
 
+def test_export_copies_the_output_of_each_item_that_is_done_and_changes_nothing_that_is_there(capsys):
+    items("heron", "owl", "wren")
+    entries = [{"folder": "items/heron", "output": "guide"}, {"folder": "items/owl"}, {"folder": "items/wren"}]
+    Path("inputs.json").write_text(json.dumps({"items": entries}))
+    pipe = pipeline("""
+@step(writes=["page.md", "photos/"])
+async def pipe(ws):
+    name = await ws.read("input/name.txt")
+    if name == "wren":
+        raise Reject("nobody has seen one")
+    await ws.write("page.md", name)
+    await ws.write("photos/1.txt", "A photo.")
+    await ws.write("scrap.md", "Not for others.")
+""")
+    assert minicomb("run", pipe, "-i", "inputs.json", "--out", "june") == 1
+    heron, owl = ({"page.md": name, "photos/1.txt": "A photo."} for name in ("heron", "owl"))
+    whole = {f"guide/{name}": text for name, text in heron.items()} | {f"owl/{n}": text for n, text in owl.items()}
+    capsys.readouterr()
+
+    assert minicomb("export", "june", "--to", "out/all") == 0
+    assert read_files(Path("out")) == {f"all/{name}": text for name, text in whole.items()}
+    assert capsys.readouterr().out.splitlines() == [
+        "2 outputs are in out/all/, each in a folder of its own.",
+        "1 rejected item has none.",
+    ]
+
+    assert minicomb("export", "june", "heron", "--to", "one") == 0
+    assert read_files(Path("one")) == {f"guide/{name}": text for name, text in heron.items()}
+    assert "one/guide/" in capsys.readouterr().out
+
+    write_files(Path("mine"), {"owl": "My notes on owls."})
+    for command, problem in (
+        (["june", "--to", "mine"], "mine/owl is there already; choose another --to"),
+        (["june", "wren", "--to", "new"], "wren is rejected, and only an item that is done has an output"),
+        (["june", "--to", "june/items"], "june/items is in the record"),
+        (["june", "--version", "3f2a91c", "--to", "new"], "--version goes with an ITEM"),
+    ):
+        assert minicomb("export", *command) == 2
+        assert problem in capsys.readouterr().err
+    assert read_files(Path("mine")) == {"owl": "My notes on owls."}, "all of it is copied, or nothing"
+    assert not Path("new").exists()
+
+
 def test_redo_repeats_the_saved_calls_of_the_step_it_names():
     pipe = pipeline("""
 @step

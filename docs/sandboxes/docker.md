@@ -21,7 +21,7 @@ An item has one container, in which all its agents work. That needs Linux 6.8 or
 
 ## Where the files are
 
-An item's files and the sessions of its agents are in a Docker volume called `minicomb-*`, which stays when the container is gone. So a run that broke off [goes on from there](../record.md#resuming), and `minicomb fetch` finds the files. The volume can hold what an agent read, and keys too if an agent wrote them down.
+An item's files and the sessions of its agents are in a Docker volume called `minicomb-*`, which stays when the container is gone. So a run that broke off [goes on from there](../record.md#resuming), and `minicomb export` finds the files. The volume can hold what an agent read, and keys too if an agent wrote them down.
 
 Minicomb removes a volume when its last save is 30 days old. A later run does that, whatever it works on, and leaves volumes alone that minicomb did not make. To remove all of them at once, while nothing runs, also the new ones and those of everybody else who uses this Docker:
 

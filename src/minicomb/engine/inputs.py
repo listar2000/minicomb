@@ -201,7 +201,7 @@ def _problems(entries: Mapping[int, Entry], folder: Path, needs: Needs, file: Pa
     """What each entry has, without those that the pipeline cannot take: for them, that is the better error."""
     for number, entry in entries.items():
         at = f"{file}, item {number}: " if file else ""
-        if entry.output is not None and not _is_name(entry.output):
+        if entry.output is not None and not is_name(entry.output):
             yield f'{at}"{entry.output}" is not a name; an output is one folder'
         if entry.file and entry.folder:
             yield f"{at}it has a file and a folder; put the file in the folder"
@@ -233,7 +233,8 @@ def _different(entries: Mapping[int, Entry], shapes: Mapping[int, list[str]], fi
             return
 
 
-def _is_name(output: str) -> bool:
+def is_name(output: str) -> bool:
+    """Whether an output can have this name: one folder, and not a way to another."""
     return output not in ("", "..") and Path(output).name == output
 
 

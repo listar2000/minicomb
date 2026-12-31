@@ -97,24 +97,24 @@ def look_at_all_versions(photo: bytes, provider: SandboxProvider, capsys) -> Non
         versions = json.loads(capsys.readouterr().out)["versions"]
         assert [version["by"] for version in versions] == ["input", "command", "reply", "reply"]
         here = [file.read_bytes() for file in (record.history(id) / "data").iterdir()]
-        assert b"Rain.\n" not in here, "`fetch` has to ask the save"
+        assert b"Rain.\n" not in here, "`export` has to ask the save"
         pages = []
-        fetched = versions if id == "heron" else versions[-1:]  # Each one starts a sandbox.
-        for version in fetched:
-            started, to = time.monotonic(), Path(f"{id}-{version['id'][:7]}")
-            assert main(["fetch", "june", id, version["id"][:7], "--to", str(to)]) == 0
-            page += f"{version['id'][:7]} fetched in {time.monotonic() - started:.1f} s\n"
+        exported = versions if id == "heron" else versions[-1:]  # Each one starts a sandbox.
+        for version in exported:
+            started, to = time.monotonic(), Path(version["id"][:7], id)
+            assert main(["export", "june", id, "--version", version["id"][:7], "--to", str(to.parent)]) == 0
+            page += f"{version['id'][:7]} exported in {time.monotonic() - started:.1f} s\n"
             assert (to / "photos/1.raw").read_bytes() == photo
             pages.append((to / "page.md").read_text() if (to / "page.md").exists() else None)
             if version["by"] != "input":
                 assert os.access(to / "photos/show", os.X_OK)
             assert (to / "photos/cover").is_symlink() == (version["by"] == "command")
-        assert pages == [None, None, "Rain.\n", last][-len(fetched) :]
+        assert pages == [None, None, "Rain.\n", last][-len(exported) :]
         assert ("output" in record.folders(id)) == (id == "heron")
         capsys.readouterr()
         with capsys.disabled():
             print(page)
-    assert open_record(Path("june")).state().machines == {}, "what `fetch` starts is not in the record, and it stops it"
+    assert open_record(Path("june")).state().machines == {}, "what `export` starts is stopped, and not in the record"
 
 
 async def leave_nothing(provider: SandboxProvider) -> None:

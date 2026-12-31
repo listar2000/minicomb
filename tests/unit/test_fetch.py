@@ -121,7 +121,7 @@ def test_ctrl_c_stops_the_sandbox_that_was_started(record, monkeypatch, capsys):
 
     monkeypatch.setattr(fakes.FakeSandboxProvider, "create", create)
     version = record.versions("item")[-1].id[:7]
-    assert main(["fetch", str(record.path), "item", version, "--to", "files"]) == 1
+    assert main(["export", str(record.path), "item", "--version", version, "--to", "files"]) == 1
     assert [sandbox.stops for sandbox in started] == [1]
     assert capsys.readouterr().out == ""
 
@@ -135,20 +135,20 @@ def test_a_sandbox_that_cannot_be_stopped_is_named(record, monkeypatch, capsys):
 
     monkeypatch.setattr(Layers, "holds", leaves_one)
     version = record.versions("item")[-1].id[:7]
-    assert main(["fetch", str(record.path), "item", version, "--to", "files"]) == 0
+    assert main(["export", str(record.path), "item", "--version", version, "--to", "files"]) == 0
     told = capsys.readouterr()
-    assert told.out == "The files of item are in files/\n"
+    assert told.out == "The files of item are in files/item/\n"
     assert "sb-7 could not be stopped; it stops by itself within an hour" in told.err
 
 
 def test_a_command_that_lacks_something_says_how_to_write_it(record, capsys):
     out, version = str(record.path), record.versions("item")[-1].id[:7]
     for command, problem in (
-        (["item", version], "Missing option '--to'"),
-        (["item", "f00", "--to", "files"], 'item has no version "f00"; there are'),
-        (["itme", version, "--to", "files"], 'has no item "itme"'),
+        (["item", "--version", version], "Missing option '--to'"),
+        (["item", "--version", "f00", "--to", "files"], 'item has no version "f00"; there are'),
+        (["itme", "--version", version, "--to", "files"], 'has no item "itme"'),
     ):
-        assert main(["fetch", out, *command]) == 2
+        assert main(["export", out, *command]) == 2
         assert problem in capsys.readouterr().err
 
 
