@@ -11,19 +11,14 @@ model = "vercel:your/model"
 | | [`pi`](pi.md), the default | [`claude-code`](claude-code.md) |
 | --- | --- | --- |
 | Models | Any | Claude, or any that the provider offers through Anthropic's Messages API |
-| What has only an estimated [cost](#cost) | Summing up a long session | That and subagents, unless the provider is Vercel AI Gateway or OpenRouter |
 
 You can also [write your own](custom.md) harness.
 
 A pipeline does not know which harness its agents have. The prompt, the checks, and the problems that go back to the agent are the same with each.
 
-## Cost
-
-If the service [says what a request cost](../providers/README.md#what-it-costs), both harnesses pass that on. Of the requests in the last row of the table, minicomb knows only the tokens, so it estimates what those cost.
-
 ## How it finds the model
 
-The program in the harness calls the model by itself. Minicomb gives it the address and the key of the agent's [provider](../providers/README.md), and the model's ID.
+The program in the harness writes the requests to the model by itself. Minicomb gives it the model's ID, and an address in the sandbox. From there, it passes each request on to the agent's [provider](../providers/README.md).
 
 Pi and Claude Code each know some services: how to sign in, which models there are and what these can do.
 
@@ -54,7 +49,7 @@ Each session with an agent, and so each loop, has one view from its first reply 
 | --- | --- |
 | The files that the agent [`sees`](../../write/pipelines.md#what-a-call-sees-and-writes), in `/workspace` | What it `writes` is kept after each reply. Another file that it changed is put back. One that it added stays for its next replies, and the workspace never gets it. |
 | What the harness has to remember, in `/memory` | Until the end of the session. A reply that failed or took too long stays, as far as it got. |
-| The provider's key, and the keys that [`pass_env`](../../run/settings.md#keys-for-an-agent) names | Until the end of the session. |
+| The keys that [`pass_env`](../../run/settings.md#keys-for-an-agent) names | Until the end of the session. |
 | Everything else, such as programs that the agent installs | Until the end of the session. |
 
 When a reply ends, minicomb ends every process that the agent left behind, so a server has to be started again in the next reply. Checks and commands never run in an agent's view, and find neither its keys nor what it installed.
@@ -63,7 +58,11 @@ A save of the machine holds the view of each open session, so [an agent can go o
 
 ## The key
 
-The harness calls the model from the sandbox, so the agent could read the provider's key. Minicomb only keeps it out of the record. If the workspaces come from people you don't trust, use a key of its own for the run. With many services you can also give a key a budget.
+The provider's key stays outside of the agent's view. Minicomb adds it to each request on the way to the provider, so nothing in the sandbox can give it away. Only this agent and its commands can use this way, and only during a reply.
+
+There are two exceptions. On [Amazon Bedrock](../providers/bedrock.md), the program signs in by itself and needs the key. And a key that [`pass_env`](../../run/settings.md#keys-for-an-agent) names is there because you want it to be.
+
+An agent can still spend money with the provider. If the workspaces come from people you don't trust, use a key of its own for the run. With many services you can also give a key a budget.
 
 ## A sandbox without a network
 

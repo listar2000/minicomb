@@ -7,14 +7,13 @@ import json
 import shlex
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import suppress
-from dataclasses import replace
 from typing import Any
+from uuid import uuid4
 
 from minicomb.engine.line import OpenView
-from minicomb.engine.prices import charged
 from minicomb.engine.secrets import Secrets
 from minicomb.errors import MinicombError, TransientError
-from minicomb.protocols import MEMORY, WORKSPACE, Endpoint, Harness, ReplyEvent, Sandbox
+from minicomb.protocols import MEMORY, WORKSPACE, Endpoint, Harness, ReplyEvent, usage_in
 from minicomb.providers import ProviderSettings
 from minicomb.settings import AgentSettings
 
@@ -42,7 +41,7 @@ class HarnessSession:
     def __init__(
         self,
         harness: Harness,
-        view: OpenView | Sandbox,
+        view: OpenView,
         agent: AgentSettings,
         provider: ProviderSettings,
         endpoint: Endpoint,
@@ -53,7 +52,9 @@ class HarnessSession:
         self._view = view
         self._name = agent.harness
         self._secrets = secrets
-        self._costs_url, self._key = provider.costs_url, endpoint.key
+        self._mark = uuid4().hex
+        """What the notes of the relay begin with. The agent does not know it."""
+        self._relay = self._mark if provider.is_relayed else None
         self._variables = {
             "MODEL": agent.model,
             "MODEL_PROVIDER": provider.service,
@@ -69,7 +70,7 @@ class HarnessSession:
         Raise `TimeIsUp` after `limit_s`, and `TransientError` when one that failed may work if it is sent again.
         The session remembers a reply as far as it got, however it ended.
         """
-        output = _Output()
+        output = _Output(self._mark, on_event)
         running = asyncio.create_task(
             self._view.exec(
                 self._command(limit_s),
@@ -78,22 +79,21 @@ class HarnessSession:
                 stdin=message,
                 timeout_s=limit_s + STOP_LIMIT_S,
                 on_output=output.add,
+                relay=self._relay,
             )
         )
         running.add_done_callback(lambda _: output.end())
-        asking = list[asyncio.Task[None]]()
-        reading = asyncio.create_task(self._read(output, on_event, asking))
+        reading = asyncio.create_task(self._read(output, on_event))
         try:
             done, _ = await asyncio.wait({running, reading}, timeout=limit_s, return_when=asyncio.FIRST_EXCEPTION)
             for task in (running, reading):  # When both failed, the end of the program is why `read` did.
                 if task in done:
                     task.result()
             ended = await running  # After the limit, the program still saves what it did.
-            await asyncio.gather(*asking)  # The limit is for the agent, so this may take longer.
         finally:
-            for task in (running, reading, *asking):
+            for task in (running, reading):
                 task.cancel()
-            await asyncio.gather(running, reading, *asking, return_exceptions=True)
+            await asyncio.gather(running, reading, return_exceptions=True)
         if len(done) < 2 or ended.exit_code == TIMED_OUT:
             raise TimeIsUp
         return self._reply(ended.exit_code, ended.stderr, reading.result())
@@ -116,28 +116,22 @@ mkdir -p {MEMORY} || exit
 timeout --signal=INT {limit_s} bash -c {shlex.quote(script)}
 exit  # With that, a program that a signal ended has the exit code that bash gives it."""
 
-    async def _read(
-        self, output: _Output, on_event: Callable[[ReplyEvent], None], asking: list[asyncio.Task[None]]
-    ) -> ReplyEvent | None:
-        """Pass the events of a reply on, and return how it ended. A cost that only the service knows follows from a
-        task in `asking`."""
-        end = None
-        async for event in self._harness.read(output.lines()):
-            if event.kind in ("done", "failed"):
-                end = event
-            elif event.usage.answers and self._costs_url:
-                asking.append(asyncio.create_task(self._ask(event, on_event)))
-            else:
+    async def _read(self, output: _Output, on_event: Callable[[ReplyEvent], None]) -> ReplyEvent | None:
+        """Pass the events of a reply on, and return how it ended. What the program itself says about its usage counts
+        only if no request went through the relay."""
+        end, told = None, list[ReplyEvent]()
+        try:
+            async for event in self._harness.read(output.lines()):
+                if event.kind in ("done", "failed"):
+                    end = event
+                elif event.kind == "usage" and self._relay:
+                    told.append(event)
+                else:
+                    on_event(event)
+        finally:
+            for event in () if output.has_notes else told:
                 on_event(event)
         return end
-
-    async def _ask(self, event: ReplyEvent, on_event: Callable[[ReplyEvent], None]) -> None:
-        """Pass `event` on with what the service took for it, or without that if the reply breaks off meanwhile."""
-        cost_usd = None
-        try:
-            cost_usd = await charged(event.usage.answers, self._costs_url, self._key)
-        finally:
-            on_event(replace(event, usage=replace(event.usage, cost_usd=cost_usd)))
 
     def _reply(self, exit_code: int, stderr: str, end: ReplyEvent | None) -> str:
         # A text loses its keys before it is cut, because a part of a key is not recognised later.
@@ -152,16 +146,29 @@ exit  # With that, a program that a signal ended has the exit code that bash giv
 
 
 class _Output:
-    """What the program prints, which arrives in pieces that may end anywhere in a line."""
+    """What the program prints, which arrives in pieces that may end anywhere in a line. The notes of the relay, which
+    come between, are taken out."""
 
-    def __init__(self) -> None:
+    def __init__(self, mark: str, on_event: Callable[[ReplyEvent], None]) -> None:
+        self._mark = mark
+        self._on_event = on_event
+        self.has_notes = False
         self._rest = ""
         self._lines = asyncio.Queue[str | None]()
 
     def add(self, piece: str) -> None:
-        *lines, self._rest = (self._rest + piece).split("\n")
+        *lines, rest = (self._rest + piece).split("\n")
+        begun = ""
         for line in lines:
-            self._lines.put_nowait(line)
+            before, is_note, note = line.partition(self._mark)
+            begun += before
+            if is_note:
+                self.has_notes = True
+                self._on_event(ReplyEvent("usage", usage=usage_in(json.loads(note))))
+            else:
+                self._lines.put_nowait(begun)
+                begun = ""
+        self._rest = begun + rest
 
     def end(self) -> None:
         if self._rest:

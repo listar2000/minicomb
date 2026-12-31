@@ -138,7 +138,6 @@ Every public call of minicomb, with what it takes, what it costs and when it rai
 | [`SandboxProvider.forget(saved)`](plugins.md#sandboxproviderforget) | Delete a save. |
 | [`Completion(text, ...)`](plugins.md#class-completion) | What an endpoint answers. |
 | [`CompletionRequest(model, messages, ...)`](plugins.md#class-completionrequest) | What an endpoint is asked: the messages of a session, of which the last one wants a reply. |
-| [`cost_in(answer)`](plugins.md#cost_in) | What a service says that an answer of a model cost, or None. |
 | [`DecisionEndpoint`](plugins.md#class-decisionendpoint) | A service with decision models. |
 | [`DecisionEndpoint.decide(request)`](plugins.md#decisionendpointdecide) | Answer all questions of one request. |
 | [`DecisionRequest(model, about, questions, ...)`](plugins.md#class-decisionrequest) | What an endpoint is asked for a decider. |
@@ -161,4 +160,5 @@ Every public call of minicomb, with what it takes, what it costs and when it rai
 | [`ShellSandbox.upload(source, target)`](plugins.md#shellsandboxupload) | As `Sandbox.upload`, with `run` and `tar`. |
 | [`ShellSandbox.download(source, target)`](plugins.md#shellsandboxdownload) | As `Sandbox.download`, with `run` and `tar`. |
 | [`Usage(...)`](plugins.md#class-usage) | What a reply, a completion or a trial spent. |
+| [`usage_in(answer)`](plugins.md#usage_in) | What a service says that an answer of a model spent. |
 | [`WORKSPACE`](plugins.md#workspace) | Where an agent's sandbox holds the workspace. |

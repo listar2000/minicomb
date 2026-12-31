@@ -25,10 +25,11 @@ class _Service:
     """The one it has if nobody says another, for a service whose `url` has a place for it."""
     decisions_url: str = ""
     """Where its decision models are, if it has any."""
-    costs_url: str = ""
-    """Where it says what an answer cost, if it does."""
     has_others: bool = True
     """Whether it has models that write, for agents and LLMs."""
+    is_relayed: bool = True
+    """Whether an agent reaches it through the relay. The programs find Amazon Bedrock and sign in there by themselves,
+    and its answers are not text."""
 
 
 _SERVICES = {
@@ -36,16 +37,17 @@ _SERVICES = {
         "https://ai-gateway.vercel.sh/v1",
         "AI_GATEWAY_API_KEY",
         decisions_url="https://ai-gateway.vercel.sh/typesafe/v1/systemone",
-        costs_url="https://ai-gateway.vercel.sh/v1/generation",
     ),
     "openrouter": _Service(
         "https://openrouter.ai/api/v1",
         "OPENROUTER_API_KEY",
         decisions_url="https://openrouter.ai/api/v1/systemone",
-        costs_url="https://openrouter.ai/api/v1/generation",
     ),
     "bedrock": _Service(
-        "https://bedrock-runtime.{region}.amazonaws.com/openai/v1", "AWS_BEARER_TOKEN_BEDROCK", region="us-east-1"
+        "https://bedrock-runtime.{region}.amazonaws.com/openai/v1",
+        "AWS_BEARER_TOKEN_BEDROCK",
+        region="us-east-1",
+        is_relayed=False,
     ),
     "typesafe": _Service(
         "https://api.typesafe.ai/v1",
@@ -91,9 +93,9 @@ class ProviderSettings:
         return f"{self.url.rstrip('/')}/systemone" if self.use == "proxy" else ""
 
     @property
-    def costs_url(self) -> str:
-        """Where to ask what an answer cost, or nothing if the service does not say it there."""
-        return _SERVICES[self.use].costs_url if self.use in _SERVICES else ""
+    def is_relayed(self) -> bool:
+        """Whether the requests of agents go through a relay, which has the key and notes what each answer cost."""
+        return self.use not in _SERVICES or _SERVICES[self.use].is_relayed
 
     @property
     def only_decides(self) -> bool:

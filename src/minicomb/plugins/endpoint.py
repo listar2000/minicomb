@@ -27,7 +27,7 @@ from minicomb.protocols import (
     Score,
     Usage,
     YesNo,
-    cost_in,
+    usage_in,
 )
 from minicomb.settings import DeciderSettings, LLMSettings
 
@@ -156,7 +156,7 @@ class OpenAIEndpoint:
             if told.get("error"):
                 raise self._refusal(response, response.content)
             answers = {name: _answer(told["answers"].get(name), each) for name, each in request.questions.items()}
-            return Decisions({name: each for name, each in answers.items() if each}, _usage_in(told))
+            return Decisions({name: each for name, each in answers.items() if each}, usage_in(told))
         except (ValueError, LookupError, TypeError, AttributeError):
             raise self._error("the answer is no decision; is the url right?", 400, response.text) from None
 
@@ -236,7 +236,7 @@ class _Answer:
     def add(self, chunk: Mapping[str, Any]) -> str:
         """Take in one chunk, and return the text in it."""
         if chunk.get("usage"):
-            self.usage = _usage_in(chunk)
+            self.usage = usage_in(chunk)
         text = ""
         for choice in chunk.get("choices") or ():
             self.finish = choice.get("finish_reason") or self.finish
@@ -322,19 +322,6 @@ def _answer(told: Any, question: Question) -> Answer | None:
             of_levels = told.get("probabilities") or {}
             return Answer("score", value, {question.levels[int(n)]: each for n, each in of_levels.items()})
     return None
-
-
-def _usage_in(answer: Mapping[str, Any]) -> Usage:
-    """What a completion or a decision spent. Their APIs have different names for the same."""
-    usage = answer.get("usage") or {}
-    of_input = usage.get("prompt_tokens_details") or usage.get("input_tokens_details") or {}
-    return Usage(
-        input_tokens=usage.get("prompt_tokens") or usage.get("input_tokens") or 0,
-        output_tokens=usage.get("completion_tokens") or usage.get("output_tokens") or 0,
-        cost_usd=cost_in(answer),
-        cache_read_tokens=of_input.get("cached_tokens") or 0,
-        cache_write_tokens=of_input.get("cache_write_tokens") or usage.get("cache_creation_input_tokens") or 0,
-    )
 
 
 def _body(request: CompletionRequest) -> dict[str, Any]:

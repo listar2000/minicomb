@@ -195,8 +195,7 @@ MINI = """#!/usr/bin/env python3
 import json, pathlib, sys
 given = dict(zip(sys.argv, sys.argv[1:]))
 pathlib.Path("plan.md").write_text(given["--task"])
-said = {"role": "assistant", "content": "I wrote it.", "extra": {"response": {
-    "usage": {"prompt_tokens": 30, "completion_tokens": 4, "cost": 0.5}}}}
+said = {"role": "assistant", "content": "I wrote it."}
 end = {"role": "exit", "content": "", "extra": {"exit_status": "Submitted", "submission": ""}}
 pathlib.Path(given["--output"]).write_text(json.dumps({"messages": [said, end]}, indent=2))
 print("Saved.")
@@ -218,7 +217,6 @@ async def test_the_harness_in_the_guide_works(world, save_example, tmp_path, mon
 
     assert item.value == ["I wrote it."] * 2, item.reason
     assert item.files["plan.md"] == "Swim.\nThen rest."
-    assert (world.state.tokens, world.state.cost_usd) == (68, 1.0)
 
 
 async def test_the_provider_in_the_guide_works(save_example):

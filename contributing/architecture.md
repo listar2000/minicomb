@@ -65,6 +65,7 @@ These keep the parts replaceable. The reviewer checks them.
 - **`cli/display.py` and the three pages, such as `cli/run_page.py`, draw only what the events say.** From `engine/`, they import only `events.py`, `parts.py`, `stages.py` and `shortfall.py`, so `show --follow` shows what `run` shows.
 - **`workspace.py` knows nothing of runs, agents or sandboxes.** It says what it needs of a line in a small protocol, and `engine/line.py` has the line.
 - **Only `layers.py` and `on_machine.py` know where the views are.** Everything else uses the [history](history.md) and its rules.
+- **Only `engine/relay.py` reads what a model's answer to an agent cost.** The relay runs on the item's machine, outside of the views, and also has the key and the session's ID. So a harness has no code for any of them.
 - **Only `engine/names.py` knows what a name means.** Every command gives it what was typed and gets the folder of a run, and the item if there is one. It reads only the names of folders, and in `input.json` when a run was started.
 - **Only `engine/record.py` reads or writes inside a record,** except in a folder that it makes for a service or another program, such as Harbor, and in the folder of an item's history, which belongs to `engine/home.py`.
 - **Harbor stays in `harbor.py`, `components/harbor.py` and `plugins/trials/harbor.py`.** Importing `minicomb.components` alone must not register the Harbor service. It is a [service](../docs/write/services.md) like any user's, so apart from its runner it uses nothing that others can't.

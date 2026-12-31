@@ -1,0 +1,1 @@
+**The cost of an agent is what the service charged, with any harness.** Vercel AI Gateway, OpenRouter and some proxies say with each answer what it cost, and minicomb now counts every request of an agent, also those of subagents and those that sum up a session. With Amazon Bedrock the cost is still [an estimate](/docs/setup/providers/README.md#what-it-costs).

@@ -8,7 +8,7 @@ This file is a whole harness. It runs [mini-swe-agent](https://mini-swe-agent.co
 # my_plugins.py
 import json
 
-from minicomb.protocols import ReplyEvent, Usage
+from minicomb.protocols import ReplyEvent
 
 
 class MiniSweAgent:
@@ -31,12 +31,6 @@ class MiniSweAgent:
             *messages, end = json.loads(line)["messages"]
             for message in messages:
                 if message["role"] == "assistant":
-                    spent = message["extra"]["response"]["usage"]
-                    cached = (spent.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
-                    usage = Usage(
-                        spent["prompt_tokens"], spent["completion_tokens"], spent.get("cost"), cache_read_tokens=cached
-                    )
-                    yield ReplyEvent("usage", usage=usage)
                     said = message["content"] or ""
                     yield ReplyEvent("text", said)
             if end["extra"]["exit_status"] == "Submitted":
@@ -61,15 +55,15 @@ It leaves out what a harness needs in the long run. It assumes that the model ca
 - **The session.** It keeps `$MEMORY` until the session ends. When a reply breaks off, it sends the message again and says why, and that the agent should look at the files first.
 - **The files.** What the agent `sees` is in `/workspace`, and minicomb keeps what it `writes` after each reply. It runs the checks, and sends the problems as the next message. What the pipeline passes as `reading` is in `/reading`, and so is a very long list of problems, so let the agent read files outside its working folder.
 - **Other agents.** Several may work in one sandbox at once, but none finds anything of another. So your scripts may use any port or folder.
-- **The settings.** `run` finds the agent's model and `options`, and the address and key of its provider, in variables.
-- **The keys.** The variables that [`pass_env`](../../run/settings.md#keys-for-an-agent) names are in the sandbox already. Keys are replaced in what `read` gives, in errors and in the session.
-- **The network.** The host of `$MODEL_URL` can be reached even when the sandbox has [no other network](README.md#a-sandbox-without-a-network).
+- **The settings.** `run` finds the agent's model and `options`, and the address for its requests, in variables.
+- **The way to the model.** The program sends its requests to `$MODEL_URL`. From there, minicomb passes them on to the provider and adds [the key](README.md#the-key) and [the session's ID](../providers/README.md#one-company-for-each-session). From the answers it knows [what they cost](../providers/README.md#what-it-costs). This works for any API over HTTP that has the usage in its answers as chat completions, Responses or Messages do.
+- **Your own keys.** The variables that [`pass_env`](../../run/settings.md#keys-for-an-agent) names are in the sandbox already. Keys are replaced in what `read` gives, in errors and in the session.
+- **The network.** The provider can be reached even when the sandbox has [no other network](README.md#a-sandbox-without-a-network).
 
 ## What to look out for
 
-- **The cost.** Give what the service says, which [`cost_in`](../../api/plugins.md#cost_in) finds in an answer, or None. Do not give what the program works out from its own prices. Without a cost, minicomb [estimates it](../providers/README.md#what-it-costs) from the tokens, so fill in [`Usage`](../../api/plugins.md#class-usage) with care: tokens from the cache cost less, and a sum of several requests looks like a long one.
-- **The session's ID.** Let the program send the header `x-session-id` with each request, with an ID that stays the same until the end of the session and that no other session has. A service with several companies behind it then [keeps the session on one](../providers/README.md#one-company-for-each-session). Without it, the next request may go to one that does not have the session in its cache, and cost much more. If the program does not know the header but takes others, make an ID in the first reply and keep it in `$MEMORY`.
-- **Files that configure the program.** A workspace may come from anywhere. Settings, hooks or instructions that the program finds there could send the key away, so turn all of that off.
+- **The address of the model.** Send every request to `$MODEL_URL`, also those for a title or a summary. What a request to another address costs is not counted. With [Bedrock](../providers/bedrock.md), the program has to sign in with `$MODEL_KEY`, and `read` has to give what it spent, as [`usage`](../../api/plugins.md#class-replyevent) events.
+- **Files that configure the program.** A workspace may come from anywhere. Settings, hooks or instructions that the program finds there could change what the agent does, or send its keys away, so turn all of that off.
 - **Output word by word.** Let the program print whole messages, or drop the rest in the sandbox with `grep`. With a few hundred agents at once, each word that reaches minicomb keeps your machine busy.
 - **Requests for permission.** Nobody is there to answer.
 
@@ -84,7 +78,7 @@ PYTHONPATH=/folder/of/your/file MINICOMB_LIVE_HARNESS=my_plugins:MyHarness \
 
 They check that:
 
-- a reply reports each step and its tokens, and no cost that is wrong
+- a reply reports each step and its tokens, and what each request cost
 - instructions in the workspace, such as `AGENTS.md`, do not reach the model; add the files that only your program reads to `CONFIGURING` in that test file
 - the session remembers a reply that failed or was stopped, as far as it got
 - each request says in the header `x-session-id` to which session it belongs

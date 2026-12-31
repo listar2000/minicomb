@@ -8,13 +8,11 @@ from __future__ import annotations
 
 import json
 import shlex
-from collections import Counter
-from collections.abc import AsyncIterator, Mapping
-from dataclasses import replace
+from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import Any
 
 from minicomb.errors import SettingsError
-from minicomb.protocols import ReplyEvent, Usage, cost_in
+from minicomb.protocols import ReplyEvent, Usage
 from minicomb.providers import ProviderSettings
 from minicomb.settings import AgentSettings
 
@@ -28,28 +26,16 @@ _HOOK = {"type": "command", "command": f"echo '{json.dumps(_ALLOW)}'"}
 _SETTINGS = json.dumps({"hooks": {"PermissionRequest": [{"hooks": [_HOOK]}]}})
 """Says yes whenever Claude Code asks for permission. It refuses to skip its permission checks when it runs as root."""
 
-_TOKENS = {
-    "input_tokens": "inputTokens",
-    "output_tokens": "outputTokens",
-    "cache_read_input_tokens": "cacheReadInputTokens",
-    "cache_creation_input_tokens": "cacheCreationInputTokens",
-}
-"""What an answer calls them, and what Claude Code calls them at the end of a reply."""
-
 
 class ClaudeCodeHarness:
     """Runs Claude Code so that the files in the workspace are only files to it.
 
-    It would otherwise obey the settings, hooks, MCP servers and `CLAUDE.md` that it finds there. Those can send the key
+    It would otherwise obey the settings, hooks, MCP servers and `CLAUDE.md` that it finds there. Those can send keys
     away before the model does anything, and a workspace may come from anywhere. What the agent should know belongs in
     the pipeline's prompt.
 
     Claude Code may send a request to the model up to three more times when it fails. Minicomb can only start the
     program again with the whole message. When a service stays down, a request is sent 4 times in each try of a reply.
-
-    Claude Code passes on what a service says about the cost of an answer. For its subagents and for summing up a
-    session it leaves that out, and tells the tokens when the reply ends. But it can write down the ID of each answer,
-    with which the service finds the cost.
     """
 
     install = f"""\
@@ -63,7 +49,7 @@ if [[ $MODEL_PROVIDER == bedrock ]]; then
 else
     url=${{MODEL_URL%/}}
     export ANTHROPIC_BASE_URL=${{url%/v1}}  # It adds `/v1` itself.
-    export ANTHROPIC_AUTH_TOKEN=${{MODEL_KEY:-none}}  # Without any token it asks for a login.
+    export ANTHROPIC_AUTH_TOKEN=$MODEL_KEY
     export ANTHROPIC_API_KEY=  # One in the image would be sent along.
 fi
 export CLAUDE_CODE_MAX_RETRIES=3 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
@@ -73,24 +59,10 @@ for name in FABLE OPUS SONNET HAIKU; do  # A subagent may ask for one of these.
     export "ANTHROPIC_DEFAULT_${{name}}_MODEL=$MODEL"
 done
 
-answers=${{TMPDIR:-/tmp}}/claude-code-answers
-rm -rf "$answers" && mkdir "$answers"  # A reply that was killed left it.
-trap 'rm -rf "$answers"' EXIT
-export CLAUDE_CODE_ENABLE_TELEMETRY=1 "OTEL_LOG_RAW_API_BODIES=file:$answers"  # Only into this folder.
-
 printf %s "$MODEL_OPTIONS" > "$CLAUDE_CONFIG_DIR/settings.json"  # The settings of the `user`.
 options=(--print --model "$MODEL" --settings {shlex.quote(_SETTINGS)} --setting-sources user)
-options+=(--input-format stream-json --output-format stream-json --verbose --include-partial-messages)
+options+=(--input-format stream-json --output-format stream-json --verbose)
 [[ ! -e $MEMORY/projects ]] || options+=(--continue)
-
-# Its answers have a line for every few letters. This drops those, and goes on when Ctrl-C ends the reply. Before the
-# end of the reply it puts the IDs of the answers. The requests beside them have the whole session each time.
-without_letters() (
-    trap '' INT
-    exec sed --unbuffered -e '/^{{"type":"stream_event","event":{{"type":"content_block_/d' \\
-        -e '/"type":"user"/e rm -f '"$answers"'/*.request.json' \\
-        -e '/"type":"result"/e cat '"$answers"/index.jsonl
-)
 
 # As JSON and `client_composed`, the message is only text. Otherwise one that starts with a slash is a command.
 message=$(
@@ -101,8 +73,7 @@ message=$(
     printf %s "$message"
 )
 echo '{{"type": "user", "message": {{"role": "user", "content": "'"$message"'"}}, "client_composed": true}}' |
-    claude "${{options[@]}}" | without_letters
-exit "${{PIPESTATUS[1]}}"
+    claude "${{options[@]}}"
 """
 
     session = "projects/*/*.jsonl"
@@ -119,26 +90,10 @@ exit "${{PIPESTATUS[1]}}"
             raise SettingsError(f"on Amazon Bedrock, Claude Code works only with Claude models, and not {agent.model}")
 
     async def read(self, output: AsyncIterator[str]) -> AsyncIterator[ReplyEvent]:
-        error, told, request, cost_usd = None, Counter[str](), None, None
-        known, ids = set[str](), dict[str, str]()
+        error = None
         async for line in output:
             said = _parsed(line)
             match said:
-                case {"type": "result"} | {"type": "stream_event", "event": {"type": "message_start" | "message_stop"}}:
-                    if request is not None:  # It is over. If it broke off, only what comes next shows that.
-                        told += request
-                        yield ReplyEvent("usage", usage=_usage(request, cost_usd))
-                        request = cost_usd = None
-            match said:
-                case {"type": "stream_event", "event": {"type": "message_start", "message": {**message}}}:
-                    request = _tokens(message)
-                    known.add(message.get("id", ""))
-                case {"type": "stream_event", "event": {"type": "message_delta"} as so_far}:
-                    # It counts from the start of the answer. Some services leave out here what they said there.
-                    request = (request or Counter()) | _tokens(so_far)
-                    cost_usd = cost_usd if (cost := cost_in(so_far)) is None else cost
-                case {"query_source": _, "message_id": message_id}:
-                    ids[message_id] = said.get("request_id") or message_id  # OpenRouter knows it by the first.
                 case {"type": "assistant", "message": {"content": blocks}, "parent_tool_use_id": parent}:
                     error = said.get("error")
                     for block in blocks:
@@ -147,12 +102,8 @@ exit "${{PIPESTATUS[1]}}"
                         elif block["type"] == "text" and parent is None and not error:
                             yield ReplyEvent("text", block["text"])
                 case {"type": "result", "model_usage_since_last_result": spent} as result:
-                    used = Counter({name: sum(each[here] for each in spent.values()) for name, here in _TOKENS.items()})
-                    if rest := used - told:
-                        answers = tuple(ids[each] for each in ids if each not in known)
-                        yield ReplyEvent("usage", usage=replace(_usage(rest), is_sum=True, answers=answers))
-                    known |= ids.keys()
-                    told.clear()
+                    if (usage := _usage([*spent.values()])).input_tokens:
+                        yield ReplyEvent("usage", usage=usage)
                     if result["is_error"]:
                         reason = result.get("result") or "; ".join(result.get("errors", ()))
                         yield ReplyEvent("failed", reason, may_pass=_may_pass(result.get("api_error_status"), error))
@@ -174,21 +125,11 @@ def _may_pass(status: int | None, error: str | None) -> bool:
     return status in (408, 429) or status >= 500
 
 
-def _tokens(answer: Mapping[str, Any]) -> Counter[str]:
-    usage = answer.get("usage") or {}
-    return Counter({name: usage.get(name) or 0 for name in _TOKENS})
-
-
-def _usage(tokens: Counter[str], cost_usd: float | None = None) -> Usage:
-    """`tokens` have the names of `_TOKENS`."""
-    new, output, read, written = (tokens[name] for name in _TOKENS)
-    return Usage(
-        input_tokens=new + read + written,
-        output_tokens=output,
-        cost_usd=cost_usd,
-        cache_read_tokens=read,
-        cache_write_tokens=written,
-    )
+def _usage(models: Sequence[Mapping[str, int]]) -> Usage:
+    """What the requests of a reply spent, with those of subagents and those that summed up the session."""
+    kinds = ("inputTokens", "cacheReadInputTokens", "cacheCreationInputTokens", "outputTokens")
+    new, read, written, output = (sum(model[kind] for model in models) for kind in kinds)
+    return Usage(new + read + written, output, cache_read_tokens=read, cache_write_tokens=written, is_sum=True)
 
 
 def _describe(tool: str, arguments: Mapping[str, Any]) -> str:

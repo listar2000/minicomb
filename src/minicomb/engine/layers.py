@@ -36,7 +36,10 @@ from minicomb.waiting import in_thread, to_the_end
 if TYPE_CHECKING:
     from minicomb.engine.home import Home
 
-MODULES = ("errors", "folders", "patterns", "engine/on_machine", "engine/secrets", "engine/store", "engine/trees")
+MODULES = (
+    *("errors", "folders", "patterns", "engine/on_machine", "engine/relay", "engine/secrets", "engine/store"),
+    "engine/trees",
+)
 """What runs on the machine."""
 
 PLACE = "/mc"
@@ -455,10 +458,12 @@ class _View:
         stdin: str | None = None,
         timeout_s: float | None = None,
         on_output: Callable[[str], None] | None = None,
+        relay: str | None = None,
     ) -> ExecResult:
         if "\0" in command:
             raise ValueError("a command cannot contain a NUL character")
-        given = {"cwd": cwd or WORKSPACE, "env": {**self._spec.env, **(env or {})}, "timeout_s": timeout_s}
+        env = {**self._spec.env, **(env or {})}
+        given = {"cwd": cwd or WORKSPACE, "env": env, "timeout_s": timeout_s, "relay": relay}
         return await self._home.do(self._exec(f"{command}\0{stdin or ''}", given, on_output))
 
     async def _exec(self, stdin: str, given: Mapping[str, Any], on_output: Callable[[str], None] | None) -> ExecResult:

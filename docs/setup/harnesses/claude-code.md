@@ -14,7 +14,7 @@ What it has in common with the other harnesses is on [their page](README.md).
 
 ## What the agent sees
 
-To Claude Code, the files in the workspace are only files. It uses no settings, hooks, MCP servers, skills or `CLAUDE.md` from there or from the home folder, because a workspace may come from anywhere, and those could send the key away. Put what the agent should know in the pipeline's prompt. Only settings for the whole system, in the image's `/etc/claude-code`, still count.
+To Claude Code, the files in the workspace are only files. It uses no settings, hooks, MCP servers, skills or `CLAUDE.md` from there or from the home folder, because a workspace may come from anywhere, and those could send keys away. Put what the agent should know in the pipeline's prompt. Only settings for the whole system, in the image's `/etc/claude-code`, still count.
 
 If the workspace is a Git repository, Claude Code also tells the model its status and its latest commits.
 
@@ -33,6 +33,4 @@ Check their names, because Claude Code ignores one that it does not know. The re
 
 ## Limits
 
-- What subagents spent is known only when a reply ends, up to half a minute later. Unless the provider is Vercel AI Gateway or OpenRouter, its cost is [an estimate](../providers/README.md#what-it-costs).
-- The key is a variable in the sandbox, and a command that the agent runs sees it too.
 - Claude Code may send a failed request up to three more times before the reply fails. The page of the run does not show that.

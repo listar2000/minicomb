@@ -26,6 +26,7 @@ import base64
 import contextlib
 import errno
 import fcntl
+import ipaddress
 import itertools
 import json
 import os
@@ -129,6 +130,8 @@ WHOLE = 0xEFFFFFFC
 """The number that Linux gives to the first namespace of processes, which only a whole machine has."""
 COMMAND = 'IFS= read -rd "" command; eval "$command"'
 """Runs the command that it reads up to a NUL. What follows is the command's own input."""
+NO_KEY = "none"
+"""What a program gets instead of a key that the relay has. Most programs refuse to work without any."""
 TIMED_OUT = 124
 MOST_PROCESSES = 16_384
 """How many processes and threads a view may have, so that others can still start some. It is half of what Linux allows
@@ -483,7 +486,9 @@ def _patterns(given: Sequence[str] | None) -> tuple[str, ...] | None:
 # The box of a reply
 
 
-def run(view: str, box: int, cwd: str, env: Mapping[str, str], timeout_s: float | None) -> dict[str, Any]:
+def run(
+    view: str, box: int, cwd: str, env: Mapping[str, str], timeout_s: float | None, relay: str | None
+) -> dict[str, Any]:
     """Run the command that comes next on the standard input of this process. The boxes of a view are counted. The first
     command in one starts it, and it ends when `commit`, `move` or `stop` says so, or when a command takes too long. It
     never starts again, so a command that comes late does nothing."""
@@ -493,19 +498,37 @@ def run(view: str, box: int, cwd: str, env: Mapping[str, str], timeout_s: float 
             raise Problem("over", "its box has ended")
         if box > now["over"] + 1 or not _is_running(view):
             _start(view, box)
-    process = os.memfd_create("process")  # The variables may be secret. So they are on no disk and in no list.
-    with open(process, "w", closefd=False) as file:
-        variables = {"HOME": "/root", **os.environ, **env}
-        json.dump(_process(["bash", "-c", COMMAND], cwd, variables, now["privileged"]), file)
-    joined = subprocess.Popen([*CRUN, "exec", f"--process=/proc/self/fd/{process}", view], pass_fds=[process])
-    waiting = select.poll()
-    waiting.register(os.pidfd_open(joined.pid), select.POLLIN)
-    if waiting.poll(None if timeout_s is None else max(timeout_s, 0) * 1000):
-        code = joined.wait()
-        return {"exit_code": code if code >= 0 else 128 - code, "is_over": False}
-    stop(view, box)
-    joined.wait()
-    return {"exit_code": TIMED_OUT, "is_over": True}
+    with _relayed(view, env, relay) as env:
+        process = os.memfd_create("process")  # The variables may be secret. So they are on no disk and in no list.
+        with open(process, "w", closefd=False) as file:
+            variables = {"HOME": "/root", **os.environ, **env}
+            json.dump(_process(["bash", "-c", COMMAND], cwd, variables, now["privileged"]), file)
+        joined = subprocess.Popen([*CRUN, "exec", f"--process=/proc/self/fd/{process}", view], pass_fds=[process])
+        waiting = select.poll()
+        waiting.register(os.pidfd_open(joined.pid), select.POLLIN)
+        if waiting.poll(None if timeout_s is None else max(timeout_s, 0) * 1000):
+            code = joined.wait()
+            return {"exit_code": code if code >= 0 else 128 - code, "is_over": False}
+        stop(view, box)
+        joined.wait()
+        return {"exit_code": TIMED_OUT, "is_over": True}
+
+
+@contextlib.contextmanager
+def _relayed(view: str, env: Mapping[str, str], mark: str | None) -> Iterator[Mapping[str, str]]:
+    """The variables for a program, whose requests to its model go through a relay if there is a `mark`."""
+    if mark is None:
+        yield env
+        return
+    from minicomb.engine.relay import Relay  # Only here, because this takes as long as most other calls in all.
+
+    shown = subprocess.run(["ip", "-n", view, "-o", "address"], capture_output=True, text=True, check=True).stdout
+    [inner] = re.findall(r" eth0 +inet (10\.77\.\S+)", shown)
+    outer, client = map(str, ipaddress.ip_interface(inner).network.hosts())
+    # The ID of a view is the same in all replies of a session, also on the next machine.
+    relay = Relay(outer, client, url=env["MODEL_URL"], key=env["MODEL_KEY"], session=view, mark=mark)
+    yield {**env, "MODEL_URL": relay.url, "MODEL_KEY": NO_KEY}
+    relay.finish()
 
 
 def stop(view: str, box: int) -> dict[str, Any]:

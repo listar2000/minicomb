@@ -119,7 +119,7 @@ What is probably a mistake, but not certainly, is only [a `note:`](cli.md#minico
 
 ## Keys
 
-A provider's `key_env` names an environment variable. It can also be in a `.env` file, [beside `minicomb.toml` or on the machine](#what-overrides-what). A run does not start while the key of a provider that its agents, LLMs and deciders use is missing. An agent has the key of its provider in [its sandbox](../setup/harnesses/README.md#the-key).
+A provider's `key_env` names an environment variable. It can also be in a `.env` file, [beside `minicomb.toml` or on the machine](#what-overrides-what). A run does not start while the key of a provider that its agents, LLMs and deciders use is missing. The key of an agent's provider [is not in its sandbox](../setup/harnesses/README.md#the-key), except with Bedrock.
 
 The settings file never holds a key, and minicomb replaces keys with `[secret]` in everything it writes to the record. It does so in the files of a workspace too, after each reply and whenever your pipeline writes one, so the next call finds `[secret]` there. A file with a key in its name is not kept, and your pipeline cannot make one. A value of fewer than eight characters does not count as a key, because some local services want a placeholder such as `none`.
 

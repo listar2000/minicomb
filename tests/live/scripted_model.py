@@ -6,6 +6,7 @@ It speaks the chat completions API and Anthropic's Messages API, so the real pro
 body of each request to `requests.jsonl` and its headers to `headers.jsonl`. It needs only Python's own library.
 """
 
+import itertools
 import json
 import sys
 from collections.abc import Iterable, Mapping
@@ -16,7 +17,7 @@ from uuid import uuid4
 
 PORT = 8765
 INPUT_TOKENS, OUTPUT_TOKENS, COST_USD = 1000, 100, 0.25
-"""What each answer says it spent."""
+"""What each answer says it spent. The second request costs twice as much as the first, and so on."""
 
 type Answer = dict[str, Any]
 
@@ -46,6 +47,7 @@ def breaks_off() -> Answer:
 
 class _Service(BaseHTTPRequestHandler):
     folder: Path
+    numbers = itertools.count(1)
 
     def do_POST(self) -> None:
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -66,7 +68,8 @@ class _Service(BaseHTTPRequestHandler):
             error = {"type": "error", "error": {"type": kind, "message": f"refused with {answer['status']}"}}
             self._send(answer["status"], "application/json", json.dumps(error))
         else:
-            reply = write(f"answer_{uuid4().hex}", answer, request)
+            cost_usd = next(self.numbers) * COST_USD
+            reply = write(f"answer_{uuid4().hex}", answer, request, cost_usd)
             self._send(200, "text/event-stream", reply if answer.get("whole", True) else reply[:60])
 
     def _send(self, status: int, kind: str, body: str) -> None:
@@ -77,7 +80,7 @@ class _Service(BaseHTTPRequestHandler):
         self.wfile.write(body.encode())
 
 
-def _chat_completion(id: str, answer: Answer, request: Mapping[str, Any]) -> str:
+def _chat_completion(id: str, answer: Answer, request: Mapping[str, Any], cost_usd: float) -> str:
     if "text" in answer:
         message, reason = {"role": "assistant", "content": answer["text"]}, "stop"
     else:
@@ -85,13 +88,13 @@ def _chat_completion(id: str, answer: Answer, request: Mapping[str, Any]) -> str
         function = {"name": tool, "arguments": json.dumps({"command": answer["command"]})}
         call = {"index": 0, "id": f"call_{id}", "type": "function", "function": function}
         message, reason = {"role": "assistant", "content": None, "tool_calls": [call]}, "tool_calls"
-    usage = {"prompt_tokens": INPUT_TOKENS, "completion_tokens": OUTPUT_TOKENS, "cost": COST_USD}
+    usage = {"prompt_tokens": INPUT_TOKENS, "completion_tokens": OUTPUT_TOKENS, "cost": cost_usd}
     choice = {"index": 0, "delta": message, "finish_reason": reason}
     chunks = [{"id": id, "choices": [choice]}, {"id": id, "choices": [], "usage": usage}]
     return "".join(f"data: {line}\n\n" for line in [*map(json.dumps, chunks), "[DONE]"])
 
 
-def _message(id: str, answer: Answer, request: Mapping[str, Any]) -> str:
+def _message(id: str, answer: Answer, request: Mapping[str, Any], cost_usd: float) -> str:
     if "text" in answer:
         block, delta = {"type": "text", "text": ""}, {"type": "text_delta", "text": answer["text"]}
         reason = "end_turn"
@@ -102,7 +105,7 @@ def _message(id: str, answer: Answer, request: Mapping[str, Any]) -> str:
         delta = {"type": "input_json_delta", "partial_json": json.dumps(arguments)}
         reason = "tool_use"
     start = {"id": id, "type": "message", "role": "assistant", "model": request["model"], "content": []}
-    usage = {"input_tokens": INPUT_TOKENS, "output_tokens": OUTPUT_TOKENS, "cost": COST_USD}
+    usage = {"input_tokens": INPUT_TOKENS, "output_tokens": OUTPUT_TOKENS, "cost": cost_usd}
     events = [
         {"type": "message_start", "message": start | {"usage": usage | {"output_tokens": 0}}},
         {"type": "content_block_start", "index": 0, "content_block": block},
