@@ -40,7 +40,7 @@ A file that is missing or does not parse raises `FileProblem`. Inside a check th
 
 A name stands for a file, or for a folder with everything in it. [Patterns](../api/pipelines.md#class-workspace) with `*` and `!` do more: `ws.files("**/*.md", "!notes/")` finds the Markdown files at every depth, except in `notes/`. `ws.at("task")` is the same files, seen from a subfolder.
 
-A string names something in the workspace, and a `Path` something on your computer. So to start from a folder beside your pipeline, write `await ws.copy(Path(__file__).parent / "template", "task")`. For Python code that needs real files, such as a library that draws, [`ws.fetch`](../api/pipelines.md#wsfetch) copies them to your computer. `reading`, a service and `open_sandbox` take no string. For a folder of the workspace, give them `ws.at("task")`.
+A string names something in the workspace, and a `Path` something on your computer. So to start from a folder beside your pipeline, write `await ws.copy(Path(__file__).parent / "template", "task")`. For Python code that needs real files, such as a library that draws, [`ws.fetch`](../api/pipelines.md#wsfetch) copies them to your computer. For `reading` and a service, name a folder of the workspace with `ws.at("task")`, as in `open_sandbox(build=ws.at("task"))`.
 
 ## Inputs
 
