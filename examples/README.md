@@ -21,4 +21,6 @@ If you are new here, start with the cloud task ideas, because that pipeline has 
 
 In each folder, `inputs.json` lists the inputs, and `minicomb run pipeline.py:<name> -i inputs.json` starts one item for each. Each finished task is a folder of its own, `task-<name>-<id>/`, that needs nothing beside it. The ID comes from its files, so you can put the tasks of many runs into one folder.
 
+Issue fixing needs your own `inputs.json` and, like Program construction, puts `task/` beside `record.json`.
+
 Each README follows [one template](TEMPLATE.md): what the pipeline makes, a picture of its flow, its roles and their models, what else you can change, how to run it, and the source. It also says how to make more inputs.

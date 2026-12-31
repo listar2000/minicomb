@@ -1,6 +1,7 @@
 # Program construction with Docker on this machine and Amazon Bedrock.
 
 [run]
+at_once = 1  # The machine in the README has room for one item.
 attempts = 5  # of each agent
 item_timeout_s = 28800
 

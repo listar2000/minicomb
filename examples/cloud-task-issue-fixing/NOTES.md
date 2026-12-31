@@ -26,7 +26,7 @@ A version is accepted when at most two of the three tries pass and no failure is
 
 ## What a source package has
 
-Each is a folder in `inputs/`, whose name you choose, with these files:
+Give each package its own folder under `inputs/` and list that folder in `inputs.json`. The paths below are relative to that folder.
 
 | Path | What it is |
 | --- | --- |
