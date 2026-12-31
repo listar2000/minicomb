@@ -10,16 +10,16 @@
 from minicomb.components.harbor import CAUSES
 ```
 
-The causes that [`explain`](components.md#explain) lets the judge choose from if you give it none: `work` and `task`, with their meanings.
+What the default causes `work` and `task` mean in [`explain_failures`](components.md#explain_failures).
 
 It is a `Mapping[str, str]`.
 
-## explain
+## explain_failures
 
 ```python
-from minicomb.components.harbor import explain
+from minicomb.components.harbor import explain_failures
 
-await explain(
+await explain_failures(
     ws: Workspace,
     trials: Trials,
     judge: Agent,
@@ -72,7 +72,7 @@ Try a task and revise it until `until(now)` holds. Return that round and copy on
 
 All rounds share one fork of `ws`. For an agent, `times` sets the number of trials and allows as many replacements. A function `solver(fork)` chooses that number itself and must leave the task it tried in place. If it returns no valid trials, raise [`MinicombError`](pipelines.md#class-minicomberror).
 
-An agent as `judge` explains failures with [`explain`](components.md#explain). A function `judge(fork, now)` runs even when all trials passed and may revise the task itself. In that case pass None for `revise`. Otherwise, between rounds, `revise(fork, remind(now), now)` prepares the next task. Without a judge, give your own `until`.
+With an agent as `judge`, `harden` calls [`explain_failures`](components.md#explain_failures). A function `judge(fork, now)` runs even when all trials passed and may revise the task itself. In that case pass None for `revise`. Otherwise, between rounds, `revise(fork, remind(now), now)` prepares the next task. Without a judge, give your own `until`.
 
 Raise `ValueError` before the first trial if `rounds` is less than 1, or if an agent as solver has `times` below 1, or below 2 with [`hard_but_fair`](components.md#hard_but_fair). The same goes for [`hard_but_fair`](components.md#hard_but_fair) without a judge, and for more than one round when `revise` is None and `judge` is not a function.
 
@@ -133,7 +133,7 @@ The task's solution has to pass. Doing nothing and each solution in `wrong` have
 from minicomb.components.harbor import QUESTION
 ```
 
-What [`explain`](components.md#explain) asks if you give it no `question`.
+What [`explain_failures`](components.md#explain_failures) asks if you give it no `question`.
 
 It is a `str`.
 
@@ -150,7 +150,7 @@ One round of [`harden`](components.md#harden), numbered from 1 to `of`. Follow `
 - `round.task: Version`: The whole workspace as the solver tried it, before the judge could change it.
 - `round.before: Round | None`
 - `round.trials: Trials`
-- `round.why: dict[str, dict[str, str]] | None`: The judge's answer as in [`explain`](components.md#explain). Empty if nothing failed, None without a judge or while it works.
+- `round.why: dict[str, dict[str, str]] | None`: The judge's answer as in [`explain_failures`](components.md#explain_failures). Empty if nothing failed, None without a judge or while it works.
 
 ### round.is_last
 

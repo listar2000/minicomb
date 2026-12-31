@@ -11,7 +11,7 @@ from pathlib import PurePosixPath
 from minicomb import Agent, Check, MinicombError, Reject, Version, Workspace, json_matches
 from minicomb.harbor import Trials, noop_fails, oracle_passes, solution_fails, solve, valid
 
-__all__ = ["CAUSES", "QUESTION", "Round", "explain", "hard_but_fair", "harden", "proven", "what_was_wrong"]
+__all__ = ["CAUSES", "QUESTION", "Round", "explain_failures", "hard_but_fair", "harden", "proven", "what_was_wrong"]
 
 
 def proven(task: str = ".", *, wrong: str | Sequence[str] = ()) -> list[Check | tuple[Check, ...]]:
@@ -40,7 +40,7 @@ Compare what the solver did with what each failed test demands. Where could a ca
 requirement? Don't blame the task if reading the instruction or looking around the machine would have settled it.
 Check whether the machine worked as promised and whether the test would reject work that is right on a fair reading
 of the instruction. The task's own solution knows the tests. A test can be wrong even if that solution passes it."""
-"""What `explain` asks if you give it no `question`."""
+"""What `explain_failures` asks if you give it no `question`."""
 
 CAUSES: Mapping[str, str] = {
     "work": "The solver could have known what was asked, but got it wrong or did not finish.",
@@ -49,14 +49,14 @@ CAUSES: Mapping[str, str] = {
         "Work that is right on a fair reading of the instruction would fail too."
     ),
 }
-"""The causes that `explain` lets the judge choose from if you give it none: `work` and `task`, with their meanings."""
+"""What the default causes `work` and `task` mean in `explain_failures`."""
 
 
 def _failed(trials: Trials) -> list[str]:
     return [trial.folder.name for trial in trials.trials if trial.valid and not trial.passed]
 
 
-async def explain(
+async def explain_failures(
     ws: Workspace,
     trials: Trials,
     judge: Agent,
@@ -129,7 +129,7 @@ class Round:
     before: Round | None
     trials: Trials
     why: dict[str, dict[str, str]] | None = None
-    """The judge's answer as in `explain`. Empty if nothing failed, None without a judge or while it works."""
+    """The judge's answer as in `explain_failures`. Empty if nothing failed, None without a judge or while it works."""
 
     @property
     def is_last(self) -> bool:
@@ -195,8 +195,8 @@ async def harden(
     replacements. A function `solver(fork)` chooses that number itself and must leave the task it tried in place.
     If it returns no valid trials, raise `MinicombError`.
 
-    An agent as `judge` explains failures with `explain`. A function `judge(fork, now)` runs even when all trials
-    passed and may revise the task itself. In that case pass None for `revise`. Otherwise, between rounds,
+    With an agent as `judge`, `harden` calls `explain_failures`. A function `judge(fork, now)` runs even when all
+    trials passed and may revise the task itself. In that case pass None for `revise`. Otherwise, between rounds,
     `revise(fork, remind(now), now)` prepares the next task. Without a judge, give your own `until`.
 
     Raise `ValueError` before the first trial if `rounds` is less than 1, or if an agent as solver has `times` below 1,
@@ -230,7 +230,7 @@ async def harden(
                 raise MinicombError("The solver returned no valid trials. Check why none got a reward.")
         now = Round(before.number + 1 if before else 1, rounds, fork.version, before, trials)
         if isinstance(judge, Agent):
-            now = replace(now, why=await explain(fork, trials, judge, task=task))
+            now = replace(now, why=await explain_failures(fork, trials, judge, task=task))
         elif judge is not None:
             now = replace(now, why=await judge(fork, now))
         passed = until(now)
