@@ -2,6 +2,8 @@
 
 A catalog of whole pipelines, each with its prompts, checks, settings and one or two inputs. Most of them follow a process that a lab has published. They use only the public names of minicomb, so you can copy a folder and change it.
 
+If you copy a folder outside the clone, replace `../..` in its `uv tool install` command with the path to the clone. Keep the extras in brackets.
+
 If you are new here, start with the cloud task ideas, because that pipeline has a single step.
 
 | Pipeline | What it makes | Source |

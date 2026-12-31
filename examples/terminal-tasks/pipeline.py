@@ -45,6 +45,7 @@ async def terminal_task(ws: Workspace, tries: int = 4, rounds: int = 2) -> dict:
     for round_number in range(1, rounds + 1):
         tiers = await verify(ws, [in_the_top_two_tiers])
         tiers.require()
+        # A score of 2 out of 3 passes, but the judge still has gaps to point out.
         built = await build(ws, remarks(tiers))
         evolved = await evolve(ws, remarks(built.report))
         made = {"round": round_number, "build_attempts": built.attempts, "evolve_attempts": evolved.attempts}
@@ -57,7 +58,7 @@ async def terminal_task(ws: Workspace, tries: int = 4, rounds: int = 2) -> dict:
             return difficulty
         if round_number < rounds:
             await make_harder(ws, logs, remarks(evolved.report))
-            await ws.remove("variants/")
+            await ws.remove("variants/")  # Otherwise the next author sees requests for the easier task.
     raise Reject("difficulty: every fair variant was solved every time, so the task is too simple")
 
 
@@ -129,36 +130,25 @@ async def calibrate(ws: Workspace, tries: int, made: dict) -> tuple[dict, Versio
                 raise Reject(f"difficulty: the tests or the environment have a flaw: {found['why']}")
             tried[-1] |= {"failures": found["verdict"], "why": found["why"]}
     best = choose(tried)
-    if best:
-        await ws.copy(f"variants/{best['variant']}.md", "task/instruction.md")
-    difficulty = {
-        "chosen": best and best["variant"],
-        "pass_rate": best and best["pass_rate"],
-        "variants": tried,
-        **made,
-    }
+    chosen = pass_rate = None
+    if best is not None:
+        chosen, pass_rate = best["variant"], best["pass_rate"]
+        await ws.copy(f"variants/{chosen}.md", "task/instruction.md")
+    difficulty = {"chosen": chosen, "pass_rate": pass_rate, "variants": tried, **made}
     await ws.write_json("difficulty.json", difficulty)
-    return difficulty, logs_by_variant.get(difficulty["chosen"])
+    return difficulty, logs_by_variant.get(chosen)
 
 
 @step
 async def why_it_failed(ws: Workspace, logs: Version) -> dict:
-    """Return the investigator's verdict on this variant and the reason for it.
-
-    `minicomb.components.harbor.explain_failures` asks what went wrong in each failed trial. Here the investigator
-    compares all the trials to tell a hard task from a flaw in the wording, the tests or the environment.
-    """
+    """Compare the trials and return the investigator's verdict on this variant and the reason for it."""
     session = investigator.session(ws, writes=(), reading={"trials": logs})
     return await session.say(prompt("why_it_failed"), schema=VERDICT_SCHEMA)
 
 
 @step(writes="spec.md")
 async def make_harder(ws: Workspace, logs: Version, feedback: str) -> None:
-    """When every fair variant was solved every time, ask the author to make the problem in `spec.md` harder.
-    The step returns nothing and leaves the new specification for the next round to rebuild the task and its variants.
-
-    `minicomb.components.harbor.harden` copies back only the task folder, so the new `spec.md` would be lost.
-    """
+    """Make the problem in spec.md harder for the next round to rebuild."""
     until = [is_rewritten.bind(before=await ws.read("spec.md"))]
     await author.work(ws, prompt("make_harder") + feedback, writes="spec.md", until=until, reading={"trials": logs})
 

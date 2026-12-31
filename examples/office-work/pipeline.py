@@ -17,7 +17,7 @@ from checks import (
     rubric_is_weighted,
     two_to_five_references,
 )
-from judges import DEFECTS, defects, no_gaps, purpose, quality
+from judges import DEFECTS, defects, no_gaps, purpose, quality  # The gate judge, filter and goal judge.
 
 from minicomb import LLM, Agent, Reject, SettingsError, Workspace, json_matches, step, verify
 from minicomb.components import name_task, pack, prompts
@@ -32,6 +32,9 @@ FITS = {
     "additionalProperties": False,
 }
 
+writer, author = LLM("writer"), Agent("author")
+seed_judge = LLM("seed_judge")
+attacker, solver = Agent("attacker"), Agent("solver")
 prompt = prompts(HERE / "prompts")
 
 
@@ -39,8 +42,9 @@ prompt = prompts(HERE / "prompts")
 async def office_work(
     ws: Workspace, grader: dict[str, str], rounds=10, votes=3, repairs=3, tries=3, oracle_tries=5, facts=1 / 3
 ) -> dict[str, object]:
-    """`grader` is the model inside the finished task: its `model`, `url` and `key_env`. The defaults of `rounds`,
-    `votes` and `oracle_tries` are the published ones."""
+    """`grader` sets the model inside the task (`model`, `url` and `key_env`). `facts` is the minimum share of positive
+    rubric points for facts that code can check. The defaults for `rounds`, `votes` and `oracle_tries` follow the paper.
+    """
     item = await ws.json("item.json")
     seed = item["seed"]
     if not await ws.exists(seed):
@@ -53,14 +57,13 @@ async def office_work(
     findings: list[str] = []
     for _ in range(repairs + 1):
         await build(ws, seed, findings, rounds=rounds, facts=facts)
+        tester = "the independent filter"
         filtered, findings = await independent_filter(ws, votes=votes)
-        if findings:
-            tester = "the independent filter"
-            continue
-        attacks, findings = await attack(ws)
+        if not findings:
+            tester = "the attack"
+            attacks, findings = await attack(ws)
         if not findings:
             break
-        tester = "the attack"
     else:
         raise Reject(f"{tester} still finds faults after {repairs} repairs", problems=findings)
     solved = await try_out(ws, tries=tries, oracle_tries=oracle_tries)
@@ -92,7 +95,7 @@ async def read_seed(ws: Workspace) -> None:
 
 @step
 async def judge_seed(ws: Workspace) -> str:
-    answer = await LLM("seed_judge").ask(await _seed_prompt("judge_seed", ws), schema=FITS)
+    answer = await seed_judge.ask(await _seed_prompt("judge_seed", ws), schema=FITS)
     if not answer["fits"]:
         raise Reject(f"the document carries no task for this occupation: {answer['why']}")
     return answer["why"]
@@ -100,7 +103,7 @@ async def judge_seed(ws: Workspace) -> str:
 
 @step
 async def describe(ws: Workspace) -> None:
-    await ws.write("description.md", await LLM("writer").ask(await _seed_prompt("describe", ws)))
+    await ws.write("description.md", await writer.ask(await _seed_prompt("describe", ws)))
 
 
 async def _seed_prompt(name: str, ws: Workspace) -> str:
@@ -111,30 +114,26 @@ async def _seed_prompt(name: str, ws: Workspace) -> str:
 
 @step
 async def build(ws: Workspace, seed: str, findings: list[str], *, rounds: int, facts: float) -> int:
-    """The author makes the whole task folder in one episode, and the quality gate sends it back until it passes."""
+    """The author builds the task in one session, with feedback from the quality gate after each attempt."""
     message = prompt("build")
     if findings:
         message = "\n\n".join([message, prompt("repair"), *findings])
-    work = await Agent("author").work(
-        ws,
-        message,
-        writes=[REQUEST, REFERENCES, f"!{REFERENCES}{seed}", GOLDEN, RUBRIC],
-        attempts=rounds,
-        until=[
-            json_matches(RUBRIC, json.loads((HERE / "rubric.schema.json").read_text())),
-            (two_to_five_references.bind(seed=seed), request_reads_like_one, rubric_is_weighted.bind(facts=facts)),
-            every_file_opens,
-            (facts_tell_good_from_bad, nothing_is_given_away),
-            *proven("task"),
-            quality,
-        ],
-    )
-    return work.attempts
+    writes = [REQUEST, REFERENCES, f"!{REFERENCES}{seed}", GOLDEN, RUBRIC]
+    gate = [
+        json_matches(RUBRIC, json.loads((HERE / "rubric.schema.json").read_text())),
+        (two_to_five_references.bind(seed=seed), request_reads_like_one, rubric_is_weighted.bind(facts=facts)),
+        every_file_opens,
+        (facts_tell_good_from_bad, nothing_is_given_away),
+        *proven("task"),
+        quality,
+    ]
+    return (await author.work(ws, message, writes=writes, attempts=rounds, until=gate)).attempts
 
 
 @step
 async def independent_filter(ws: Workspace, *, votes: int) -> tuple[dict[str, int], list[str]]:
-    """Judges of another model family vote on each class of defects. One that most of them see is a finding."""
+    """Judges of another model family give 0 points for a serious defect. If a majority gives 0 for the same class,
+    send back every problem from every vote."""
     report = await verify(ws, [(defects,) * votes])
     seen = {defect: sum(not (each.scores or {}).get(defect) for each in report.results) for defect in DEFECTS}
     return seen, [*report.problems] if any(2 * count > votes for count in seen.values()) else []
@@ -143,7 +142,7 @@ async def independent_filter(ws: Workspace, *, votes: int) -> tuple[dict[str, in
 @step
 async def attack(ws: Workspace) -> tuple[dict[str, dict[str, float]], list[str]]:
     """Two attackers hand something in. What the rubric and a judge of the purpose disagree on is a finding."""
-    given, attacker = [REQUEST, REFERENCES, "text/references/"], Agent("attacker")
+    given = [REQUEST, REFERENCES, "text/references/"]
     white, black = ws.fork(), ws.fork()
     await gather(
         attacker.work(white, prompt("white_box"), sees=[*given, "task/tests/"], writes=["handed_in/", "how.md"]),
@@ -160,6 +159,7 @@ async def attack(ws: Workspace) -> tuple[dict[str, dict[str, float]], list[str]]
 
 async def compare(attack: Workspace) -> tuple[dict[str, float], list[str]]:
     """Give the same files to the task's grader and to a judge who knows only the purpose of the request."""
+    # None runs the task's own solution. It hands in GOLDEN, so the grader sees the attacker's work.
     await attack.copy("handed_in", GOLDEN)
     trials = await solve(attack.at("task"), None, times=1, replacements=2)
     graded = next(trial for trial in trials.trials if trial.valid)
@@ -190,13 +190,13 @@ async def compare(attack: Workspace) -> tuple[dict[str, float], list[str]]:
 
 @step
 async def try_out(ws: Workspace, *, tries: int, oracle_tries: int) -> dict[str, float]:
-    """The model answer passes every time, and a strong model at least once."""
-    oracle, solver = await gather(
+    """The model answer passes every time, and the solver at least once."""
+    oracle, trials = await gather(
         solve(ws.at("task"), None, times=oracle_tries, replacements=2),
-        solve(ws.at("task"), Agent("solver"), times=tries, replacements=2),
+        solve(ws.at("task"), solver, times=tries, replacements=2),
     )
     if oracle.passes < oracle.valid:
         raise Reject(f"the grader is unsteady: the model answer passes in {oracle.passes} of {oracle.valid} trials")
-    if not solver.passes:
-        raise Reject(f"a strong model solves it in none of {solver.valid} tries")
-    return {"oracle_pass_rate": oracle.pass_rate, "pass_rate": solver.pass_rate}
+    if not trials.passes:
+        raise Reject(f"the solver never passed in {trials.valid} tries")
+    return {"oracle_pass_rate": oracle.pass_rate, "pass_rate": trials.pass_rate}

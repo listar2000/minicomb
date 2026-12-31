@@ -12,6 +12,8 @@ For a reader who wants more than [the overview](README.md): each step, where we 
 6. **Calibrate.** A solver tries each variant four times. If any trial fails, the investigator [explains why](prompts/why_it_failed.md). A variant whose wording is at fault is dropped. A fault in the tests or the machine is in all variants, so the thread is rejected. Of the variants that are left, the one that is solved least often becomes the task, and of equals the one with fewer hints.
 7. **Make harder.** If every fair variant was solved every time, the author reads the tries and [makes the specification harder](prompts/make_harder.md), and it is graded and built again. If that task is always solved too, the thread is rejected.
 
+Two [shared functions](../../docs/api/components.md) would lose information here. `explain_failures` judges each failed trial on its own. Our investigator compares all trials of a variant to tell a hard task from a flaw in its wording, tests or environment. `harden` copies back only the task folder, so the next round would lose the harder `spec.md`.
+
 ## Where we differ from the sources
 
 The steps are those of MiniMax. Where its report has no detail, we follow [SETA](https://github.com/camel-ai/seta). These are the main differences.

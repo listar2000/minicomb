@@ -51,7 +51,7 @@ async def mine_thread(ws, prompt: str) -> None:
         ws,
         prompt_from("rebuild"),
         writes=SCRIPTS,
-        until=[breaks_and_can_be_repaired, is_the_problem_of_the_thread],
+        until=[breaks_and_can_be_repaired, is_the_problem_of_the_thread],  # The latter asks the judge in checks.py.
     )
 
 
@@ -59,7 +59,7 @@ async def mine_thread(ws, prompt: str) -> None:
 async def select(ws, thread: str) -> None:
     """Reject a thread that is not worth a task. A decider reads each one, and an LLM those that it is not sure of."""
     answers = await triage.ask(thread, QUESTIONS)
-    weakest = min(answers, key=lambda name: answers[name].yes)
+    weakest = min(answers, key=lambda name: answers[name].yes)  # .yes is the probability of a yes.
     likelihood = answers[weakest].yes
     if likelihood <= UNLIKELY:
         raise Reject(f"the decider says no to {weakest}")

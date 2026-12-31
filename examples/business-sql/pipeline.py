@@ -36,24 +36,21 @@ async def make_task(ws, tries=4) -> dict:
     (await verify(ws, [database_keeps_the_rules])).require()
     await query(ws)
     blueprint = await ws.json("blueprint.json")
-    report = await verify(ws, [query_runs, judges(blueprint)])
+    report = await verify(ws, [query_runs, judges(blueprint)])  # The judges form a tuple, so they run together.
     report.require()
 
     # From here on it is ours: a task whose tests run the query. These drafts may be corrected.
-    await until(deliverable, ws, deliverable_fits)
-    await until(second_copy, ws, second_copy_tells_right_from_wrong)
+    await draft_until_right(deliverable, ws, deliverable_fits)
+    await draft_until_right(second_copy, ws, second_copy_tells_right_from_wrong)
     await build_task(ws)
     (await verify(ws, proven("task", wrong="wrong"))).require()
     trials = await solve(ws.at("task"), solver, times=tries, replacements=2)
 
     asked = await ws.read("request.txt")
     await ws.copy("task", await name_task(ws, blueprint["topic"]))
-    record = {
-        "blueprint": blueprint,
-        "request": asked,
-        "scores": {result.name: result.scores for result in report.results if result.scores},
-        "solver": {"passed": trials.passes, "of": trials.valid},
-    }
+    scores = {result.name: result.scores for result in report.results if result.scores}
+    outcome = {"passed": trials.passes, "of": trials.valid}
+    record = {"blueprint": blueprint, "request": asked, "scores": scores, "solver": outcome}
     await ws.write_json("record.json", record)
     return {"request": asked, "solver": f"{trials.passes} of {trials.valid}"}
 
@@ -74,7 +71,8 @@ async def query(ws):
 
 
 def judges(blueprint) -> tuple[Rubric, ...]:
-    """The five judges. Each of their 15 scores has to be at least 3 of 4."""
+    """In `judges.toml` each judge has a table and can share a set of scores with other judges.
+    Each of the 15 scores across the five judges must reach at least 3 of 4."""
     return tuple(
         Rubric(
             judge,
@@ -89,7 +87,7 @@ def judges(blueprint) -> tuple[Rubric, ...]:
     )
 
 
-async def until(draft, ws, check, drafts=3):
+async def draft_until_right(draft, ws, check, drafts=3):
     """Have `draft` make its file, and make it again with what `check` finds."""
     problems = []
     for _ in range(drafts):
@@ -103,6 +101,7 @@ async def until(draft, ws, check, drafts=3):
 
 @step(writes="deliverable.json")
 async def deliverable(ws, problems):
+    """List the answer's columns in order, say how to sort the rows and settle what the request leaves open."""
     columns, rows = run(await ws.read("database.sql"), await ws.read("query.sql"))
     result = "\n".join(map(str, [columns, *rows]))
     message = await prompt_with(ws, "deliverable", "request.txt", "database.sql", "query.sql", result=result)
@@ -130,6 +129,7 @@ async def build_task(ws):
     }
     files = {"solution/query.sql": "query.sql", "tests/reference.sql": "query.sql", "tests/grade.py": HERE / "grade.py"}
     await pack(ws, HERE / "task", "task", fill=fill, files=files)
+    # The original headers and table order give away which tables are distractors.
     await ws.write("task/environment/database.sql", by_name(first))
     await ws.copy("task/environment/database.sql", "task/tests/first.sql")
     await ws.write("task/tests/second.sql", by_name(second_script(first, second)))
