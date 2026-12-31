@@ -1,8 +1,8 @@
-# Write {count} requests to the people who operate an app
+# Write $count requests to the people who operate an app
 
 `scenario.json` describes a business application. `day-and-names.json` has the working day on which all of your requests are made, `today`, and names for people. We will build a small working copy of it: a database, and functions that a program can call. Write what its users want done. The database, the functions and the tests will be made only for these requests, so your requests decide what the app becomes.
 
-Write `requests.json`, with exactly {count} requests:
+Write `requests.json`, with exactly $count requests:
 
 ```json
 {
