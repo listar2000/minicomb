@@ -8,6 +8,7 @@ from collections.abc import Callable
 from functools import partial
 from itertools import chain
 from pathlib import Path
+from typing import Any
 
 from minicomb.engine.home import History
 from minicomb.engine.secrets import Secrets
@@ -24,7 +25,7 @@ class Machines:
         self._running: dict[History, list[str]] = {}
         """The IDs of its sandboxes that are not stopped yet."""
         self._saves: dict[Path, tuple[str, str, float]] = {}
-        """The last save of each record, and when it began."""
+        """The last save of each record, and when the engine began it: when it asked what is complete."""
 
     async def make(self, record: Path, on_lost: Callable[[str], None] = lambda why: None) -> History:
         record.mkdir(parents=True, exist_ok=True)
@@ -36,6 +37,11 @@ class Machines:
             elif id in running:
                 running.remove(id)
 
+        began = 0.0
+
+        def on_saved(save: str, settings: str, seconds: float) -> None:
+            self._saves[record] = save, settings, began
+
         history = History(
             folder=record,
             provider=self._provider,
@@ -44,11 +50,18 @@ class Machines:
             repeat=repeat,
             saved=self._saves[record][:2] if record in self._saves else None,
             on_machine=on_machine,
-            on_saved=lambda save, settings, seconds: self._saves.update(
-                {record: (save, settings, time.monotonic() - seconds)}
-            ),
+            on_saved=on_saved,
             on_lost=on_lost,
         )
+        ask = history.views.ask
+
+        async def ask_and_note(do: str, **arguments: Any) -> dict[str, Any]:
+            nonlocal began
+            if do == "name_safe":  # It may take seconds on a busy computer, and what is made meanwhile can be missing.
+                began = time.monotonic()
+            return await ask(do, **arguments)
+
+        history.views.ask = ask_and_note  # type: ignore[method-assign]
         self._records[history], self._running[history] = record, running
         return history
 
