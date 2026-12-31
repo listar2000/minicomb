@@ -13,6 +13,7 @@ import pytest
 from minicomb import Choice, Decider, MinicombError, Score, YesNo, step
 from minicomb.engine.parts import Parts, spent_by_agent
 from minicomb.engine.record import Record
+from tests.support.world import KEY
 
 QUESTIONS = {
     "scriptable": YesNo("Can a script solve it?", yes="a script alone is enough"),
@@ -110,6 +111,15 @@ async def test_all_that_a_decider_answers_in_a_step_is_one_part_with_its_whole_c
     assert (part.agent, len(part.replies[0].did)) == ("triage", 200)
     assert spent_by_agent(parts)["triage"].cost_usd == pytest.approx(0.0008)
     assert world.state.cost_usd == pytest.approx(0.0008)
+
+
+async def test_a_key_at_the_end_of_what_the_record_shows_of_a_text_leaves_no_part_of_it(world, service):
+    world.decider("triage", service.url)
+
+    await world.in_step(lambda _: Decider("triage").ask("x" * 36 + f" {KEY}.", {"yes": YesNo("Is it one?")}))
+
+    [event] = [event for event in Record(world.out).events() if event.kind == "decided"]
+    assert KEY[:8] not in event.data["text"]
 
 
 @pytest.mark.parametrize(

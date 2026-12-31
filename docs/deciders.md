@@ -13,7 +13,7 @@ triage = Decider("triage")
 @step(input="thread.md")
 async def pipeline(ws):
     found = await triage.ask(
-        ws.read("thread.md"),
+        await ws.read("thread.md"),
         {
             "scriptable": YesNo("Can a script solve it?"),
             "topic": Choice(

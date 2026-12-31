@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from minicomb.engine.context import decider_settings, emit, emit_usage, plugin, remember
+from minicomb.engine.context import decider_settings, emit, emit_usage, plugin, remember, secrets
 from minicomb.errors import MinicombError
 from minicomb.protocols import Answer, Choice, DecisionRequest, Message, Question, Score, YesNo
 from minicomb.workspace import awaited
@@ -56,7 +56,8 @@ class Decider:
         )
         answers = {name: made.answers[name] for name in questions if name in made.answers}
         told = ", ".join(f"{name} {_short(answers[name]) if name in answers else 'no answer'}" for name in questions)
-        shown = " ".join(text[: 2 * _SHOWN].split())
+        # The text loses its keys before it is cut, because a part of a key is not recognised later.
+        shown = " ".join(secrets().clean(text)[: 2 * _SHOWN].split())
         shown = shown if len(shown) <= _SHOWN else f"{shown[: _SHOWN - 1]}…"
         emit("decided", agent=mine.name, model=mine.model, seconds=time.monotonic() - started, text=f"{shown}: {told}")
         emit_usage(mine, made.usage)
