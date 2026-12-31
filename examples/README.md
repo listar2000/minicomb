@@ -9,6 +9,8 @@ If you are new here, start with the cloud task ideas, because that pipeline has 
 | Pipeline | What it makes | Source |
 | --- | --- | --- |
 | [Cloud task ideas](cloud-task-sourcing/README.md) | Ideas for tasks, from questions about how real systems fail. | Ours |
+| [Issue fixing](cloud-task-issue-fixing/README.md) | Tasks in which the solver repairs a hidden fault in a small cloud service. It comes without an input. | Ours |
+| [Program construction](cloud-task-program-construction/README.md) | Tasks in which the solver writes its own version of a command-line program for AWS. | Ours |
 | [Business SQL](business-sql/README.md) | Tasks in which one query to a messy database answers a manager's question. | NVIDIA, [data for Nemotron 3 Super](https://docs.nvidia.com/nemo/datadesigner/latest/dev-notes/text-to-sql-for-nemotron-super) |
 | [Filing research](filing-research/README.md) | Tasks in which a question leads through the reports of two listed companies. | Chroma, [Context-1](https://www.trychroma.com/research/context-1) |
 | [Business apps](business-apps/README.md) | A small working copy of a company's app, and up to ten tasks for somebody who operates it. | Snowflake and UNC-Chapel Hill, [Agent World Model](https://arxiv.org/abs/2602.10090) |
