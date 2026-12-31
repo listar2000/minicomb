@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import stat
@@ -14,6 +16,25 @@ from minicomb.folders import pieces_of
 _SECRET = "[secret]"
 _SHORTEST = 8
 """A shorter key is a placeholder, such as the `none` that a local service wants. Replacing it would damage files."""
+
+
+def trace_of(keys: str) -> str:
+    """What the record may hold of some keys, to compare them later. It has a random salt and a slow hash, so that
+    trying out guesses is slow too."""
+    salt = os.urandom(16)
+    return f"{salt.hex()} {_slow_hash(keys, salt)}"
+
+
+def is_trace_of(trace: str, keys: str) -> bool:
+    try:
+        salt, noted = trace.split()
+        return noted.isascii() and hmac.compare_digest(noted, _slow_hash(keys, bytes.fromhex(salt)))
+    except ValueError:
+        return False
+
+
+def _slow_hash(keys: str, salt: bytes) -> str:
+    return hashlib.scrypt(keys.encode(), salt=salt, n=2**14, r=8, p=1).hex()
 
 
 class Secrets:

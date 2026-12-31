@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from copy import copy as copy_of
+from dataclasses import replace
 from functools import partial
 from inspect import Parameter, signature
 from pathlib import Path
 from types import get_original_bases
 from typing import Any, ClassVar, Protocol, Self, get_args, get_origin
 
-from minicomb.engine.codec import sources_of, versions_in
+from minicomb.engine.codec import decode, encode, sources_of, versions_in
 from minicomb.engine.context import (
     agent_settings,
     emit,
@@ -25,16 +27,19 @@ from minicomb.engine.context import (
     retrying,
     save_start,
     saved_call,
+    secrets,
     started,
     uses_service,
 )
 from minicomb.engine.plugins import services
+from minicomb.engine.secrets import is_trace_of, trace_of
 from minicomb.errors import FileProblem, SettingsError, TransientError
 from minicomb.pipeline.agent import Agent
 from minicomb.pipeline.sandbox import version_of
 from minicomb.protocols import Endpoint, Usage
 from minicomb.providers import ProviderSettings
 from minicomb.settings import AgentSettings, made_of
+from minicomb.waiting import in_thread
 from minicomb.workspace import KeptFolder, NotAwaited, Version, Workspace, awaited, kept_version
 
 
@@ -111,7 +116,8 @@ class Service[O](ABC):
     """The environment variables that it always needs. The settings still have to name them in `pass_env`."""
     resumes: ClassVar[bool] = False
     """Whether `run` goes on where it was interrupted. Then `job.out` still has what an earlier start of the same call
-    wrote, such as finished parts or the ID of a job elsewhere. Otherwise it is always empty, and `run` starts anew."""
+    wrote, such as finished parts or the ID of a job elsewhere. If the service got other keys since then, it is empty,
+    as it always is without this, and `run` starts anew."""
 
     options: O
     """What the settings say. It is there from `check` on, and not yet when the pipeline's file is imported."""
@@ -203,16 +209,22 @@ async def _call(service: Any, files: Workspace | Version | Path, *args: Any, **k
     async def once(copy: Path) -> Any:
         nonlocal reusable
         folder = await kept_version(copy).fetch()  # `run` may have changed the last one.
-        before = started()
         group, who = f"services/{name}", agent.name if agent else "call"
-        async with kept_folder(group, who, before and before.source.path) as out:
+        before = keys = None
+        if does.resumes:
+            endpoint = plugin("provider", settings.provider) if settings else None
+            keys = json.dumps([endpoint and endpoint.key, sorted(does.env.items())])
+            left = started()
+            if isinstance(left, tuple) and await in_thread(is_trace_of, left[1], keys):
+                before = left[0].source.path
+        async with kept_folder(group, who, before) as out:
             emit("service_files", folder=f"{group}/{out.name}")
-            if does.resumes and not before:
-                await save_start(kept_version(out))
+            if keys is not None and not before:
+                await save_start((kept_version(out), await in_thread(trace_of, keys)))
             job = Job(folder, out, name, agent)
             is_over = True
             try:
-                result = await does.run(job, *args, **kwargs)
+                result = _without_keys(name, await does.run(job, *args, **kwargs))
                 is_over = not job.reusable
             except (TransientError, asyncio.CancelledError):
                 is_over = False
@@ -242,3 +254,39 @@ async def _call(service: Any, files: Workspace | Version | Path, *args: Any, **k
 
     arguments = {"files": sent, "arguments": dict(given)}
     return await saved_call(name, None, arguments, body, sees=(), reuse=lambda _: "always" if reusable else "never")
+
+
+def _without_keys(service: str, result: Any) -> Any:
+    """What a service returned, with keys replaced as in its files. A result that is not saved, as in a check, needs it
+    too, because the pipeline may send it to a model. Raise `TypeError` when that would not leave the same result."""
+    clean, versions = secrets().clean, list[Version]()
+
+    def save(version: Version) -> list[Any]:
+        versions.append(version)
+        return [len(versions) - 1, version.folder]
+
+    def load(told: list[Any]) -> Version:
+        return replace(versions[told[0]], folder=told[1])
+
+    try:
+        encoded = encode(result, save)
+        if (cleaned := clean(encoded)) == encoded:
+            return result
+        if _size(cleaned) == _size(encoded):  # Two names in a dictionary may differ only by a key.
+            found = decode(cleaned, load)
+            left = encode(found, lambda version: version.folder)
+            if clean(left) == left:  # A function comes back with the defaults that it had.
+                return found
+    except (TypeError, LookupError):
+        pass  # The text of this error can have a key, so nobody may get it.
+    raise TypeError(
+        f"minicomb cannot save what {service} returned, or cannot take a key out of it. Return JSON values, tuples, "
+        "versions, paths, and dataclasses from the top of a module. The names in a dictionary have to be text, and to "
+        "differ by more than a key."
+    )
+
+
+def _size(encoded: Any) -> int:
+    """How many values there are in some JSON."""
+    inner = encoded.values() if isinstance(encoded, dict) else encoded if isinstance(encoded, list) else ()
+    return 1 + sum(map(_size, inner))

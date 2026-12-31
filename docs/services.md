@@ -67,6 +67,8 @@ Minicomb does the rest: it saves the result and [reuses it](record.md#resuming),
 
 `self.options` and `self.env` are there in `check` and `run`, but not when the file is imported, so the class can have no `__init__`. Each run has an object of its own.
 
+Minicomb replaces keys in what `run` returns, before the pipeline gets it. What cannot be saved is an error, also in a check, and so is a dictionary in which two names differ only by a key.
+
 A service cannot change the workspace. It returns files, and the pipeline decides what to copy, or which agent gets them as `reading`. Its code runs on your computer, as the pipeline's own does.
 
 ## The job
@@ -119,9 +121,12 @@ class Train(Service[TrainOptions]):
 | You press Ctrl-C, or your computer crashes | The same command starts it again. With `resumes`, it still has what it wrote. |
 | It had finished | Its result is reused. |
 | Its files, arguments, options or source changed, or you use `--redo` | It starts anew, in an empty folder. |
+| The keys of an interrupted call changed or cannot be checked | It starts anew in an empty folder. The old folder stays in the [record](record.md) and may still hold a key. |
 | It raises any other error | It starts anew, because what it wrote may be the reason. |
 | It was called in a check | The check runs again as a whole, and the service starts anew, also when only the machine was lost. |
 
 **`run` has to be idempotent,** which means that starting it twice does no harm. It can start again when its work was already done and only the result got lost. That may cost time or money, but it must not send an email twice or publish twice. Minicomb cannot check this. If the platform takes a name for each job, choose one that is the same for the same work, and it will refuse the second.
+
+If a program can outlive minicomb, make sure it writes only in its own folder. When `run` goes on in that folder, wait for the program to end before using its files. Give the wait a time limit. With a new folder, both programs can run and cost money at once.
 
 A crash can come in the middle of writing a file. So write a finished part under another name first and then rename it, if half of one would look like a whole.
