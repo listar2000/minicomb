@@ -63,7 +63,7 @@ Raise [`FileProblem`](pipelines.md#class-fileproblem) when there is no such fold
 async def save(self, folder: str, keep_s: float) -> str: ...
 ```
 
-Keep a copy of a folder at the provider for this long, and return what `SandboxSpec.saved` takes. Commands go on running meanwhile. A file that did not change since `sync` is whole in the copy. Only called when the provider has `saves`.
+Keep a copy of a folder at the provider for this long, and return what `SandboxSpec.saved` takes. Commands go on running meanwhile. A file that did not change since `sync` is whole in the copy. Only called when the provider has `saves`. If a save is no copy, but the disk with which the sandbox goes on working, the provider also has `saves_in_place = True`.
 
 ### Sandbox.restart
 

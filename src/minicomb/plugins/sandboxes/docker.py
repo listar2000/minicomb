@@ -220,7 +220,7 @@ class DockerSandbox:
     async def start(self, image: str) -> None:
         if saved := self._spec.saved:  # The container that wrote it may still run, so this one only reads.
             await _check_volume(_volume(saved))
-            return await self._run(image, "--label", READS, "--volume", f"{saved}:ro,nocopy")
+            return await self._run(image, "--label", f"{READS}=yes", "--volume", f"{saved}:ro,nocopy")
         await self._run(image)
 
     async def _run(self, image: str, *options: str) -> None:

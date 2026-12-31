@@ -215,11 +215,11 @@ async def test_a_save_can_be_read_during_a_run_and_only_one_container_writes_to_
             "views",
         ]
         assert (await second.exec("rm /mc/data/bird")).exit_code, "it could change what the first one has"
-        await second.stop()
         await first.stop()
-        assert len(volumes()) == 1
-        first = await provider.create(replace(spec, saved=saved))
+        first = await provider.create(replace(spec, saved=saved))  # A `fetch` holds up no run.
         assert "views" in (await first.exec(show)).stdout
+        await second.stop()
+        assert len(volumes()) == 1
     finally:
         await first.stop()
     await provider.forget(saved)

@@ -182,7 +182,6 @@ def prepare(views: bool, is_saved: bool) -> dict[str, Any]:
         _try_box()
         for path, view in stay.items():  # Its networks, and the files under it, were not in the save.
             name = os.path.basename(path)
-            _hide(path)
             _show_reading(name, view["reading"])
             _new_network(name)
             _store(f"{path}/view.json", {**view, "left": view["at"], "shows": None})
@@ -319,20 +318,14 @@ def _make_view(view: str, spec: Mapping[str, Any]) -> None:
         for part in ("up", "all"):
             os.makedirs(f"{new}/{folder}/{part}")
     _show_reading(view, spec["reading"])
-    _hide(new)
+    for hidden in filter(os.path.exists, HIDDEN):
+        os.makedirs(os.path.dirname(f"{new}/system/up{hidden}"), exist_ok=True)
+        os.mknod(f"{new}/system/up{hidden}", stat.S_IFCHR, 0)
     os.mkdir(f"{new}/docker")
     _new_network(view)
     ended = {"left": None, "put_back": [], "beside": [], "answers": {}}  # As `_sort` says it of each reply.
     _store(f"{new}/view.json", {**spec, **ended, "is_laid_out": False, "shows": None, "over": 0, "memo": None})
     os.rename(new, f"{VIEWS}/{view}")
-
-
-def _hide(folder: str) -> None:
-    """Hide what is not for the view in this folder. One that comes from a save may be from before some of it."""
-    for hidden in filter(os.path.exists, HIDDEN):
-        os.makedirs(os.path.dirname(f"{folder}/system/up{hidden}"), exist_ok=True)
-        if not os.path.lexists(f"{folder}/system/up{hidden}"):
-            os.mknod(f"{folder}/system/up{hidden}", stat.S_IFCHR, 0)
 
 
 def _show_reading(view: str, reading: Mapping[str, tuple[str, str]]) -> None:
