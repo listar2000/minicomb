@@ -245,7 +245,7 @@ def name_safe(commits: Sequence[str]) -> dict[str, Any]:
         commits = [*{*commits, *(_load(SAFE) or [])}]
         _run(["sync", "--file-system", TOP])
         _store(SAFE, commits)
-        _run(["sync", SAFE, TOP])
+        _run(["sync", TOP])
     return {"commits": commits}
 
 
@@ -358,7 +358,7 @@ def _note(view: str, now: Mapping[str, Any], known: Sequence[str] | None) -> Non
             id = MC.read(id)[0]
         if not needed.issubset(_load(SAFE) or []):
             name_safe([*needed])
-    _store(f"{VIEWS}/{view}/view.json", now, is_safe=known is not None)
+    _store(f"{VIEWS}/{view}/view.json", now)
 
 
 def _moved(now: Mapping[str, Any], to: str) -> dict[str, Any]:
@@ -815,14 +815,13 @@ def _load(path: str) -> Any:
         return None
 
 
-def _store(path: str, value: Any, *, is_safe: bool = False) -> None:
-    """Replace a file. If it `is_safe`, also a machine that breaks down leaves the old or the new one."""
+def _store(path: str, value: Any) -> None:
+    """Replace a file. Also a machine that breaks down leaves the old or the new one."""
     new = f"{WORK}/{uuid.uuid4().hex}"
     with open(new, "w") as file:
         json.dump(value, file)
-        if is_safe:
-            file.flush()
-            os.fsync(file.fileno())
+        file.flush()
+        os.fsync(file.fileno())
     os.replace(new, path)
 
 

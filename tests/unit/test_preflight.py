@@ -10,8 +10,8 @@ import minicomb.harbor  # noqa: F401
 from minicomb import SettingsError, TransientError, step
 from minicomb.engine.inputs import Entry
 from minicomb.engine.plugins import Plugins
-from minicomb.engine.preflight import check_agent, check_settings
-from minicomb.engine.runner import check_run, run_pipeline
+from minicomb.engine.preflight import check_agent
+from minicomb.engine.runner import How, check_run, resume, run_pipeline
 from minicomb.plugins.endpoint import OpenAIEndpoint
 from minicomb.plugins.sandboxes.docker import DockerProvider
 from minicomb.providers import ProviderSettings
@@ -163,12 +163,13 @@ async def test_a_computer_that_cannot_hold_an_item_is_noticed_before_anything_is
         await run_pipeline(pipeline, [Entry()], tmp_path / "june", refused)
     assert happened == ["paid", "tried"]
     await check(judge(service, "small"))
-    await run_pipeline(pipeline, [Entry()], tmp_path / "july", load_settings(Path("minicomb.toml")))
+    fine = load_settings(Path("minicomb.toml"))
+    state = await run_pipeline(pipeline, [Entry()] * 2, tmp_path / "july", fine)
     assert happened == ["paid", "tried", "paid", "paid"]
 
-    here = Plugins(replace(refused, sandboxes={"default": replace(refused.sandbox("default"), use="modal")}))
-    with pytest.raises(error, match="no rights"):  # Of two items with different settings.
-        await check_settings([here, Plugins(refused)], may_start=True)
+    hows = dict(zip(state.items, [How(pipeline, fine), How(pipeline, refused)], strict=True))
+    with pytest.raises(error, match="no rights"):
+        await resume(tmp_path / "july", hows, redo=["pipeline"])
     assert happened == ["paid", "tried", "paid", "paid", "tried"]
 
 
