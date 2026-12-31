@@ -8,8 +8,8 @@ from dataclasses import replace
 
 import pytest
 
-from minicomb import Agent, SettingsError, TransientError, harbor, step, verify
-from minicomb.components.harbor import explain, proven
+from minicomb import Agent, MinicombError, Reject, SettingsError, TransientError, harbor, step, verify
+from minicomb.components.harbor import explain, harden, proven
 from minicomb.engine.record import open_record
 from minicomb.harbor import Trial, solve
 from minicomb.protocols import Usage
@@ -91,6 +91,8 @@ def test_proven_groups_all_the_solutions_after_valid(wrong):
 async def test_explain_shows_only_the_task_and_failed_trials_and_leaves_no_files(world):
     task = {"quiz/instruction.md": "Add.", "quiz/solution/solve.sh": "echo 4", "quiz/tests/test.sh": "check 4"}
     files = {**task, "notes.md": "Too hard.", "failures.json": "old"}
+    question = "Did the solver give an answer? If so, where did the calculation go wrong?"
+    causes = {"wrong": "Wrong answer.", "missing": "No answer."}
     answer = {
         "trial-2": {"cause": "wrong", "why": "The solver subtracted."},
         "trial-4": {"cause": "missing", "why": "The solver gave no answer."},
@@ -98,9 +100,14 @@ async def test_explain_shows_only_the_task_and_failed_trials_and_leaves_no_files
 
     def judge(reply):
         if reply.number == 1:
+            assert question in reply.message
+            assert all(meaning in reply.message for meaning in causes.values())
             assert read_files(reply.folder) == task
             assert read_files(reply.reading) == {"trial-2/reward.txt": "0.5", "trial-4/reward.txt": "0.0"}
             reply.write("failures.json", json.dumps({"trial-2": answer["trial-2"]}))
+        elif reply.number == 2:
+            unknown = {**answer["trial-2"], "cause": "work"}
+            reply.write("failures.json", json.dumps({**answer, "trial-2": unknown}))
         else:
             reply.write("failures.json", json.dumps(answer))
 
@@ -110,8 +117,7 @@ async def test_explain_shows_only_the_task_and_failed_trials_and_leaves_no_files
 
     async def use(ws):
         trials = await solve(ws.at("quiz"), Agent("solver"), times=4, allow_fewer=True)
-        causes = {"wrong": "Wrong answer.", "missing": "No answer."}
-        assert await explain(ws, trials, Agent("judge"), task="quiz", causes=causes) == answer
+        assert await explain(ws, trials, Agent("judge"), task="quiz", question=question, causes=causes) == answer
 
     assert (await world.in_step(use, files)).files == files
 
@@ -127,6 +133,116 @@ async def test_explain_skips_the_judge_when_no_valid_trial_failed(world):
 
     await world.in_step(use, {"task/instruction.md": "Add."})
     assert not world.replies("judge")
+
+
+@pytest.mark.parametrize(("task", "instruction"), [("quiz", "quiz/instruction.md"), (".", "instruction.md")])
+async def test_harden_revises_an_easy_task_then_an_unfair_one(world, task, instruction):
+    fault = "The tests demand a sum but the instruction asks for a product."
+
+    def judge(reply):
+        if reply.read(instruction) == "Multiply.":
+            cause, why = "task", fault
+        else:
+            cause, why = "work", "The solver subtracted."
+        reply.write("failures.json", json.dumps({"trial-2": {"cause": cause, "why": why}}))
+
+    world.agent("solver")
+    world.agent("judge", judge)
+    world.trials([1, None, 1, 1, 0, None, 0, 1])
+
+    async def revise(ws, reminder, now):
+        if now.number == 1:
+            assert now.why == {} and "2" in reminder and "3" not in reminder
+            await ws.write(instruction, "Multiply.")
+        else:
+            assert fault in reminder and "trial-2" in reminder
+            await ws.write(instruction, "Add the fractions.")
+
+    async def use(ws):
+        end = await harden(ws, Agent("solver"), revise, judge=Agent("judge"), task=task, times=2, rounds=4)
+        assert end.number == 3 and end.why["trial-2"]["cause"] == "work"
+
+    item = await world.in_step(use, {instruction: "Add."})
+    assert item.files == {instruction: "Add the fractions."}
+
+
+async def test_relaxing_the_pass_limit_in_the_last_round_reuses_the_trials(world):
+    world.agent("solver")
+    world.trials([1, 1, 0, 1, 1, 0])
+
+    async def revise(ws, reminder, now):
+        assert not now.is_last
+        assert now.why is None and reminder == "Too many passes."
+        await ws.write("task/instruction.md", "Add the fractions.")
+
+    @step
+    async def pipeline(ws):
+        end = await harden(
+            ws, Agent("solver"), revise, until=until, remind=lambda now: "Too many passes.", times=3, rounds=2
+        )
+        return end.number
+
+    def strict(now):
+        return now.trials.passes <= 1
+
+    async def mistaken(now):
+        return strict(now)
+
+    files = {"task/instruction.md": "Add."}
+    for rule in (mistaken, lambda now: now.trials.passes):
+        until = rule
+        failed = await world.run_one(pipeline, files)
+        assert failed.status == "failed" and "TypeError" in failed.reason and "until" in failed.reason
+
+    until = strict
+    first = await world.run_one(pipeline, files)
+    assert first.status == "rejected" and first.problems == ["Too many passes."]
+
+    def milder(now):
+        return strict(now) or (now.is_last and now.trials.passes <= 2)
+
+    until = milder
+    second = await world.run_one(pipeline, files, rejected=True)
+    assert second.value == 2, second.reason
+    assert len(world.trial_runs) == 6
+
+
+@pytest.mark.parametrize("outcome", ["keep", "reject", "invalid"])
+async def test_only_a_tried_variant_can_come_back_from_the_judge(world, outcome):
+    world.agent("solver")
+    world.trials([None, None] if outcome == "invalid" else [1, 1, 1, 0, 0, 0])
+
+    async def variant(ws):
+        await ws.copy("choice", "task/instruction.md")
+        return await solve(ws.at("task"), Agent("solver"), times=2, allow_fewer=True)
+
+    async def judge(ws, now):
+        assert now.trials.valid and now.why is None
+        await ws.write("choice", f"Variant {now.number + 1}")
+        await ws.write("task/instruction.md", "Untested")
+        if now.number == 2:
+            return {"trial-1": {"cause": "work", "why": "The other trial is unexplained."}}
+        return {
+            trial.folder.name: {"cause": "work", "why": "Wrong sum."} for trial in now.trials.trials if not trial.passed
+        }
+
+    async def use(ws):
+        if outcome == "keep":
+            end = await harden(ws, variant, None, judge=judge, otherwise=lambda now: now.before, times=1)
+            assert end.number == 2 and await end.task.read("choice") == "Variant 2"
+        elif outcome == "invalid":
+            with pytest.raises(MinicombError, match="valid trial"):
+                await harden(ws, variant, None, judge=judge)
+        else:
+            with pytest.raises(Reject) as caught:
+                await harden(ws, variant, None, judge=judge)
+            assert await caught.value.version.read("task/instruction.md") == "Variant 3"
+            [reminder] = caught.value.problems
+            assert reminder and "0" not in reminder
+
+    files = {"choice": "Variant 1", "task/instruction.md": "Original"}
+    item = await world.in_step(use, files)
+    assert item.files == ({**files, "task/instruction.md": "Variant 2"} if outcome == "keep" else files)
 
 
 async def test_a_wrong_solution_in_a_folder_gets_no_files_of_the_real_one(world):

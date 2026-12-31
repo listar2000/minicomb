@@ -1,1 +1,1 @@
-After `solve`, [`minicomb.components.harbor.explain`](/docs/pipelines.md#prompts-task-files-and-checks) asks an agent whether each failed trial points to a mistake in the solver's work or a fault in the task.
+After `solve`, [`minicomb.components.harbor.explain`](/docs/pipelines.md#prompts-task-files-and-checks) asks an agent whether each failed trial points to a mistake in the solver's work or a fault in the task. The judge is also asked to quote anything in the instruction that speaks against its verdict.

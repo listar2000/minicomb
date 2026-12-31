@@ -1,0 +1,1 @@
+[`minicomb.components.harbor.harden`](/docs/pipelines.md#revising-a-task) has a solver try a task and an author revise it until it is hard but fair. You can set your own rule and choose which round to keep if none passes.
