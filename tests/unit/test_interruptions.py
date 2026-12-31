@@ -284,6 +284,10 @@ def go_on(world, how, after_s, saves):
     """Run the pipeline in a process of its own, and break it off after so many seconds, if it has not ended by then.
     Without `saves`, none gets finished before that. Whenever it breaks off, `work.log` gets what is there."""
 
+    os.makedirs("/tmp/cut", exist_ok=True)
+    with open("/tmp/cut/modes", "a") as modes:
+        modes.write(f"MODE {time.time()} {os.getpid()} {how} {after_s} saves={saves}\n")
+
     async def run():
         if not saves:
             world.may_save.clear()
@@ -371,9 +375,10 @@ def test_an_item_that_breaks_off_again_and_again_ends_as_if_it_had_not(world):
         broken += check_work(world)
         ended = world.outcomes()["item"]
         import glob, warnings
-        for path in glob.glob("/tmp/cut/*"):
-            warnings.warn(open(path).read(), stacklevel=1)
-            os.remove(path)
+        if len(glob.glob("/tmp/cut/*")) > 1:
+            for path in sorted(glob.glob("/tmp/cut/*"), key=os.path.getmtime):
+                warnings.warn(path + "\n" + open(path).read(), stacklevel=1)
+        shutil.rmtree("/tmp/cut", ignore_errors=True)
         assert ended == whole, (seed, items, ended.reason)
         assert not [path for path in world.out.rglob(".*") if "history" not in path.parts], "nothing unfinished is left"
         assert not kept_in(world).machines

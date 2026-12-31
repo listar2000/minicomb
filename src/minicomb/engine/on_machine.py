@@ -558,9 +558,31 @@ def _start(view: str, box: int) -> None:
     with open(f"{path}/config.json", "w") as file:
         json.dump(_config(view, now, folders), file)
     # The mounts are in a mount namespace that only the box has, so they end with it.
-    _run(["unshare", "--mount", "bash", "-ec", "\n".join(map(shlex.join, commands))])
+    try:
+        _run(["unshare", "--mount", "bash", "-ec", "\n".join(map(shlex.join, commands))])
+    except RuntimeError as error:
+        _diagnose(view, box, commands, error)
+        raise
     if now["privileged"]:
         _allow_groups(f"{GROUPS}/mc/{view}")
+
+
+def _diagnose(view: str, box: int, commands: Any, error: Any) -> None:  # TEMPORARY
+    os.makedirs("/tmp/cut", exist_ok=True)
+    if len(os.listdir("/tmp/cut")) > 6:
+        return
+    group = f"{GROUPS}/mc/{view}"
+    first = subprocess.run(
+        ["bash", "-c", f"""date +%T.%N; cd {group} && for f in cgroup.procs cgroup.events cgroup.freeze cgroup.type cgroup.stat memory.max memory.current memory.events memory.swap.max pids.max pids.current pids.events cgroup.controllers cgroup.subtree_control; do echo "$f: $(tr '\\n' ' ' < $f)"; done; ls -d */; echo mc: $(ls {GROUPS}/mc | wc -l) $(cat {GROUPS}/mc/pids.max {GROUPS}/mc/pids.current {GROUPS}/mc/cgroup.subtree_control | tr '\\n' ' ')"""],
+        capture_output=True, text=True, check=False).stdout
+    again = [*commands]
+    again[-1] = ["strace", "-f", "-s", "300", "-o", f"/tmp/strace-{view}", *commands[-1]]
+    made = subprocess.run(["unshare", "--mount", "bash", "-ec", "\n".join(map(shlex.join, again))], capture_output=True, text=True, check=False)
+    more = subprocess.run(
+        ["bash", "-c", f"""grep -v 'close(\\|futex\\|= 0$' /tmp/strace-{view} | tail -n 70; echo; dmesg | tail -n 12; free -m; cat /proc/key-users; df -h {TOP} | tail -1; ls -la {VIEWS}/{view} {VIEWS}/{view}/system/up; ls -d /proc/[0-9]* | wc -l; cat {VIEWS}/{view}/view.json | cut -c1-1500; nproc; ulimit -a | grep -i 'proc\\|files\\|lock'"""],
+        capture_output=True, text=True, check=False).stdout
+    with open(f"/tmp/cut/diag-{uuid.uuid4().hex}", "w") as file:
+        file.write(f"DIAG view={view} box={box} {error}\n{first}\nagain: {made.returncode} {made.stderr}\n{more}\nDIAGEND\n")
 
 
 def _allow_groups(group: str) -> None:

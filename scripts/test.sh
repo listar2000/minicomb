@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 
 docker build --quiet --tag tests-of-minicomb - > /dev/null << 'END'
 FROM ghcr.io/astral-sh/uv:0.13.6-python3.12-trixie-slim
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends curl e2fsprogs git iproute2 iptables procps
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends curl e2fsprogs git iproute2 iptables procps strace
 END
 
 terminal=()
