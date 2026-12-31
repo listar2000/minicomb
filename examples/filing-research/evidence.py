@@ -198,7 +198,8 @@ async def summary(ws, tickers: list[str], kinds: list[str]) -> dict:
     for hop, (ticker, kind) in enumerate(zip(tickers, kinds, strict=True), 1):
         files = hop_files(hop)
         draft, also = await ws.json(files.clues), await ws.json(files.also)
-        # If a chunk had contradicted a clue, `add_hop` would have asked for another draft.
+        # Leave out chunks that do not support the clue. A contradiction never gets here because
+        # `add_hop` asks for another draft or rejects the item after the last round.
         facts = [
             {
                 "clue": fact["clue_quotes"],
