@@ -42,8 +42,9 @@ prompt = prompts(HERE / "prompts")
 async def office_work(
     ws: Workspace, grader: dict[str, str], rounds=10, votes=3, repairs=3, tries=3, oracle_tries=5, facts=1 / 3
 ) -> dict[str, object]:
-    """`grader` sets the model inside the task (`model`, `url` and `key_env`). `facts` is the minimum share of positive
-    rubric points for facts that code can check. The defaults for `rounds`, `votes` and `oracle_tries` follow the paper.
+    """`grader` is the model inside the finished task: its `model`, `url` and `key_env`. The defaults of `rounds`,
+    `votes` and `oracle_tries` are the published ones.
+    `facts` is the minimum share of positive rubric points for facts that code can check.
     """
     item = await ws.json("item.json")
     seed = item["seed"]
@@ -114,20 +115,25 @@ async def _seed_prompt(name: str, ws: Workspace) -> str:
 
 @step
 async def build(ws: Workspace, seed: str, findings: list[str], *, rounds: int, facts: float) -> int:
-    """The author builds the task in one session, with feedback from the quality gate after each attempt."""
+    """The author makes the whole task folder in one episode, and the quality gate sends it back until it passes."""
     message = prompt("build")
     if findings:
         message = "\n\n".join([message, prompt("repair"), *findings])
-    writes = [REQUEST, REFERENCES, f"!{REFERENCES}{seed}", GOLDEN, RUBRIC]
-    gate = [
-        json_matches(RUBRIC, json.loads((HERE / "rubric.schema.json").read_text())),
-        (two_to_five_references.bind(seed=seed), request_reads_like_one, rubric_is_weighted.bind(facts=facts)),
-        every_file_opens,
-        (facts_tell_good_from_bad, nothing_is_given_away),
-        *proven("task"),
-        quality,
-    ]
-    return (await author.work(ws, message, writes=writes, attempts=rounds, until=gate)).attempts
+    work = await author.work(
+        ws,
+        message,
+        writes=[REQUEST, REFERENCES, f"!{REFERENCES}{seed}", GOLDEN, RUBRIC],
+        attempts=rounds,
+        until=[
+            json_matches(RUBRIC, json.loads((HERE / "rubric.schema.json").read_text())),
+            (two_to_five_references.bind(seed=seed), request_reads_like_one, rubric_is_weighted.bind(facts=facts)),
+            every_file_opens,
+            (facts_tell_good_from_bad, nothing_is_given_away),
+            *proven("task"),
+            quality,
+        ],
+    )
+    return work.attempts
 
 
 @step
@@ -159,7 +165,7 @@ async def attack(ws: Workspace) -> tuple[dict[str, dict[str, float]], list[str]]
 
 async def compare(attack: Workspace) -> tuple[dict[str, float], list[str]]:
     """Give the same files to the task's grader and to a judge who knows only the purpose of the request."""
-    # None runs the task's own solution. It hands in GOLDEN, so the grader sees the attacker's work.
+    # `None` runs the task's own solution. It hands in `GOLDEN`, so the grader sees the attacker's work.
     await attack.copy("handed_in", GOLDEN)
     trials = await solve(attack.at("task"), None, times=1, replacements=2)
     graded = next(trial for trial in trials.trials if trial.valid)

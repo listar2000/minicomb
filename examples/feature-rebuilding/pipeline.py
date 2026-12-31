@@ -83,6 +83,8 @@ async def fetch(ws):
 
 
 # 1. Task design
+
+
 @step
 async def design(ws):
     await designer.work(
@@ -94,6 +96,8 @@ async def design(ws):
 
 
 # 2. Tests from execution, and the review of every assertion
+
+
 @step
 async def write_tests(ws):
     await tester.work(
@@ -126,6 +130,8 @@ async def review_tests(ws):
 
 
 # 3. The environment, and whether the outcome is always the same
+
+
 @step
 async def clean_environment(ws):
     await cleaner.work(
@@ -147,12 +153,14 @@ async def run_in_fresh_containers(ws) -> tuple[int, int]:
     await make_task(ws)
     empty = ws.fork()
     await empty.write("task/solution/solve.sh", "#!/bin/sh\n")
-    # None runs the task's own solution, which does nothing on the fork.
+    # `None` runs the task's own solution, which does nothing on the fork.
     start, reference = await gather(solve(empty.at("task"), None, times=2), solve(ws.at("task"), None, times=4))
     return start.passes, reference.passes
 
 
 # 4. What solvers do with the task
+
+
 async def ask_judge(ws, file: str, question: str, until: list, reading: dict[str, Version]) -> dict:
     await judge.work(ws, question, writes=file, until=until, reading=reading)
     return await ws.json(file)
@@ -181,9 +189,9 @@ async def look_for_leaks(ws) -> dict:
 
 
 async def try_task(ws, times: int, replacements: int) -> tuple[Trials, dict[str, list[str]]]:
-    """Return the trials and the failed tests of each valid trial. Silent tests printed neither PASS nor FAIL, so
-    count them as failures in case the solver's code crashed or stopped the tests. An unknown test printed
-    a result under a name missing from coverage.json."""
+    """Return the trials and the failed tests of each valid trial. Tests in `silent` printed neither `PASS` nor `FAIL`.
+    Count them as failures because the solver's code may have crashed or stopped the tests. The names in `unknown`
+    have a result but are missing from `coverage.json`."""
     tried = await solve(ws.at("task"), solver, times=times, replacements=replacements)
     failed = {}
     for name in [trial.folder.name for trial in tried.trials if trial.valid]:

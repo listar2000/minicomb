@@ -1,14 +1,14 @@
 # Cloud task ideas
 
-Start here for a pipeline with one step. It takes a question about how a real system fails, answers it from public sources and proposes a programming task on [Floci](https://github.com/floci-io/floci), an AWS emulator that needs no account. The output is an idea.
+This pipeline takes a question about how a real system fails. It answers the question from public sources, and turns the answer into the idea for a programming task on [Floci](https://github.com/floci-io/floci), an emulator of AWS that starts without an account. It makes the idea, not the finished task. It is the example to read first, because it has a single step.
 
-What if a leader pauses longer than its lease? In one idea, two workers share a DynamoDB lease. The grader freezes one until the other takes over. The first must never overwrite anything when it wakes up. Even a longer lease would expire.
+The input that is here asks what a leader can still do when it was paused for longer than its lease. One idea that came out: two workers share a lease in DynamoDB, the grader freezes one of them until the other has taken over, and the first may not overwrite anything when it wakes up. The fix that most people try first, a longer lease, would fail every time.
 
 ## How it works
 
 ![From a question to the idea for a task: the researcher reads and writes, code checks the quotes and what the emulator can do, and a judge scores the idea](flow.svg)
 
-The researcher gets up to five attempts, with any problems as the next message. Code checks the idea for free before the judge reads it. The idea needs 14 of 20 points and at least 2 of 4 per criterion.
+What a check or the judge finds is the researcher's next message. The checks in code cost nothing and come first, so the judge reads only what passed them. The idea needs 14 of the judge's 20 points, and at least 2 of 4 for each criterion.
 
 ## Roles and models
 
@@ -23,6 +23,7 @@ Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set a
 
 - **Inputs.** An input is a file with a question and links to start from. One is here, listed in [`inputs.json`](inputs.json). Copy [`seeds/leader-lease.json`](seeds/leader-lease.json) under another name, change it, and add it to the list. A good question asks how something fails, and has at least one link where that is discussed.
 - **The emulator.** [`emulator.json`](emulator.json) lists what works in Floci 2.2.0. Change it for a newer version, or for another emulator.
+- **Attempts.** The researcher has up to five attempts. Change `attempts` under `[run]` in [`minicomb.toml`](minicomb.toml).
 - **The judge's bar.** The criteria and the points are in [`pipeline.py`](pipeline.py).
 - **Where it runs.** On Modal by default. With `--set sandbox.default.use=docker`, it runs on your machine and needs no Modal account.
 

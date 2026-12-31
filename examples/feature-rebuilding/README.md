@@ -1,14 +1,14 @@
 # Feature rebuilding
 
-This pipeline removes a working feature from an open-source project. The solver gets the remaining code and a description of the feature to rebuild. Hidden tests compare the result with the original.
+This pipeline takes an open-source codebase and removes a feature that works. "Build it" is then the task: the solver gets a description of what the feature did and the codebase without it, and hidden tests compare its work with what the original returned.
 
-One task restores `REPLACE` to [csvq](https://github.com/mithrandie/csvq), which runs SQL on CSV files. Its tests cover the statement, help text and command line completion.
+In one of the tasks that it made, the solver adds the SQL statement `REPLACE` to [csvq](https://github.com/mithrandie/csvq), a tool that runs SQL on CSV files. Its tests run the statement, its help text and its completion on the command line.
 
 ## How it works
 
 ![From a codebase to a Harbor task: agents remove a feature, write tests from the original and clean up, code runs both versions, and an attacker, a solver and a judge decide whether the task stays](flow.svg)
 
-Agents can repair their work through the cleaning step. After the judge reviews four trials, the solver tries eight more times, and the pipeline drops the task if all or none pass. Otherwise the judge investigates tests that failed at least twice in those eight trials.
+Up to the cleaner, an agent may repair its work. After that, a task that fails is dropped. The judge reads the first four tries, and then what two or more of the other eight failed.
 
 ## Roles and models
 
@@ -19,7 +19,7 @@ Agents can repair their work through the cleaning step. After the judge reviews 
 | Attacker | Looks in the solver's sandbox for the removed code | `deepseek/deepseek-v4.1-flash-1214` | `[agent.attacker]` |
 | Solver | Tries the finished task | `deepseek/deepseek-v4.1-flash-1214` | `[agent.solver]` |
 
-Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set agent.judge.model=vercel:vendor/model`.
+Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set agent.judge.model=vercel:vendor/model`. The solver decides which tasks are too easy or too hard. A task is dropped if the solver passes all or none of the last eight trials.
 
 ## What else you can change
 
@@ -39,15 +39,15 @@ minicomb show
 minicomb export --to tasks/
 ```
 
-Beside `tasks/csvq/task-<feature>-<id>/`, `audit.json` has the judge's findings and `measured.json` the final trial results. One input took 42 minutes and about $5 with the default models.
+A finished task is then a folder such as `tasks/csvq/task-<feature>-<id>/`. Beside it, `audit.json` has the judge's findings on the first four trials and `measured.json` has the results of the last eight. With the default models, one input took 42 minutes and about $5.00.
 
 ## Source
 
-[CodeMidas](https://arxiv.org/abs/2609.22068) by Xiaomi's LLM Core team and three universities made coding tasks for MiMo. We follow section 3 with our own code and prompts, borrowing [some rules](NOTES.md).
+[CodeMidas](https://arxiv.org/abs/2609.22068) by Xiaomi's LLM Core team and three universities, who made some of the coding tasks for the MiMo models in this way. We follow section 3 of the paper. It has neither code nor prompts, so both are ours, except for some rules in the prompts. [The notes](NOTES.md) say where they differ.
 
 ## Good to know
 
-- **Few tasks survive.** The judge found faults in four of five tasks in [our last three runs](NOTES.md#what-our-runs-made).
+- **It keeps few tasks.** In our last three runs, it made five and kept one, because the judge found a fault in each of the others. [The notes](NOTES.md#what-our-runs-made) have the details.
 - **Read the failures before you use a task.** Two that an earlier version kept were hard only because the description left a point open.
 - **The tests run where the solver worked,** so a solver that cheats could disturb them. Nothing checks for that.
 - **A finished task contains the project's code,** so the project's licence holds for it.

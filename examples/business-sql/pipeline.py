@@ -48,9 +48,12 @@ async def make_task(ws, tries=4) -> dict:
 
     asked = await ws.read("request.txt")
     await ws.copy("task", await name_task(ws, blueprint["topic"]))
-    scores = {result.name: result.scores for result in report.results if result.scores}
-    outcome = {"passed": trials.passes, "of": trials.valid}
-    record = {"blueprint": blueprint, "request": asked, "scores": scores, "solver": outcome}
+    record = {
+        "blueprint": blueprint,
+        "request": asked,
+        "scores": {result.name: result.scores for result in report.results if result.scores},
+        "solver": {"passed": trials.passes, "of": trials.valid},
+    }
     await ws.write_json("record.json", record)
     return {"request": asked, "solver": f"{trials.passes} of {trials.valid}"}
 
@@ -71,8 +74,8 @@ async def query(ws):
 
 
 def judges(blueprint) -> tuple[Rubric, ...]:
-    """In `judges.toml` each judge has a table and can share a set of scores with other judges.
-    Each of the 15 scores across the five judges must reach at least 3 of 4."""
+    """The five judges. In `judges.toml` each judge has a table that names one of the shared sets of scores.
+    Each of their 15 scores has to be at least 3 of 4."""
     return tuple(
         Rubric(
             judge,

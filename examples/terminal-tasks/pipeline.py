@@ -134,21 +134,26 @@ async def calibrate(ws: Workspace, tries: int, made: dict) -> tuple[dict, Versio
     if best is not None:
         chosen, pass_rate = best["variant"], best["pass_rate"]
         await ws.copy(f"variants/{chosen}.md", "task/instruction.md")
-    difficulty = {"chosen": chosen, "pass_rate": pass_rate, "variants": tried, **made}
+    difficulty = {
+        "chosen": chosen,
+        "pass_rate": pass_rate,
+        "variants": tried,
+        **made,
+    }
     await ws.write_json("difficulty.json", difficulty)
     return difficulty, logs_by_variant.get(chosen)
 
 
 @step
 async def why_it_failed(ws: Workspace, logs: Version) -> dict:
-    """Compare the trials and return the investigator's verdict on this variant and the reason for it."""
+    """Return the investigator's verdict on this variant and the reason for it."""
     session = investigator.session(ws, writes=(), reading={"trials": logs})
     return await session.say(prompt("why_it_failed"), schema=VERDICT_SCHEMA)
 
 
 @step(writes="spec.md")
 async def make_harder(ws: Workspace, logs: Version, feedback: str) -> None:
-    """Make the problem in spec.md harder for the next round to rebuild."""
+    """Make the problem in `spec.md` harder for the next round to rebuild."""
     until = [is_rewritten.bind(before=await ws.read("spec.md"))]
     await author.work(ws, prompt("make_harder") + feedback, writes="spec.md", until=until, reading={"trials": logs})
 

@@ -1,14 +1,14 @@
 # Terminal tasks
 
-From a [Server Fault](https://serverfault.com) question, this pipeline builds a machine with a similar problem, a request for help, a solution and tests of the repair.
+This pipeline takes a question about running servers from [Server Fault](https://serverfault.com). It builds a task around the same kind of problem: a machine that shows it, a request for help, a solution, and tests that use the repaired system.
 
-A question about month-old emails became a task at a dairy. Drivers report milk collections by mail. Some reports arrive repeatedly, others disappear, and the farms need paying.
+From a question about a server that kept sending month-old mails, it built the mail machine of a dairy. Drivers report by mail how much milk they collected. Now some reports arrive again and again, others are lost, and the farms have to be paid.
 
 ## How it works
 
 ![From a question on a forum to a Harbor task: a judge sorts out questions, the author builds a machine with the problem and three versions of the request, and a solver's tries decide which one stays](flow.svg)
 
-Three requests share the same machine and tests but give fewer and fewer hints. The investigator can drop one variant for unclear wording or the whole task for faulty tests or a broken environment. The fair variant solved least often wins, but if every fair variant passes every time, the author makes the problem harder once.
+The three requests are for the same machine and the same tests, and each gives fewer hints. Of the requests left after the investigation, the one that is solved least often becomes the task. If all are always solved, the author makes the problem harder, once.
 
 ## Roles and models
 
@@ -19,13 +19,15 @@ Three requests share the same machine and tests but give fewer and fewer hints. 
 | Investigator | Finds out why the solver failed | `google/gemini-4-neon` | `[agent.investigator]` |
 | Solver | Tries the task | `deepseek/deepseek-v4.1-flash-1214` | `[agent.solver]` |
 
-Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set llm.judge.model=vercel:vendor/model`.
+If the investigator blames the wording, only that request is dropped. If the tests or the machine are at fault, the whole task is dropped.
+
+Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set llm.judge.model=vercel:vendor/model`. The solver decides which tasks are too easy.
 
 ## What else you can change
 
-- **Inputs.** [`inputs.json`](inputs.json) lists two files, each with a question and its answers. [The notes](NOTES.md#where-the-threads-come-from) explain how to get 2,979 more.
+- **Inputs.** An input is a file with a question and its answers. Two are here, listed in [`inputs.json`](inputs.json). [The notes](NOTES.md#where-the-threads-come-from) say how to get 2,979 more from a public dump of the site.
 - **Tries for each request.** `--set pipeline.tries=8`.
-- **Rounds.** `--set pipeline.rounds=1` drops easy tasks immediately.
+- **Rounds.** With `--set pipeline.rounds=1`, a task that is always solved is dropped at once.
 - **Where it runs.** On Sail by default. For Docker or Modal, change `[sandbox.default]` and `[service.harbor.options]`, and take `SAIL_API_KEY` out of `pass_env`. Our last run was on Modal. We have not tried Docker here.
 
 ## Run it
@@ -40,7 +42,7 @@ minicomb show
 minicomb export --to tasks/
 ```
 
-Look for `tasks/old-release/task-terminal-<id>/`, with all three requests in `variants/` and their pass rates in `difficulty.json` beside it. Including a harder round, `month-old-mail` took 99 minutes and about $10.
+A finished task is then in a folder such as `tasks/old-release/task-terminal-<id>/`. Beside it, `variants/` has all three requests, and `difficulty.json` how often each was solved. `month-old-mail` took 1 hour 39 minutes and about $10, because its first task was too easy and got a harder version.
 
 ## Source
 
@@ -48,7 +50,7 @@ Terminal-Gym, section 4.1.3 of [the report on MiniMax-M2](https://arxiv.org/abs/
 
 ## Good to know
 
-- **Few tasks survive.** An unfair test ruled out `month-old-mail` once. On the [next run](NOTES.md#what-our-runs-made), the solver passed 3 of 4 tries.
-- **Many questions need a network, an account or a second machine** unavailable in the container.
+- **It keeps few tasks, but they can be hard.** With Claude Opus 5.6 as the author, one of four questions became a task, and the solver passed 1 of 4 tries. With the default models, `month-old-mail` was rejected once for an unfair test. The second time it became a task, and the solver passed 3 of 4 tries. [The notes](NOTES.md#what-our-runs-made) have more.
+- **Few questions fit.** Many need a network, an account or a second machine, which a container does not have.
 - **Do not collect posts from the site itself.** Its rules forbid that. [The notes](NOTES.md#where-the-threads-come-from) say which public dump we use.
 - **A finished task is under [CC BY-SA](items/LICENSE.md),** like the posts, and has to name their authors. Its `SOURCE.md` does.

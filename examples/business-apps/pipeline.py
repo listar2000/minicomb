@@ -43,8 +43,7 @@ async def build_app(ws, requests: int = 10, max_failed: float = 0.1, tries: int 
 
     asked = (await ws.json("requests.json"))["requests"]
     tasks = await asyncio.gather(*(outcome(number, request) for number, request in enumerate(asked, 1)))
-    kept = [task for task in tasks if task["kept"]]
-    if not kept:
+    if not any(task["kept"] for task in tasks):
         raise Reject("not one of the tasks could be proven", problems=[task["why"] for task in tasks])
 
     records = (await ws.json("loaded.json"))["records"]
@@ -56,6 +55,7 @@ async def build_app(ws, requests: int = 10, max_failed: float = 0.1, tries: int 
         "tasks": tasks,
     }
     await ws.write_json("report.json", report)
+    kept = [task for task in tasks if task["kept"]]
     return report | {"tasks": f"{len(kept)} of {len(tasks)}", "repaired": sum(task["repaired"] for task in kept)}
 
 
@@ -89,8 +89,12 @@ async def write_requests(ws, count: int):
             "requests": {"type": "array", "minItems": count, "maxItems": count, "items": request},
         },
     }
-    in_format = json_matches("requests.json", wanted)
-    await author.work(ws, prompt("requests", count=count), writes="requests.json", until=[in_format])
+    await author.work(
+        ws,
+        prompt("requests", count=count),
+        writes="requests.json",
+        until=[json_matches("requests.json", wanted)],
+    )
 
 
 @step
@@ -98,7 +102,7 @@ async def build_database(ws, max_failed: float):
     await ws.copy(HERE / "app")
     for name in ("schema", "data"):
         file = f"{name}.sql"
-        # loads writes the record counts for the interface and the report to loaded.json.
+        # `loads` writes the record counts to `loaded.json` for the interface and the report.
         await author.work(ws, prompt(name), writes=f"app/{file}", until=[loads.bind(file=file, max_failed=max_failed)])
 
 
@@ -118,7 +122,7 @@ async def make_task(ws, name: str, request: dict, tries: int) -> dict:
     await ws.write_json("about.json", {"name": name, "app": app, "today": today})
     await ws.copy(HERE / "task/tests", "tests")
 
-    # Agreement tells us more about the request if the author writes the solution without seeing the verifier.
+    # Whoever writes the solution does not see the verifier, so when both agree, the request was clear.
     given = ["app/", "request.md", "about.json"]
     scripts = ["solution/solve.sh", "near-miss.sh"]
     await asyncio.gather(
@@ -129,7 +133,7 @@ async def make_task(ws, name: str, request: dict, tries: int) -> dict:
         ws,
         prompt("repair"),
         writes=["request.md", "tests/verify.py", *scripts],
-        # packaged builds task/, including task.toml, for the Harbor checks.
+        # `packaged` writes `task/`, including `task.toml`, for the Harbor checks.
         until=[verifier_runs, scripts_run, packaged, *proven("task", wrong="near-miss.sh")],
         attempts=1,
         check_first=True,  # Check first and ask the author for one repair only if a check fails.
@@ -138,8 +142,12 @@ async def make_task(ws, name: str, request: dict, tries: int) -> dict:
     settings = await ws.read("task/task.toml")
     await ws.write("task/task.toml", settings.replace(f"business-apps/{name}", f"business-apps/{folder}"))
     tried = await solve(ws.at("task"), solver, times=tries, allow_fewer=True)
-    repaired = repair.attempts > 0
-    return {"name": folder, "repaired": repaired, "solver_passed": tried.passes, "solver_trials": tried.valid}
+    return {
+        "name": folder,
+        "repaired": repair.attempts > 0,
+        "solver_passed": tried.passes,
+        "solver_trials": tried.valid,
+    }
 
 
 def answer_wanted(report: dict | None) -> list[str]:
