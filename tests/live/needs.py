@@ -1,6 +1,8 @@
 """What a live test needs from the environment."""
 
 import os
+import shutil
+import subprocess
 from dataclasses import dataclass
 
 import pytest
@@ -44,6 +46,16 @@ def missing(*names: str) -> str | None:
     """Why a test that needs these variables cannot run, or None when it can."""
     unset = [name for name in names if not os.environ.get(name)]
     return f"needs {' and '.join(unset)} in the environment" if unset else None
+
+
+def lacks_docker() -> bool:
+    """Whether the tests that need a running Docker are to be skipped. In CI this is an error, because a job that skips
+    its tests would pass."""
+    if shutil.which("docker") and not subprocess.run(["docker", "info"], capture_output=True).returncode:
+        return False
+    if os.environ.get("CI"):
+        raise RuntimeError("Docker does not answer, so its tests cannot run")
+    return True
 
 
 def needs(*names: str) -> pytest.MarkDecorator:
