@@ -7,6 +7,19 @@ from tests.support.fakes import FakeTrialRunner
 from tests.support.world import KEY, KEY_ENV, World
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption("--part", metavar="K/N", help="run the K-th of N equal parts of the tests, as each job of CI does")
+
+
+@pytest.hookimpl(trylast=True)  # After `-k` and `-m`, so that the parts of what these leave are equal.
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    if part := config.getoption("part"):
+        number, parts = map(int, part.split("/"))
+        if not 1 <= number <= parts:
+            raise pytest.UsageError(f"--part {part}: there is no such part")
+        items[:] = items[number - 1 :: parts]
+
+
 def pytest_configure(config: pytest.Config) -> None:
     """Move pytest into a box before any test runs, so that no test can reach another process of this computer."""
     if box.IS_POSSIBLE:

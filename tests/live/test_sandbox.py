@@ -291,7 +291,8 @@ async def test_a_sandbox_is_built_from_a_dockerfile(provider, tmp_path):
 async def existing(use: str) -> set[str]:
     """The IDs of the sandboxes that the platform has now."""
     if use == "docker":
-        shown = subprocess.run(["docker", "ps", "--all", "--quiet", "--no-trunc"], capture_output=True, text=True)
+        listing = ["docker", "ps", "--all", "--quiet", "--no-trunc"]
+        shown = subprocess.run(listing, capture_output=True, text=True, check=True)
         return set(shown.stdout.split())
     if use == "modal":
         import modal
@@ -306,10 +307,11 @@ async def existing(use: str) -> set[str]:
     pytest.skip(f"this test cannot list the sandboxes of {use}")
 
 
+@pytest.mark.alone
 async def test_no_sandbox_is_left_behind_even_if_nobody_stops_it(use, provider):
     before = await existing(use)
     stopped = await provider.create(SandboxSpec(image=IMAGE, lifetime_s=300))
-    await provider.create(SandboxSpec(image=IMAGE, lifetime_s=20))
+    await provider.create(SandboxSpec(image=IMAGE, lifetime_s=10))
     # Use an account in which nothing else starts sandboxes meanwhile, because these would count as ours.
     created = await existing(use) - before
     assert len(created) >= 2

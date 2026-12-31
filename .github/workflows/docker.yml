@@ -6,29 +6,16 @@ name: Docker
 on:
   push:
     branches: [main]
+    # Whole items run in these tests, so nearly every part of minicomb matters to them.
     paths: &paths
       - .github/workflows/docker.yml
-      - src/minicomb/archive.py
-      - src/minicomb/engine/fetch.py
-      - src/minicomb/engine/layers.py
-      - src/minicomb/engine/on_machine.py
-      - src/minicomb/errors.py
-      - src/minicomb/pipeline/harness.py
-      - src/minicomb/plugins/endpoint.py
-      - src/minicomb/plugins/harnesses/**
-      - src/minicomb/plugins/sandboxes/docker.py
-      - src/minicomb/protocols.py
-      - src/minicomb/providers.py
-      - src/minicomb/settings.py
-      - src/minicomb/waiting.py
-      - tests/live/conftest.py
-      - tests/live/needs.py
-      - tests/live/scripted_model.py
-      - tests/live/test_docker.py
-      - tests/live/test_fetch.py
-      - tests/live/test_harness.py
-      - tests/live/test_history.py
-      - tests/live/test_sandbox.py
+      - src/minicomb/**
+      - "!src/minicomb/cli/**"
+      - "!src/minicomb/components/**"
+      - tests/conftest.py
+      - tests/live/**
+      - tests/support/**
+      - pyproject.toml
       - uv.lock
   # Not `pull_request_target`, because this runs the code of the pull request.
   pull_request:
@@ -49,52 +36,67 @@ env:
   UV_PYTHON: "3.12"
 
 jobs:
-  # They mostly wait, for limits and for programs to end, so a machine for each file takes a third of the time. Only the
-  # tests of the harnesses run side by side: the others count all containers and images, or how long something takes.
-  docker-live:
+  # With the oldest Docker that is supported and the newest. In a pull request, each test runs on one of them. After the
+  # merge and for a release, all tests run on both.
+  docker:
     strategy:
       fail-fast: false  # So that one run shows all failures.
       matrix:
-        tests: [test_sandbox.py, test_docker.py, test_harness.py -n auto]
+        include:
+          - { docker: v26.1.4, part: 1/4, of-all: 1/2 }
+          - { docker: v26.1.4, part: 2/4, of-all: 2/2 }
+          - { docker: v29.10.2, part: 3/4, of-all: 1/2 }
+          - { docker: v29.10.2, part: 4/4, of-all: 2/2 }
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      MINICOMB_SECONDS: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - &uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
-      - run: uv sync --locked
-      - name: Allow the boxes in which the tests run
+      - &docker
+        uses: docker/setup-docker-action@73d4724fbf5a35e09681793722cf06186c27f833 # v5.8.0
+        with:
+          version: ${{ matrix.docker }}
+      - &sync
+        run: uv sync --locked
+      - &boxes
+        name: Allow the boxes in which the tests run
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: uv run pytest tests/live/${{ matrix.tests }} -k docker -v
+      - run: docker info
+      - run: >
+          uv run pytest -n 4 --durations 10 -k docker -m "not alone"
+          --part ${{ github.event_name == 'pull_request' && matrix.part || matrix.of-all }}
+          tests/live/test_history.py tests/live/test_fetch.py tests/live/test_docker.py tests/live/test_sandbox.py
 
-  # The one container of an item, with the oldest Docker that is supported and the newest.
-  docker-machine:
+  docker-alone:
     strategy:
       fail-fast: false
       matrix:
         docker: [v26.1.4, v29.10.2]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      MINICOMB_SECONDS: 60
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: ${{ env.UV_VERSION }}
-          enable-cache: true
-      - uses: docker/setup-docker-action@73d4724fbf5a35e09681793722cf06186c27f833 # v5.8.0
-        with:
-          version: ${{ matrix.docker }}
-      - run: uv sync --locked
-      - name: Allow the boxes in which the tests run
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: docker info
-      - run: uv run pytest tests/live/test_docker.py -k "view or save or trial" -v
-      - run: uv run pytest tests/live/test_history.py tests/live/test_fetch.py -k docker -n 4
+      - *checkout
+      - *uv
+      - *docker
+      - *sync
+      - *boxes
+      - run: uv run pytest --durations 10 -k docker -m alone tests/live/test_docker.py tests/live/test_sandbox.py
+
+  docker-harnesses:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *uv
+      - *sync
+      - *boxes
+      - run: uv run pytest -n 8 --durations 10 -k docker tests/live/test_harness.py  # They mostly wait.
