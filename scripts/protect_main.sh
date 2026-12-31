@@ -3,19 +3,6 @@
 # It needs administrator rights. `gh` fills in {owner} and {repo} from the repository of the current folder.
 set -euo pipefail
 
-# A pull request's title and text become its commit, so main only gets titles that `checks` has checked.
-gh api --silent --method PATCH 'repos/{owner}/{repo}' --input - <<'JSON'
-{
-  "allow_squash_merge": true,
-  "allow_merge_commit": false,
-  "allow_rebase_merge": false,
-  "squash_merge_commit_title": "PR_TITLE",
-  "squash_merge_commit_message": "PR_BODY",
-  "delete_branch_on_merge": true,
-  "allow_auto_merge": true
-}
-JSON
-
 # Create the ruleset, or update it if it exists.
 method=POST
 path='repos/{owner}/{repo}/rulesets'
@@ -65,6 +52,20 @@ gh api --silent --method "$method" "$path" --input - <<'JSON'
       }
     }
   ]
+}
+JSON
+
+# A pull request's title and text become its commit, so main only gets titles that `checks` has checked.
+# This comes after the rules, because auto-merge waits only for what they name.
+gh api --silent --method PATCH 'repos/{owner}/{repo}' --input - <<'JSON'
+{
+  "allow_squash_merge": true,
+  "allow_merge_commit": false,
+  "allow_rebase_merge": false,
+  "squash_merge_commit_title": "PR_TITLE",
+  "squash_merge_commit_message": "PR_BODY",
+  "delete_branch_on_merge": true,
+  "allow_auto_merge": true
 }
 JSON
 
