@@ -162,7 +162,7 @@ def what_was_wrong(now: Round) -> str:
         return """\
 In these trials, work that is right on a fair reading of the instruction would fail. Repair each fault where it
 lies, in the instruction, the environment or the tests. Check that a different correct solution would pass too.
-Keep the work as hard as it is. Leave the solution and the reasons below out of the instruction.
+Keep the work as hard as it is. Say what the result must be. Let the solver work out how to get there.
 
 """ + "\n".join(faults)
     if now.trials.passes:
