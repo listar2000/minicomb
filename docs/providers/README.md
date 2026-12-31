@@ -111,7 +111,7 @@ Minicomb shows what each item, agent and attempt cost. It takes what the service
 1. **The service.** Vercel AI Gateway and OpenRouter say with each answer what it cost, and so do some proxies. Claude Code drops that for its subagents and for summing up a session. So when a reply ends, minicomb asks these two services again what those answers cost. It gives them up to half a minute, and then estimates.
 2. **Public prices.** Minicomb takes the tokens, and the prices in [genai-prices](https://github.com/pydantic/genai-prices). What the service still had in its cache counts at its own, lower price if they list one.
 
-For a solver, minicomb takes [what Harbor reports](../harbor.md#cost).
+The cost of a [service](../services.md#what-it-costs) is what the service says, and that of a solver is [what Harbor says](../harbor.md#cost).
 
 A `≈` in front of a cost means that it is an estimate, at least in part: what the tokens would cost through the API of the company that made the model. On a subscription plan, that is not what you pay. A company behind Vercel AI Gateway or OpenRouter may ask more or less: in our tries with models that are not Claude, from a sixth of the public price to one and a half times as much.
 

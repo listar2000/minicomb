@@ -506,7 +506,7 @@ async def test_trials_that_start_anew_leave_no_replacement_of_an_earlier_start(w
 )
 async def test_a_trial_with_an_unknown_cost_makes_the_cost_of_the_run_incomplete(world, monkeypatch, spent, rewards):
     let_trials_spend(monkeypatch, *spent)
-    world.agent("solver")
+    world.agent("solver", model="solver/claude-opus-5.5")  # It has a public price, which must not count.
     world.trials(rewards)
 
     @step

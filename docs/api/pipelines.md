@@ -654,9 +654,9 @@ What an agent's table says, and the address and key of its model, for a program 
 job.spent(*usages: Usage | None, of: AgentSettings | str = "") -> None
 ```
 
-Say what the service spent, such as `job.spent(Usage(cost_usd=0.02))`. Minicomb adds it to the cost of the run as it is. None means that nobody knows.
+Say what the service spent, such as `job.spent(Usage(cost_usd=0.02))`. Minicomb adds it to the cost of the run as it is. Without a `cost_usd`, or with None, the cost is unknown, and minicomb does not estimate it.
 
-`of` is the agent that spent it since one [`model`](pipelines.md#jobmodel), or the ID of another model. If the service knows only the tokens, minicomb estimates what they cost with that model. A [`model`](pipelines.md#jobmodel) without a `spent` has an unknown cost.
+`of` is the agent that spent it since one [`model`](pipelines.md#jobmodel), or the ID of another model. A [`model`](pipelines.md#jobmodel) without a `spent` has an unknown cost.
 
 ### job.tell
 

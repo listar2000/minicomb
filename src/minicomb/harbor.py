@@ -37,7 +37,7 @@ class Trial:
     printed, and `artifacts/`. If the task has steps, each has its own three folders in `steps/<name>/`."""
     error: str | None = None
     usage: Usage | None = None
-    """What the solver spent. None, or a `cost_usd` of None, means that it is unknown, never that it is zero."""
+    """What the solver spent, as Harbor says it. With None, or a `cost_usd` of None, Harbor did not say it."""
     judged: tuple[tuple[str, Usage], ...] = ()
     """What the judges of Harbor's rewardkit spent in the tests, each with the ID of its model."""
 
