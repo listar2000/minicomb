@@ -1,1 +1,1 @@
-**Equal calls keep their own results.** When two steps made the same call, `--redo` of one of them, or an error in it, could give it the saved result of the other.
+**Equal calls keep their own results.** When two steps made the same call, `--redo` of one of them, an error in it or an edit of the pipeline could give it the saved result of the other. For this, the names and arguments of the steps around a call [now count](/docs/record.md#resuming): if you change them, the calls inside are made again.

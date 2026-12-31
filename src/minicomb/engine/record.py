@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from minicomb.engine.events import Event, ItemState, RunState, fold
-from minicomb.engine.kept import Kept, SavedCall
+from minicomb.engine.kept import Kept
 from minicomb.engine.parts import ItemVersion, Parts
 from minicomb.engine.secrets import Secrets
 from minicomb.errors import MinicombError, SettingsError, instead, nearest
@@ -157,8 +157,6 @@ class ItemWriter:
         self.history = self._folder / _HISTORY
         """What the history of the item keeps on this computer. Nothing else looks into it."""
         self._results = record.path / "results" / id
-        self._keys: set[str] = set()
-        """Those of the calls that the item has come to since it started."""
         self._numbers = itertools.count(1)
 
     @property
@@ -183,21 +181,7 @@ class ItemWriter:
         for folder in self._folder.glob(f"{CALLS}/*"):
             if folder.name not in calls:
                 shutil.rmtree(folder, ignore_errors=True)
-        self._keys.clear()
         self._numbers = itertools.count(1 + max(map(_number, calls), default=0))
-
-    def claim(self, alike: str, place: str, holds: Callable[[SavedCall], bool]) -> tuple[str, SavedCall | None]:
-        """The `SavedCall.key` for a call with this hash at `place`, and the saved call to use for it, if there is one
-        for which `holds` is true. Of equal calls, each gets the key again that it had at its place, or that of another
-        one if it had none. No two get the same, so three equal calls stay three."""
-        places = {
-            key: at for key, at in self.kept.places.items() if key.startswith(f"{alike}-") and key not in self._keys
-        }
-        saved = {call.key: call for call in self.kept.calls.values() if call.key in places and holds(call)}
-        new = next(key for n in itertools.count(1) if (key := f"{alike}-{n}") not in {*places, *self._keys})
-        key = min(places, key=lambda key: (places[key] != place, key not in saved), default=new)
-        self._keys.add(key)
-        return key, saved.get(key)
 
     def new_call(self, name: str) -> str:
         """What `SavedCall.folder` says of a new one."""

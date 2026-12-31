@@ -118,16 +118,7 @@ def _draw(
         live.stop()
 
 
-_ENDS = (
-    "step_started",
-    "call_started",
-    "call_reused",
-    "checks_ended",
-    "committed",
-    "call_saved",
-    "call_stopped",
-    "step_ended",
-)
+_ENDS = ("step_started", "call_reused", "checks_ended", "committed", "call_saved", "call_stopped", "step_ended")
 """Events after which no line says at once where the item is, because what comes next does. A step may only find again
 what is saved."""
 

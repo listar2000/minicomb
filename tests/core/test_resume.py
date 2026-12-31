@@ -300,6 +300,41 @@ async def test_the_same_call_made_twice_is_two_calls(world):
     assert len(world.replies("writer")) == 3
 
 
+async def test_an_edited_pipeline_keeps_the_equal_calls_of_each_step_with_the_same_arguments(world):
+    def visit_in(version):
+        if version == 1:
+
+            @step
+            async def visit(ws, city):
+                await Agent("writer").work(ws, "Write note.md.")
+        else:
+
+            @step
+            async def visit(ws, city):
+                """Its source is another one, and nothing else."""
+                await Agent("writer").work(ws, "Write note.md.")
+
+        return visit
+
+    async def notes_of(cities, visit):
+        @step
+        async def pipeline(ws):
+            forks = {city: ws.fork() for city in cities}
+            for city, fork in forks.items():
+                await visit(fork, city)
+            notes.append({city: await fork.read("note.md") for city, fork in forks.items()})
+            raise ValueError("a bug that nobody repairs, so the item runs every time")
+
+        await world.run_one(pipeline)
+        return notes[-1]
+
+    notes = []
+    world.agent("writer", lambda reply: reply.write("note.md", str(len(world.replies("writer")))))
+    assert await notes_of(["Paris", "Rome", "Oslo"], visit_in(1)) == {"Paris": "1", "Rome": "2", "Oslo": "3"}
+    assert await notes_of(["Rome", "Oslo"], visit_in(2)) == {"Rome": "2", "Oslo": "3"}
+    assert await notes_of(["Bonn", "Oslo"], visit_in(2)) == {"Bonn": "4", "Oslo": "3"}, "nobody knows whose it was"
+
+
 async def test_a_rejection_that_was_caught_is_raised_again(world):
     bug = Bug()
 

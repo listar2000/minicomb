@@ -135,8 +135,6 @@ class Call:
     run: Run
     life: Life
     name: str = ""
-    place: str = ""
-    """Where it is in the item, such as `field_guide/draft#2/writer.work`."""
     step: str | None = None
     """The steps around it, and itself if it is one. `Event.step` says how they are written."""
     outer: str | None = None
@@ -149,6 +147,14 @@ class Call:
     """Its arguments by name, which may not change while it runs."""
     key: str = ""
     """What `SavedCall.key` says, once it is known that this call may be saved."""
+    scope: str = ""
+    """Which step this is, for the keys of the calls in it: a hash of its name, its arguments and the steps around it,
+    and its number among equal steps. It has neither the source nor the files, so an edit of a step keeps what is saved
+    in it."""
+    has_key: asyncio.Event = field(default_factory=asyncio.Event)
+    """Whether `key` is set, or never will be."""
+    last_has_key: asyncio.Event | None = None
+    """That of the call in this one that started last."""
     saved: SavedCall | None = None
     """What the record has of this call so far."""
     replies: list[SavedReply] = field(default_factory=list)
@@ -189,7 +195,6 @@ class Call:
             self.run,
             self.life,
             name,
-            place=f"{self.place}/{numbered}" if self.place else numbered,
             step=self.step if not is_step else f"{self.step}/{numbered}" if self.step else numbered,
             outer=None if is_step else self.outer or numbered,
             around=self,
@@ -220,6 +225,8 @@ class Call:
     ) -> T:
         """Do the work of this call, or reuse a saved one, as `saved_call` says. What it changed lands only where `only`
         covers it."""
+        assert self.around
+        before, self.around.last_has_key = self.around.last_has_key, self.has_key
         await self.life.goes_on(self)
         try:
             if ws:
@@ -227,21 +234,25 @@ class Call:
                 check_own(ws, self.life.workspace)
             with claiming(ws, *writes) if ws else nullcontext():
                 mine = await branch(ws, may_change=only) if ws else None
-                if self.around and self.around.around is None:
+                if self.around.around is None:
                     self.life.left = mine
-                return await self._make(ws, mine, arguments, body, sees, only, reuse)
+                return await self._make(ws, mine, before, arguments, body, sees, only, reuse)
         finally:
+            self.has_key.set()
             self.life.has_finished(self)
 
-    async def _make(self, ws: Any, mine: Any, arguments: Any, body: Any, sees: Any, only: Any, reuse: Any) -> Any:
+    async def _make(
+        self, ws: Any, mine: Any, before: Any, arguments: Any, body: Any, sees: Any, only: Any, reuse: Any
+    ) -> Any:
         start = None
         if self.around and self.around.saves_inner:
-            alike = await self._hash_of(mine, arguments, sees)
-            self.key, self.saved = self.item.claim(
-                alike, self.place, lambda saved: saved.uses == self._versions(saved.uses)
-            )
-            if self.item.kept.places.get(self.key) != self.place:
-                self.publish("call_started", key=self.key, place=self.place)
+            alike, scope = await self._hashes(mine, arguments, sees)
+            if before:  # Calls are numbered in the order in which they started, which is the same in a later run.
+                await before.wait()
+            self.key, self.scope = self.around.numbered(alike), self.around.numbered(scope)
+            self.has_key.set()
+            same = (saved for saved in self.item.kept.calls.values() if saved.key == self.key)
+            self.saved = next((saved for saved in same if saved.uses == self._versions(saved.uses)), None)
         if self.saved and self.saved.outcome == "cut off":
             self.replies = [*self.saved.replies]
             self.uses |= self.saved.uses.keys()
@@ -287,13 +298,22 @@ class Call:
             self.emit_commit(await land(mine, ws, only=only))
         return value
 
-    async def _hash_of(self, mine: Workspace | None, arguments: Mapping[str, Any], sees: Sequence[Patterns]) -> str:
-        """A hash of all that the result depends on, except for the settings."""
+    def numbered(self, alike: str) -> str:
+        """A name for something in this call. Those that are `alike` get different ones, by their order."""
+        name = _hash([self.scope, alike])
+        self.names[name] += 1
+        return f"{name}-{self.names[name]}"
+
+    async def _hashes(
+        self, mine: Workspace | None, arguments: Mapping[str, Any], sees: Sequence[Patterns]
+    ) -> tuple[str, str]:
+        """A hash of all that the result depends on, except for the settings, and one for `scope`."""
         given = dict(arguments)
         contents = {id(version): await digest(version, None) for version in versions_in(given)}
         seen = {patterns: await digest(mine, patterns) for patterns in dict.fromkeys(sees)} if mine else {}
-        encoded = encode(given, lambda version: contents[id(version)])
-        return _hash([self.name, mine and mine.folder, encoded, [seen[patterns] for patterns in sees if mine]])
+        encoded, own = (encode(some, lambda version: contents[id(version)]) for some in (given, dict(self.given)))
+        whole = [self.name, mine and mine.folder, encoded, [seen[patterns] for patterns in sees if mine]]
+        return _hash(whole), _hash([self.name, own])
 
     def name_session(self, agent: AgentSettings, about: Any) -> str:
         """A name for a session with an agent. When the item starts again, it gets the same one if the same agent begins
@@ -304,8 +324,7 @@ class Call:
         attempt = None if call is self else len(call.replies)
         of_agent = [agent.name, agent.harness, agent.model, agent.options, agent.sandbox, agent.privileged]
         alike = _hash([self.item.kept.redone, call.key, attempt, of_agent, about])
-        call.names[alike] += 1
-        return _hash([alike, call.names[alike]])[:32]
+        return _hash(call.numbered(alike))[:32]
 
     def _load(self, saved: SavedCall) -> Any:
         """The value that it returned, or the `Reject` that it raised. Raise `LookupError` when a class or a function in

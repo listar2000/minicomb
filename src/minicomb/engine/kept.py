@@ -32,7 +32,8 @@ class SavedCall:
     name: str
     step: str
     key: str
-    """A hash of its name, its arguments and the files that it could see, and its number among equal calls."""
+    """A hash of its name, its arguments, the files that it could see and `Call.scope` of the step around it, and its
+    number among equal calls there."""
     uses: Mapping[str, str | None]
     """What it used in the settings, such as `agent.writer`, and a hash of the values that count."""
     outcome: Literal["done", "rejected", "cut off"]
@@ -112,9 +113,6 @@ class Kept:
     """The names of the steps that it called."""
     calls: dict[str, SavedCall] = field(default_factory=dict)
     """By their folder, in the order they were saved."""
-    places: dict[str, str] = field(default_factory=dict)
-    """Where each call was in the item, such as `field_guide/draft#2/writer.work`, by its key. It has those too of which
-    nothing is saved, so that no equal call takes over what another has."""
     machines: dict[str, Machine] = field(default_factory=dict)
     """The sandboxes that nobody has stopped, as far as minicomb knows, by their ID."""
     save: Save | None = None
@@ -125,8 +123,6 @@ class Kept:
         match kind:
             case "step_started":
                 self.steps |= steps_in(step or "")
-            case "call_started":
-                self.places[data["key"]] = data["place"]
             case "call_saved":
                 self.calls.pop(data["folder"], None)
                 call: Any = {**data, "step": step or "", "replies": [SavedReply(*reply) for reply in data["replies"]]}
