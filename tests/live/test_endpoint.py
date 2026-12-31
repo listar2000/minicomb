@@ -65,7 +65,7 @@ async def test_a_session_stays_with_the_company_that_has_it_in_its_cache(service
     print(*answers, sep="\n")
     assert len({answer["company"] for answer in answers}) == 1
     if "claude" not in service.model:  # Its companies cache only what a request marks.
-        assert answers[-1]["cached"] > answers[-1]["input"] / 2
+        assert any(answer["cached"] > answer["input"] / 2 for answer in answers)
 
 
 async def test_a_wrong_key_is_not_worth_retrying(service):

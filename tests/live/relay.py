@@ -37,7 +37,8 @@ class _Relay(BaseHTTPRequestHandler):
             self.wfile.flush()
         connection.close()
         with (self.folder / "answers.jsonl").open("a") as file:
-            print(json.dumps({"session": self.headers.get("x-session-id"), **_told(said.decode())}), file=file)
+            session = self.headers.get("x-session-id") or self.headers.get("x-claude-code-session-id")
+            print(json.dumps({"session": session, **_told(said.decode())}), file=file)
 
     def log_message(self, *_: object) -> None:
         pass
