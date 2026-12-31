@@ -518,7 +518,8 @@ async def readings(
 
     `by` compares up to `most` of the trials and the task's own solution, and lists the points that nothing settles.
     `second` answers the same questions without knowing what anybody did. A point is agreed if `second` finds it open
-    too, or if `second` or most solvers settle it the other way than the task's own solution. No one learns a reward.
+    too, or settles it the other way than the task's own solution, or if most solvers did and failed. No one learns a
+    reward.
 
     What happened weighs more than what `by` thinks. A point is minor if nobody took one of its sides, and serious if
     everybody who took one side failed while somebody passed with the other.
@@ -551,7 +552,8 @@ async def readings(
         matters = "minor" if len(used) < 2 else "serious" if lost else point["matters"]
         verdict = Verdict("open", why + answer["why"], point["open_because"], matters, "ordinary")
         crowd = max(_SIDES, key=lambda side: (len(sides[side]), side == own))
-        agreed = answer["answer"] == "open" or (own is not None and {answer["answer"], crowd} != {own})
+        misled = lost and own not in (None, crowd) and not any(each.passed for each in sides[crowd])
+        agreed = answer["answer"] not in ((own,) if own else _SIDES) or misled
         met = [each.reward for took in sides.values() for each in took if each.reward is not None]
         findings.append(Finding("unsettled", f"readings/{number}", min(met, default=0.0), verdict, None, agreed))
     return findings
