@@ -1,1 +1,0 @@
-**Agents go on in their session after a crash.** A save holds what each agent remembers and its half-done files, and comes about every five minutes also during a long reply. After a lost machine or a stopped run, each agent whose session was open goes on from there. So does one after a service error. See [sessions that go on](/docs/record.md#sessions-that-go-on).

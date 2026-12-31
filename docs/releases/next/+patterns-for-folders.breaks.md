@@ -1,1 +1,0 @@
-**A pattern with `*` and a slash at its end, such as `*/` or `!tasks/*/`, covers only folders and what is in them.** It no longer covers a loose file, or a link beside the folders. See [patterns](/docs/pipelines.md#workspaces).
