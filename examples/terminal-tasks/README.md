@@ -39,7 +39,7 @@ minicomb show
 minicomb export --to tasks/
 ```
 
-A finished task is then in a folder such as `tasks/month-old-mail/task-terminal-<id>/`. Beside it, `variants/` has all three requests, and `difficulty.json` how often each was solved. `month-old-mail` took 1 hour 39 minutes and about $10, with one harder round.
+A finished task is then in a folder such as `tasks/month-old-mail/task-terminal-<id>/`. Beside it, `variants/` has all three requests, and `difficulty.json` how often each was solved. `month-old-mail` took 1 hour 39 minutes and about $10 on Modal, with one harder round.
 
 ## Source
 

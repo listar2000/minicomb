@@ -9,7 +9,7 @@ What [the picture](README.md#how-it-works) leaves out:
 - **Clues.** Code draws the kind of answer, and up to fourteen random chunks of the company's filings to start from. Each clue rests on one chunk.
 - **Search.** Code searches all filings, as the solver will, with the question and with each sentence of the clues. None may find the answer or the clue's own chunk among the first ten hits.
 - **Quotes.** The verifier copies out the words that prove a clue, state the answer, or contradict a clue. Code looks whether these words are really there.
-- **More evidence.** A solver may cite any filing that states the same fact, so the author looks for the others. For the answer, code searches too. The verifier checks what they found. If one contradicts a clue, for example because the fact changed later in the year, the clues are written again.
+- **More evidence.** A solver may cite any chunk that the verifier confirmed, so the author looks for others that state the same fact. For the answer, code searches too. The verifier checks what was found. If one contradicts a clue, for example because the fact changed later in the year, the clues are written again.
 - **The second company** shares a fact with the answer, such as the same date or the same state. If a filing contradicts this bridge, the clues about the second company are made again too, since another bridge might lead to a different one.
 - **The task** has the filings of all 43 companies and a search command. The reference solution has to pass. An empty answer has to fail, and so has the answer of the first half with the right chunks.
 
@@ -40,7 +40,7 @@ Ours are also the rule that clues name no company of the task, no year and no an
 
 ## What one run made
 
-On 2026-12-29 we ran four items, with GLM 5.4 as the author, GPT-6.2 Sol as the verifier and DeepSeek V4.1 Flash as the solver. **All four became tasks,** in 21 to 29 minutes each, for $5.48 and an estimated $0.15 a task for solver and sandboxes. The solver was right in all 16 trials. The verifier turned down 7 of the 79 collected chunks.
+On 2026-12-29 we ran four items on Sail, with GLM 5.4 as the author, GPT-6.2 Sol as the verifier and DeepSeek V4.1 Flash as the solver. **All four became tasks,** in 21 to 29 minutes each, for $5.48 and an estimated $0.15 a task for solver and sandboxes. The solver was right in all 16 trials. The verifier turned down 7 of the 79 collected chunks.
 
 | Item | Second company, and the connection | Question about it | Answer |
 | --- | --- | --- | --- |
@@ -51,7 +51,7 @@ On 2026-12-29 we ran four items, with GLM 5.4 as the author, GPT-6.2 Sol as the 
 
 The five runs with the default models, all on Getty Realty, are in [the overview](README.md#run-it). They differ in cost mostly by how often the verifier was asked. With Claude Opus 5.6 as the author, the provider refused the step that collects further evidence, and the default author did it.
 
-- **Nothing asks for difficulty,** here or in the source.
+- **An easy task is kept too,** here and in the source. Only the prompt asks for a challenging question.
 - **The first half can be skipped,** because the clues of the second half describe the second company on their own.
 - **Clues can be wrong.** In the Aptiv task, half a sentence puts the resignation of a finance chief at the wrong company.
 - **They read like riddles.** Most connections are coincidences, and the ban on obvious words leads to phrases such as "walk-in outlets" for bank branches.
