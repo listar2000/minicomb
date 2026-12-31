@@ -275,7 +275,7 @@ Both `prompts` and `pack` refuse missing and unused values. In `task.toml`, put 
 
 ### Revising a task
 
-`harden` tries a task with a solver. By default it stops when some valid trials passed, some failed and the judge explained every failure without finding fault with the task.
+`harden` tries a task with a solver. The default rule, `hard_but_fair`, stops when some valid trials passed, some failed and the judge explained every failure without finding fault with the task.
 
 ```python
 from minicomb.components.harbor import harden, proven
@@ -288,16 +288,16 @@ async def revise(ws, reminder, now):
 end = await harden(ws, solver, revise, judge=judge)
 ```
 
-Budget for `times` trials per round, the judge and a revision between rounds. `end.task` is a version of the whole workspace after the solver and before the judge. Follow `end.before` for earlier rounds.
+With an agent as solver, budget for `times` trials per round, the judge and a revision between rounds. If a step takes `now`, raising `rounds` changes `now.of` and the step runs again.
 
-Only the task folder from the chosen round comes back. Notes outside it stay on the fork. For both `explain` and `harden`, use `task="."` if the whole workspace is the task.
+`end.task` is a version of the whole workspace after the solver and before the judge. Follow `end.before` for earlier rounds. Only the task folder from the chosen round comes back. Notes outside it stay on the fork. For both `explain` and `harden`, use `task="."` if the whole workspace is the task.
 
 | Argument | What you can change |
 | --- | --- |
-| `solver` | Give an agent or an async function `solver(ws)` that returns `Trials`. It can choose a variant and leave it in the task. |
+| `solver` | Give an agent or an async function `solver(ws)` that returns `Trials` with at least one valid trial. It can choose a variant and leave it in the task. |
 | `judge` | Give an agent for `explain`, or an async function `judge(ws, now)` that returns the same kind of answer. It can also revise the task, even when all trials passed. |
 | `revise` | Prepare the next round as above, or pass `None` if the judge revises or there is only one round. |
-| `until` | Replace `hard_but_fair` with a function of the current `Round`, such as `lambda now: now.trials.passes <= 1`. With your own rule you can leave out the judge, or allow more passes when `now.is_last`. |
-| `remind` | Replace `what_was_wrong(now)` with your own message for the author. |
-| `otherwise` | If no round passes, `harden` raises `Reject`. Give a function that returns the round to keep, such as `lambda now: now` for the last. |
-| `times`, `rounds`, `task` | An agent tries `"task"` four times per round, with up to four replacements, for at most three rounds. |
+| `until` | Give a plain function of the current `Round` that returns a bool, such as `lambda now: 1 <= now.trials.passes <= 2`. With your own rule you can leave out the judge or allow more passes when `now.is_last`. |
+| `remind` | A rule with a lower limit needs its own `remind(now)` because `what_was_wrong` treats any mixed result as too easy unless the judge blames the task. |
+| `otherwise` | If the last round still fails your rule, `harden` raises `Reject` unless you give a function that chooses a round, such as `lambda now: now` for the last. If a call raises, `otherwise` is skipped. |
+| `times`, `rounds`, `task` | Try `"task"` for at most three rounds. Only an agent uses `times`, by default four trials with up to four replacements. |

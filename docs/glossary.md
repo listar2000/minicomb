@@ -216,7 +216,7 @@ The agent that reviews a pull request without having written it ([review](dev/re
 
 ## Round
 
-One pass through a `for` or `while` that a [pipeline](#pipeline) writes itself, such as judge, then revise.
+One pass through a `for` or `while` in a [pipeline](#pipeline), as in [`harden`](pipelines.md#revising-a-task).
 
 ## Rubric
 
@@ -256,7 +256,7 @@ A [criterion](#criterion) that did not get all its points, with the [judge](#jud
 
 ## Solver
 
-The [agent](#agent) that tries a [task](#task). The [service](#service) `harbor` runs it.
+The [agent](#agent) that tries a [task](#task) through the [service](#service) `harbor`. In [`harden`](pipelines.md#revising-a-task), also a function that returns the [trials](#trial).
 
 ## Stage
 

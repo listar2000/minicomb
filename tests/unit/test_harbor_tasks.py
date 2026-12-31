@@ -8,7 +8,7 @@ from dataclasses import replace
 
 import pytest
 
-from minicomb import Agent, Reject, SettingsError, TransientError, harbor, step, verify
+from minicomb import Agent, MinicombError, Reject, SettingsError, TransientError, harbor, step, verify
 from minicomb.components.harbor import explain, harden, proven
 from minicomb.engine.record import open_record
 from minicomb.harbor import Trial, solve
@@ -171,6 +171,7 @@ async def test_relaxing_the_pass_limit_in_the_last_round_reuses_the_trials(world
     world.trials([1, 1, 0, 1, 1, 0])
 
     async def revise(ws, reminder, now):
+        assert not now.is_last
         assert now.why is None and reminder == "Too many passes."
         await ws.write("task/instruction.md", "Add the fractions.")
 
@@ -184,7 +185,15 @@ async def test_relaxing_the_pass_limit_in_the_last_round_reuses_the_trials(world
     def strict(now):
         return now.trials.passes <= 1
 
+    async def mistaken(now):
+        return strict(now)
+
     files = {"task/instruction.md": "Add."}
+    for rule in (mistaken, lambda now: now.trials.passes):
+        until = rule
+        failed = await world.run_one(pipeline, files)
+        assert failed.status == "failed" and "TypeError" in failed.reason and "until" in failed.reason
+
     until = strict
     first = await world.run_one(pipeline, files)
     assert first.status == "rejected" and first.problems == ["Too many passes."]
@@ -198,17 +207,17 @@ async def test_relaxing_the_pass_limit_in_the_last_round_reuses_the_trials(world
     assert len(world.trial_runs) == 6
 
 
-@pytest.mark.parametrize("keep_previous", [True, False])
-async def test_only_a_tried_variant_can_come_back_from_the_judge(world, keep_previous):
+@pytest.mark.parametrize("outcome", ["keep", "reject", "invalid"])
+async def test_only_a_tried_variant_can_come_back_from_the_judge(world, outcome):
     world.agent("solver")
-    world.trials([1, 1, 1, 0, 0, 0])
+    world.trials([None, None] if outcome == "invalid" else [1, 1, 1, 0, 0, 0])
 
     async def variant(ws):
         await ws.copy("choice", "task/instruction.md")
-        return await solve(ws.at("task"), Agent("solver"), times=2)
+        return await solve(ws.at("task"), Agent("solver"), times=2, allow_fewer=True)
 
     async def judge(ws, now):
-        assert now.why is None
+        assert now.trials.valid and now.why is None
         await ws.write("choice", f"Variant {now.number + 1}")
         await ws.write("task/instruction.md", "Untested")
         if now.number == 2:
@@ -218,9 +227,12 @@ async def test_only_a_tried_variant_can_come_back_from_the_judge(world, keep_pre
         }
 
     async def use(ws):
-        if keep_previous:
-            end = await harden(ws, variant, None, judge=judge, otherwise=lambda now: now.before)
+        if outcome == "keep":
+            end = await harden(ws, variant, None, judge=judge, otherwise=lambda now: now.before, times=1)
             assert end.number == 2 and await end.task.read("choice") == "Variant 2"
+        elif outcome == "invalid":
+            with pytest.raises(MinicombError, match="valid trial"):
+                await harden(ws, variant, None, judge=judge)
         else:
             with pytest.raises(Reject) as caught:
                 await harden(ws, variant, None, judge=judge)
@@ -230,7 +242,7 @@ async def test_only_a_tried_variant_can_come_back_from_the_judge(world, keep_pre
 
     files = {"choice": "Variant 1", "task/instruction.md": "Original"}
     item = await world.in_step(use, files)
-    assert item.files == ({**files, "task/instruction.md": "Variant 2"} if keep_previous else files)
+    assert item.files == ({**files, "task/instruction.md": "Variant 2"} if outcome == "keep" else files)
 
 
 async def test_a_wrong_solution_in_a_folder_gets_no_files_of_the_real_one(world):

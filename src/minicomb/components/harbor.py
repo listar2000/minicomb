@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from inspect import iscoroutine
 from pathlib import PurePosixPath
 
-from minicomb import Agent, Check, Reject, Version, Workspace, json_matches
+from minicomb import Agent, Check, MinicombError, Reject, Version, Workspace, json_matches
 from minicomb.harbor import Trials, noop_fails, oracle_passes, solution_fails, solve, valid
 
 __all__ = ["CAUSES", "QUESTION", "Round", "explain", "hard_but_fair", "harden", "proven", "what_was_wrong"]
@@ -150,7 +151,7 @@ def what_was_wrong(now: Round) -> str:
         return """\
 In these trials, work that is right on a fair reading of the instruction would fail. Repair each fault where it
 lies, in the instruction, the environment or the tests. Check that a different correct solution would pass too.
-Keep the work as hard as it is.
+Keep the work as hard as it is. Leave the solution and the reasons below out of the instruction.
 
 """ + "\n".join(faults)
     if now.trials.passes:
@@ -158,7 +159,7 @@ Keep the work as hard as it is.
 {now.trials.passes} of {now.trials.valid} valid trials passed. That is too easy. Read the successful trials.
 What let the solver through? Take away the shortcut. If a simple approach really does solve the task, find a
 case that matters and that this approach would miss. Make the work itself harder. Keep every requirement clear.
-Keep the solution and any reasons given here out of the instruction."""
+Leave the solution out of the instruction."""
     return """\
 No trial passed. Find where the solver got stuck. Make that part easier, for example by giving the solver
 a better starting point. Keep the instruction as clear as it is."""
@@ -179,24 +180,26 @@ async def harden(
 ) -> Round:
     """Try a task and revise it until `until(now)` holds. Return that round and copy only its `task` folder into `ws`.
 
-    All rounds share one fork of `ws`. An agent as `solver` tries the task `times` times, with as many replacements.
-    A function `solver(fork)` can choose a variant and must leave the task it tried in place.
+    All rounds share one fork of `ws`. For an agent, `times` sets the number of trials and allows as many
+    replacements. A function `solver(fork)` chooses that number itself and must leave the task it tried in place.
+    If it returns no valid trials, raise `MinicombError`.
 
     An agent as `judge` explains failures with `explain`. A function `judge(fork, now)` runs even when all trials
     passed and may revise the task itself. In that case pass None for `revise`. Otherwise, between rounds,
     `revise(fork, remind(now), now)` prepares the next task. Without a judge, give your own `until`.
 
-    If no round passes, `otherwise(now)` chooses this round or an earlier one. Without it, raise `Reject` with
-    the last reminder and the version that was tried. If anything raises, `ws` stays as it was.
+    `until(now)` must return a bool or the call raises `TypeError`. Call `otherwise(now)` only if `until` returns
+    False on the last round. It chooses that round or an earlier one. Without it, raise `Reject` with the last
+    reminder and the version that was tried. If anything raises, `ws` stays as it was.
     """
     if rounds < 1:
         raise ValueError("Set `rounds` to at least 1 to try the task")
-    if times < 1:
-        raise ValueError("Set `times` to at least 1 to run a trial")
-    if until is hard_but_fair:
-        if judge is None:
-            raise ValueError("Set `judge` for `hard_but_fair` or supply your own `until`")
-        if times < 2:
+    if until is hard_but_fair and judge is None:
+        raise ValueError("Set `judge` for `hard_but_fair` or supply your own `until`")
+    if isinstance(solver, Agent):
+        if times < 1:
+            raise ValueError("Set `times` to at least 1 to run a trial")
+        if until is hard_but_fair and times < 2:
             raise ValueError("Set `times` to at least 2 for `hard_but_fair` to see both a pass and a failure")
     if rounds > 1 and revise is None and (judge is None or isinstance(judge, Agent)):
         raise ValueError("Give a `revise` function, have a judge function revise the task or set `rounds=1`")
@@ -208,12 +211,19 @@ async def harden(
             trials = await solve(fork.at(task), solver, times=times, replacements=times)
         else:
             trials = await solver(fork)
+            if not trials.valid:
+                raise MinicombError("The solver returned no valid trials. Check why none got a reward.")
         now = Round(before.number + 1 if before else 1, rounds, fork.version, before, trials)
         if isinstance(judge, Agent):
             now = replace(now, why=await explain(fork, trials, judge, task=task))
         elif judge is not None:
             now = replace(now, why=await judge(fork, now))
-        if until(now):
+        passed = until(now)
+        if not isinstance(passed, bool):
+            if iscoroutine(passed):
+                passed.close()
+            raise TypeError(f"`until` returned {type(passed).__name__}. Use `def` and return a bool (True to stop).")
+        if passed:
             break
         if now.is_last:
             if otherwise is None:
