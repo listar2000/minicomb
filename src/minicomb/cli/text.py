@@ -64,13 +64,6 @@ def duration(seconds: float) -> str:
     return f"{hours}:{minutes:02}:{seconds:02}" if hours else f"{minutes}:{seconds:02}"
 
 
-def tokens(count: int) -> str:
-    for size, unit in ((1_000_000_000, "B"), (1_000_000, "M"), (1_000, "k")):
-        if count >= size:
-            return f"{count / size:.1f}{unit}"
-    return str(count)
-
-
 def listed(names: Mapping[str, Any], most: int = 5) -> str:
     """The names of files in an event `committed`, or the first of them and how many more there are."""
     first = names["first"][:most]
