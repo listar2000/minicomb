@@ -1,5 +1,6 @@
 """Details of the run state that the core suite does not reach."""
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -176,6 +177,13 @@ def test_an_item_that_runs_again_still_says_what_its_last_checks_found_and_that_
     item = fold([*started("a"), checked, event("machine_lost", "a", error="gone"), again]).items["a"]
     assert item.checks == (found,), "a loop that is reused checks nothing"
     assert item.machines_lost == 1
+
+
+def test_an_item_that_starts_again_after_a_lost_machine_ran_twice():
+    lost = [replace(event(kind, "a", error="gone"), at=at) for kind, at in [("machine_lost", 4), ("item_started", 5)]]
+    end = replace(event("item_ended", "a", status="done", reason=None), at=9)
+    item = fold([*(replace(each, at=1) for each in started("a")), *lost, end]).items["a"]
+    assert (item.ran(99), item.seconds(99)) == (((1, 5), (5, 9)), 8)
 
 
 def test_a_failed_save_is_told_until_there_is_another_one_or_another_machine():

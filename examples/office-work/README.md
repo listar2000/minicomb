@@ -42,7 +42,7 @@ minicomb run pipeline.py:office_work items/ --out runs/first
 minicomb show runs/first
 ```
 
-A finished task is in `runs/first/results/<item>/task/`. `community-bank-peers` took 57 minutes and about $11.70 in one run. In another it took 86 minutes and about $21.60, because the filter sent the first task back.
+A finished task is in `runs/first/items/<item>/output/task/`. `community-bank-peers` took 57 minutes and about $11.70 in one run. In another it took 86 minutes and about $21.60, because the filter sent the first task back.
 
 ## Source
 

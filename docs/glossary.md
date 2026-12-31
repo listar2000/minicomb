@@ -158,6 +158,10 @@ The one [sandbox](#sandbox) that an [item](#item) has at Modal or Sail, with its
 
 An AI model, by the ID that its [provider](#provider) has for it. The settings write both, as `vercel:openai/gpt-6.3-astra`.
 
+## Output
+
+The files that the [pipeline](#pipeline) `writes`, once its [item](#item) is done, in the item's folder in the [record](#record). Each item has one output, however many [tasks](#task) are in it.
+
 ## Part
 
 What gets a row on the [page of an item](cli.md#the-page-of-an-item): an [attempt](#attempt), or outside a [loop](#loop) a [reply](#reply), a `verify`, a `solve` or a [service](#service). They are counted through the whole item, and `minicomb show RECORD ITEM ATTEMPT` takes that number for each of them.
@@ -201,12 +205,6 @@ All that an [agent](#agent) or an [LLM](#llm) does after it is told something, u
 ## Report
 
 The results of a list of [checks](#check), from `verify`.
-
-## Results
-
-The files that the [pipeline](#pipeline) `writes`, for each [item](#item) that is done, in one folder of the [record](#record).
-
-**Proposed:** called the **output**. Each item has one, however many tasks are in it.
 
 ## Retry
 

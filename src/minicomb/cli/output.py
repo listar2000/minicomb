@@ -43,7 +43,7 @@ from minicomb.cli.version_page import short_ids, version_lines
 from minicomb.engine.events import RunState
 from minicomb.engine.kept import Machine
 from minicomb.engine.parts import Part, Parts, spent_by_agent
-from minicomb.engine.record import CALLS, LAST_ATTEMPT, RESULTS, WORKSPACE, Command, Record
+from minicomb.engine.record import CALLS, LAST_ATTEMPT, OUTPUT, WORKSPACE, Command, Record
 from minicomb.engine.stages import Stages
 from minicomb.errors import MinicombError
 from minicomb.settings import SandboxSettings, Settings
@@ -174,8 +174,10 @@ def describe_run(record: Record, phase: Phase, state: RunState, stages: Stages |
         lines.append(Text(f"The run was stopped, and {many(left, 'item')} {'is' if left == 1 else 'are'} left."))
     if phase != "live" and (machines := state.machines):
         lines += map(Text, wrap(_left_behind(machines), min(width, READABLE) if height else width))
-    if state.count("done"):
-        lines.append(Text(f"The results are in {path_here(record.path / 'results')}/"))
+    if returned:
+        output = f"{path_here(record.folder(next(iter(returned))) / OUTPUT)}/"
+        several = "Each item that is done has an output, such as"
+        lines.append(Text(f"{'The output is in' if len(returned) == 1 else several} {output}"))
     return [*lines, *([Text()] if lines[-1] else []), *_next(record, phase, state, width, graph=bool(stages))]
 
 
@@ -278,7 +280,7 @@ def describe_item(record: Record, phase: Phase, state: RunState, history: Parts)
     for step, names in history.put_back.items():
         facts.append(("put back", f"{listed(names)}, because {clean(step)} changed what its `writes` does not cover"))
     folders = record.folders(id)
-    for name, place in (("results", RESULTS), ("files", WORKSPACE), ("last attempt", LAST_ATTEMPT), ("calls", CALLS)):
+    for name, place in (("output", OUTPUT), ("files", WORKSPACE), ("last attempt", LAST_ATTEMPT), ("calls", CALLS)):
         if place in folders:
             facts.append((name, _whole(f"{path_here(folders[place])}/")))
     below = in_columns(*((Text(name, "cyan"), fact) for name, fact in facts), width=width) if facts else []
@@ -340,15 +342,15 @@ def numbered(history: Parts, number: str) -> Part:
 def kept_of(record: Record, history: Parts, part: Part) -> list[tuple[str, Path]]:
     """What the record keeps of a part: what minicomb told the agents of its call and what they replied, their sessions,
     and what services wrote."""
-    calls = record.path / "items" / history.id / CALLS
+    own = record.folder(history.id)
     kept = []
     if part.call:
         same = [
             other for other in history.parts if (other.run, other.step, other.call) == (part.run, part.step, part.call)
         ]
-        for folder in [calls / other.saved for other in same if other.saved]:
+        for folder in [own / CALLS / other.saved for other in same if other.saved]:
             kept += [("messages", folder / "messages.json"), ("sessions", folder / "sessions")]
-    kept += [("service", record.path / folder) for reply in part.replies for folder in reply.folders]
+    kept += [("service", own / folder) for reply in part.replies for folder in reply.folders]
     return [(name, path) for name, path in kept if path.exists()]
 
 

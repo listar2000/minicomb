@@ -80,7 +80,7 @@ async def test_every_page_can_be_had_as_json(world, show):
     assert problem == {"why": "It names no place.", "criterion": "clear", "enough": False, **quote}
     assert [(item["attempts_used"], item["checks"][1]["scores"]["clear"]) for item in (heron, owl)] == [(2, 2), (2, 5)]
     assert owl["checks"][1]["out_of"] == 5
-    assert (owl["returned"]["problems"], Path(owl["folders"]["results"]).name) == (["none"], "owl")
+    assert (owl["returned"]["problems"], Path(owl["folders"]["output"]).parent.name) == (["none"], "owl")
 
     assert {**item, **heron} == item, "an item has the same fields in both"
     assert (Path(item["folders"]["last-attempt"]) / "page.md").read_text() == "Rain falls 2 times."
@@ -157,6 +157,11 @@ async def test_json_says_where_an_item_is_and_whether_something_is_left(world, s
     assert run["ended_at"] >= item["ended_at"] >= item["started_at"] >= run["started_at"]
     assert run["seconds"] >= run["last_run"]["seconds"]
     assert run["cost_usd"] > run["last_run"]["cost_usd"] > 0
+    told = json.loads((world.out / "items/heron/item.json").read_text())
+    assert (told["cost"], told["some_cost_unknown"]) == (item["cost_usd"], item["some_cost_unknown"])
+    before, last = [(each["from"], each["to"]) for each in told["ran"]]
+    assert before[0] < before[1] <= run["started_at"] <= last[0] < last[1] == item["ended_at"]
+    assert told["seconds"] == item["seconds"] == pytest.approx(before[1] - before[0] + last[1] - last[0], abs=1e-5)
     assert item["history"][0]["results"][0]["scores"] == {"rain": 3}
     assert [row["status"] for row in item["history"]] == ["done", "done", "stopped", "done", "done", "done"]
     (reply,) = item["history"][-1]["replies"]

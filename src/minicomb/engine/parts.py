@@ -39,7 +39,7 @@ class Reply(Spent):
     told: str = ""
     """What a service said last about how it went."""
     folders: list[str] = field(default_factory=list)
-    """Where in the record a service wrote."""
+    """Where in the item's folder a service wrote."""
     files: Mapping[str, Any] | None = None
     """What became of the files, as the event `committed` gives it, or None if it changed none."""
 

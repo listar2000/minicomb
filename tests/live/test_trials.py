@@ -119,7 +119,7 @@ async def pipeline(ws):
     def ended() -> dict[str, str]:
         """When each trial that has a reward started."""
         found = {}
-        for path in tmp_path.glob("june/services/harbor/hello-call-1/jobs/from-1/*/result.json"):
+        for path in tmp_path.glob("june/items/hello/services/harbor/call-1/jobs/from-1/*/result.json"):
             trial = json.loads(path.read_text() or "{}")
             if trial.get("verifier_result"):
                 found[path.parent.name] = trial["started_at"]

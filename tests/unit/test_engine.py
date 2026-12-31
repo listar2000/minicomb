@@ -23,7 +23,7 @@ from minicomb.errors import MinicombError, SettingsError
 from minicomb.pipeline.checks import CheckResult
 from minicomb.protocols import CompletionRequest, Message
 from minicomb.waiting import in_thread
-from tests.support.world import KEY, read_files
+from tests.support.world import KEY
 
 
 @dataclass
@@ -134,7 +134,7 @@ async def test_a_cancelled_task_of_the_pipeline_fails_its_item_and_no_other(worl
     assert (items["heron"].status, items["owl"].status) == ("failed", "done")
 
 
-async def test_an_item_that_is_rejected_after_all_has_no_results_any_more(world):
+async def test_an_item_that_is_rejected_after_all_has_no_output_any_more(world):
     enough = 1
 
     @step
@@ -147,13 +147,13 @@ async def test_an_item_that_is_rejected_after_all_has_no_results_any_more(world)
         await count(ws)
 
     items = {"pond": {"birds.md": "heron"}, "lake": {"birds.md": "swan grebe"}}
-    await world.run(pipeline, items)
-    assert read_files(world.out / "results") == {"pond/birds.md": "heron", "lake/birds.md": "swan grebe"}
+    ran = await world.run(pipeline, items)
+    assert {id: item.files["birds.md"] for id, item in ran.items()} == {"pond": "heron", "lake": "swan grebe"}
 
     enough = 2
     await world.run(pipeline, items, redo=["count"])
-    assert [path.name for path in (world.out / "results").iterdir()] == ["lake"]
-    assert "results" not in open_record(world.out).folders("pond")
+    record = open_record(world.out)
+    assert [id for id in items if "output" in record.folders(id)] == ["lake"]
 
 
 async def test_a_run_never_writes_into_a_folder_of_something_else(world):

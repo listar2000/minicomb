@@ -234,7 +234,7 @@ def test_a_resumed_run_says_what_it_runs_and_so_does_dry(capsys):
     assert f"\n{plan}\n\n" in said("--dry")
     assert "with 2 items. 1 done stays as it is." in said("--dry", "--again", "rejected")
     assert "There is nothing left to run. 1 done stays as it is, also" in said("--dry", "--only", "heron")
-    replaced = "Done before, and without results until done again: heron."
+    replaced = "Done before, and without output until done again: heron."
     replaced += "\nMade again, and then what depends on it or was changed since: look.\n"
     assert f"with 1 item.\n{replaced}" in said("--dry", "--only", "heron", "--redo", "look")
     assert list(open_record(Path("june")).state().items) == ["heron", "newt"], "--dry started nothing"

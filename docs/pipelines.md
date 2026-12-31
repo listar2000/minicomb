@@ -40,7 +40,7 @@ async def quiz(ws):
 
 A file that is missing or does not parse raises `FileProblem`. Inside a check that becomes a problem for the agent to fix. In a step it rejects the item, because the input is bad.
 
-A name stands for a file, or for a folder with everything in it. In a pattern, `*` stays within one part of the path, `**` crosses parts, and `!` leaves something out. So `ws.files("**/*.md", "!notes/")` finds the Markdown files at every depth, except in `notes/`.
+A name stands for a file, or for a folder with everything in it. In a pattern, `*` stays within one part of the path, `**` crosses parts, and `!` leaves something out. So `ws.files("**/*.md", "!notes/")` finds the Markdown files at every depth, except in `notes/`. With a slash at its end, a pattern with `*` takes only folders and what is in them: `*/` finds `notes/a.md`, but not a loose `a.md` or a link beside the folders.
 
 `ws.at("task")` is the same files, seen from a subfolder. For an agent, that folder is then all of `/workspace`.
 
@@ -65,7 +65,7 @@ A plain name in `sees` has to exist when an agent starts, and one in `writes` wh
 
 What a step `writes` reaches the workspace when it returns, all of it at once. If it raises, nothing does. With `writes=()`, it keeps no files, which suits a step that only judges.
 
-Other files that the step or its agents make are scratch, and end with it. Your own code may not change a file outside `writes` that was there before. Without `writes`, all files reach the workspace. What the pipeline's own step `writes` is what the run delivers, in [`results/`](record.md).
+Other files that the step or its agents make are scratch, and end with it. Your own code may not change a file outside `writes` that was there before. Without `writes`, all files reach the workspace. What the pipeline's own step `writes` is the item's [output](record.md).
 
 A step can take more arguments than the workspace, and return a value. Both must be made of JSON values, tuples, [versions](#versions-and-forks), paths, dataclasses, agents, LLMs, checks or functions, because minicomb compares and saves them. Define a class or a function that a step returns at the top of a module, where minicomb can find it again. `minicomb show` shows what the pipeline returned.
 

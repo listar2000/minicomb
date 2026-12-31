@@ -37,7 +37,7 @@ minicomb run pipeline.py:build_app items/ --out runs/first
 minicomb show runs/first
 ```
 
-The finished tasks are in `runs/first/results/<item>/tasks/`. With the default models, one app with ten tasks took 23 to 34 minutes and $3 to $3.60.
+The finished tasks are in `runs/first/items/<item>/output/tasks/`. With the default models, one app with ten tasks took 23 to 34 minutes and $3 to $3.60.
 
 ## Source
 

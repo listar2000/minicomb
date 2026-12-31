@@ -216,7 +216,7 @@ def outlives_machine() -> None:
 
 @asynccontextmanager
 async def kept_folder(group: str, name: str, again: Path | None = None) -> AsyncIterator[Path]:
-    """A new folder in the record, such as `services/<service>/<item>-<name>-1`, for what another program writes in
+    """A new folder in that of the item, such as `services/<service>/<name>-1`, for what another program writes in
     this block, or the one that it had before.
 
     So a person can look at it while the program runs, and also when the call is not saved. Nothing deletes it. Keys
@@ -224,7 +224,7 @@ async def kept_folder(group: str, name: str, again: Path | None = None) -> Async
     allowed, as for files of root, which Docker leaves when the program was killed.
     """
     call = current_call()
-    folder = again or await in_thread(call.item.new_shared_folder, group, name)
+    folder = again or await in_thread(call.item.new_folder_in, group, name)
     try:
         yield folder
     finally:

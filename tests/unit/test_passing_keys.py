@@ -241,7 +241,7 @@ async def test_an_item_fails_if_a_key_may_be_left_in_a_folder_that_cannot_be_rea
     await run_pipeline(pipeline, None, world.out, settings)
 
     [item] = world.outcomes().values()
-    [folder] = world.out.glob("services/harbor/*/jobs/*/trial")
+    [folder] = world.out.glob("items/item/services/harbor/*/jobs/*/trial")
     folder.chmod(0o700)
     assert item.status == "failed"
     assert f"{folder.parents[2]} may still hold a key" in item.reason

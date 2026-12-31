@@ -13,7 +13,7 @@ Runs a pipeline for each folder in `ITEMS`, except hidden ones such as `.git`. I
 | `--at-once N` | Run this many items at the same time. |
 | `--only ID` | Run only this item. It can be repeated. |
 | `--again rejected` | Also run items that ended `rejected`. `failed` items always run again. |
-| `--redo STEP` | Make this step again, with all that is inside it, in each item that called it. An item that was done has no results until it is done again. It can be repeated. |
+| `--redo STEP` | Make this step again, with all that is inside it, in each item that called it. An item that was done has no output until it is done again. It can be repeated. |
 | `--dry` | Check that [the settings can work](settings.md#what-is-checked-before-a-run-starts), print them and the items, and start nothing. With `--out`, it also says which items would run in that record. |
 
 A `note:` before the run points out what is probably a mistake, such as a model that its service does not list. The run starts anyway.

@@ -107,7 +107,9 @@ async def test_an_agent_hears_once_and_briefly_what_it_did_in_vain(world):
 async def test_an_agent_is_not_told_a_name_that_it_does_not_see(world):
     @step
     async def pipeline(ws):
-        await Agent("writer").work(ws, "Write.", sees="notes/", writes=["pages/", "!pages/index.md", "!pages/key.md"])
+        await Agent("writer").work(
+            ws, "Write.", sees=["notes/", "pages/*/"], writes=["pages/", "!pages/index.md", "!pages/key.md"]
+        )
         await Agent("writer").work(ws, "Write.", writes=["pages/", "!pages/index.md"])
 
     world.agent("writer", lambda reply: reply.write("pages/one.md", "Rain."))

@@ -92,7 +92,7 @@ We once ended a machine on purpose while 20 agents worked on it. Eight had finis
 
 ## What comes to your computer
 
-When the item is done, the files that the pipeline's own step `writes` are copied to `results/<item>/`, here `report/` and not `clean.csv`. They are ordinary files. A link that an agent made stays one only if it leads to another of these files. So if you want to pass on a single folder of them, let a check refuse links that lead out of it. For a Harbor task, `valid` does that.
+When the item is done, the files that the pipeline's own step `writes` are copied to the item's `output/` in the record, here `report/` and not `clean.csv`. They are ordinary files. A link that an agent made stays one only if it leads to another of these files. So if you want to pass on a single folder of them, let a check refuse links that lead out of it. For a Harbor task, `valid` does that.
 
 The record also has a list of the files of every version. The provider keeps the last save for 30 days. `minicomb fetch` gets the versions still available. For `agent.work`, the record can also have the thoughts and commands of the latest session, as the harness reports them.
 

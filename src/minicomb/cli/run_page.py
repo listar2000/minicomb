@@ -424,7 +424,7 @@ def to_follow(state: RunState, watch: str, now: float, *, graph: bool = False) -
 
 def goes_on(state: RunState) -> list[Text]:
     """What a run that has just started does in a record that had one before: how many items it runs, which lose
-    their results until they are done again, and which stay as they are."""
+    their output until they are done again, and which stay as they are."""
     count = len(state.plan.items)
     kept = [state.items[id].status for id in asked_for(state) if id not in state.plan.items]
     counts = [f"{kept.count(status)} {status}" for status in MARKS if status in kept]
@@ -435,7 +435,7 @@ def goes_on(state: RunState) -> list[Text]:
         says += until if not count and "done" in kept else "."
     lines = [Text(says)]
     if replaced := state.plan.replaced:
-        lines.append(Text(f"Done before, and without results until done again: {_some(replaced)}."))
+        lines.append(Text(f"Done before, and without output until done again: {_some(replaced)}."))
         steps = sorted(set().union(*(state.items[id].kept.not_saved() for id in replaced)))
         lines.append(Text(f"Made again, and then what depends on it or was changed since: {_some(steps)}."))
     if changed := state.plan.changed:
