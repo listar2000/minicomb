@@ -301,13 +301,15 @@ async def test_the_pieces_of_a_text_are_few_events_and_stay_between_the_others_o
             yield event
 
     def told(events):
-        """What each reply did, with the pieces of each text together, and when the last one came."""
+        """What each reply did, with the pieces of each text together, and when the first one came."""
         replies = {}
         for event in events:
             if event.reply:
                 did = replies.setdefault(event.reply, [])
-                text = did.pop()[1] if event.kind == "text" and did and did[-1][0] == "text" else ""
-                did.append((event.kind, text + event.data.get("text", ""), event.at))
+                if event.kind == "text" and did and did[-1][0] == "text":
+                    did[-1][1] += event.data["text"]
+                else:
+                    did.append([event.kind, event.data.get("text", ""), event.at])
         return replies
 
     monkeypatch.setattr(FakeHarness, "read", read)

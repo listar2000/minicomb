@@ -11,6 +11,7 @@ import pytest
 
 from minicomb import engine, step
 from minicomb.cli import main
+from minicomb.cli.commands import _read
 from minicomb.cli.output import describe_pause
 from minicomb.engine import runner
 from minicomb.engine.events import Event, RunState, fold
@@ -527,7 +528,8 @@ async def test_an_item_whose_process_died_ends_once_and_with_what_happened_last_
     assert told["ran"][0]["to"] == round(died.at, 6)
 
 
-def test_the_page_of_a_run_has_what_happened_while_its_events_were_read(tmp_path, monkeypatch):
+@pytest.mark.parametrize("state_of", [Record.state, lambda record: _read(record)[2]], ids=["state", "show"])
+def test_the_page_of_a_run_has_what_happened_while_its_events_were_read(tmp_path, monkeypatch, state_of):
     def write(id, *events):
         with (tmp_path / id / "events.jsonl").open("a") as file:
             file.writelines(json.dumps(vars(event)) + "\n" for event in events)
@@ -544,7 +546,29 @@ def test_the_page_of_a_run_has_what_happened_while_its_events_were_read(tmp_path
         write(id, *queued(id, at=1), Event("item_started", 2, id))
     read = _Place.read
     monkeypatch.setattr(_Place, "read", read_and_end)
-    assert Record(tmp_path).state().items["a"].status == "done", "or an item that began after it seems to run beside it"
+    assert state_of(Record(tmp_path)).items["a"].status == "done", "or one that began after it seems to run beside it"
+
+
+def test_texts_that_could_not_be_written_come_before_the_next_event_with_the_time_at_which_they_began(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a/item.json").write_text(json.dumps(dict.fromkeys(ASKED) | {"format": FORMAT}))
+    (tmp_path / "a/events.jsonl").write_text(json.dumps(vars(queued("a", at=0)[0])) + "\n")
+    item, append = RecordWriter(tmp_path, Secrets([]), RunState()).item("a"), ItemWriter._append
+    assert item.take()
+    for reply, at, text in ((1, 1.0, "One "), (1, 1.2, "heron"), (2, 1.3, "Two"), (1, 1.4, "."), (2, 1.5, " herons.")):
+        item.write(Event("text", at, "a", "pipe", {"text": text}, "1", reply))
+    ends = [Event("reply_ended", at, "a", "pipe", {}, "1", 1) for at in (1.6, 1.7)]
+
+    def full():
+        raise OSError("No space left on device")
+
+    with pytest.MonkeyPatch.context() as patch, pytest.raises(OSError):
+        patch.setattr(ItemWriter, "_append", lambda self, event: append(self, event) if event.reply == 1 else full())
+        item.write(ends[0])
+    item.write(ends[1])
+    item.close()
+    kept = [(event.at, event.data.get("text")) for event in Record(tmp_path).events("a") if event.reply]
+    assert kept == [(1.0, "One "), (1.2, "heron."), (1.3, "Two herons."), (1.7, None)]
 
 
 def test_an_item_that_starts_during_a_look_has_not_died(tmp_path, monkeypatch):
