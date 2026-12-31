@@ -44,7 +44,13 @@ env:
   UV_PYTHON: "3.12"
 
 jobs:
+  # They mostly wait, for limits and for programs to end, so a machine for each file takes a third of the time. Only the
+  # tests of the harnesses run side by side: the others count all containers and images, or how long something takes.
   docker-live:
+    strategy:
+      fail-fast: false  # So that one run shows all failures.
+      matrix:
+        tests: [test_sandbox.py, test_docker.py, test_harness.py -n auto]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -56,8 +62,6 @@ jobs:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
       - run: uv sync --locked
-      # Without a running Docker, the tests would be skipped and the job would pass.
-      - run: docker version
       - name: Allow the boxes in which the tests run
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: uv run pytest tests/live/test_sandbox.py tests/live/test_docker.py tests/live/test_harness.py -k docker -v
+      - run: uv run pytest tests/live/${{ matrix.tests }} -k docker -v

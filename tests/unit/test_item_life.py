@@ -225,23 +225,35 @@ async def test_an_item_that_loses_its_machine_on_the_way_home_still_has_its_limi
     async def pipeline(ws):
         await Agent("writer").work(ws, "Write page.md.")
 
+    loop, passed = asyncio.get_running_loop(), 0
+    clock = loop.time
+
+    def let_time_pass():
+        """More than half of what the item has, so that it runs out in its second start, and only if that has no time
+        of its own."""
+        nonlocal passed
+        passed += 600
+
     async def slow_the_second_time(reply):
         if len(world.replies("writer")) == 2:
-            await asyncio.sleep(60)
+            let_time_pass()
+            await asyncio.sleep(5)
         writer(reply)
 
     async def lose_and_fetch(*given):
+        let_time_pass()
         world.lose_machines()
         await fetch(*given)
 
     fetch = item._fetch
+    monkeypatch.setattr(loop, "time", lambda: clock() + passed)
     monkeypatch.setattr(item, "_fetch", lose_and_fetch)
     world.may_save.clear()
-    world.limits["item_timeout_s"] = 5
+    world.limits["item_timeout_s"] = 1000
     world.agent("writer", slow_the_second_time)
     ended = await world.run_one(pipeline)
 
-    assert (ended.status, ended.reason) == ("failed", "it took longer than 5 s")
+    assert (ended.status, ended.reason) == ("failed", "it took longer than 1000 s")
     assert len(world.replies("writer")) == 2
 
 

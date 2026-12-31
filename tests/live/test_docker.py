@@ -2,7 +2,6 @@
 
 import asyncio
 import os
-import shutil
 import subprocess
 
 import pytest
@@ -10,14 +9,12 @@ import pytest
 from minicomb.errors import FileProblem, SandboxEnded
 from minicomb.plugins.sandboxes.docker import DockerProvider
 from minicomb.protocols import SandboxSpec
+from tests.live.needs import lacks_docker
 
 pytestmark = [
     pytest.mark.live,
     pytest.mark.timeout(300),
-    pytest.mark.skipif(
-        not shutil.which("docker") or subprocess.run(["docker", "info"], capture_output=True).returncode != 0,
-        reason="needs a running Docker",
-    ),
+    pytest.mark.skipif(lacks_docker(), reason="needs a running Docker"),
 ]
 
 IMAGE = "python:3.12-slim"

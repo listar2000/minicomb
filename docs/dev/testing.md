@@ -18,7 +18,7 @@ It holds what pipeline authors rely on. When a change is meant to alter that, al
 
 A fake sandbox runs real commands on your computer, so each has a [box](../../tests/support/box.py), a process namespace of Linux, and pytest runs in one too. A test can end only what is in its box, and what it leaves behind ends with it. If your computer does not allow this, pytest says how to change that, and does not run. A Mac has no such boxes, so there the tests that leave a program behind are skipped.
 
-Each core test with a `world` runs once for each way to keep an item's history: `copies` on this computer, and `layers` on a machine. The second needs root, mounts file systems and changes the network, so run it only on a Linux machine that nobody needs afterwards, as the CI job `layers` does:
+Each core test with a `world` runs once for each way to keep an item's history: `copies` on this computer, and `layers` on a machine. The second needs root, mounts file systems and changes the network, so run it only on a Linux machine that nobody needs afterwards, as the CI jobs `core` and `layers` do:
 
 ```sh
 sudo MINICOMB_THROWAWAY=1 .venv/bin/python -m pytest -n auto -k layers tests/core tests/unit
