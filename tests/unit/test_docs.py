@@ -37,14 +37,24 @@ def save_example(tmp_path, monkeypatch):
     return save
 
 
+PAGES = [page for page in ROOT.glob("*.md")] + [
+    page for folder in ("docs", "contributing", "releases", "examples") for page in (ROOT / folder).rglob("*.md")
+]
+
+
+def links(page: Path) -> list[str]:
+    """What it links to or shows, without what is elsewhere on the web."""
+    return re.findall(r"""(?:\]\(|src=")(?!https?:)([^)\s"]+)""", page.read_text())
+
+
 def test_every_link_to_a_file_or_a_heading_leads_somewhere():
     def headings(page: Path) -> set[str]:
         titles = re.findall(r"^#+ (.+)$", page.read_text(), re.MULTILINE)
         return {re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-") for title in titles}
 
     broken = []
-    for page in [*ROOT.glob("*.md"), *DOCS.rglob("*.md"), *(ROOT / "examples").rglob("*.md")]:
-        for link in re.findall(r"\]\((?!https?:)([^)\s]+)\)", page.read_text()):
+    for page in PAGES:
+        for link in links(page):
             file, _, heading = link.partition("#")
             target = (ROOT / file[1:] if file.startswith("/") else page.parent / file) if file else page
             moves = page.name.startswith("+") and not file.startswith("/")  # A release note ends up on another page.
@@ -53,13 +63,38 @@ def test_every_link_to_a_file_or_a_heading_leads_somewhere():
     assert not broken
 
 
+def test_every_page_stands_in_its_place():
+    """To add a folder, also say in contributing/architecture.md what belongs there."""
+    top = {file.relative_to(DOCS).parts[0] for file in DOCS.rglob("*") if file.is_file()}
+    assert top == {"README.md", "glossary.md", "write", "run", "setup", "api"}
+    indexes = [ROOT / "AGENTS.md", *DOCS.rglob("README.md")]
+    listed = {(index.parent / link.partition("#")[0]).resolve() for index in indexes for link in links(index)}
+    pages = [*DOCS.rglob("*.md"), *(ROOT / "contributing").rglob("*.md")]
+    assert [
+        page.relative_to(ROOT).as_posix() for page in pages if page.resolve() not in listed | {DOCS / "README.md"}
+    ] == []
+
+
+def test_every_page_that_the_code_names_is_there():
+    """Such as in an error or in the help of a command."""
+    named = {
+        f"{file.relative_to(ROOT)}: {name}"
+        for folder in ("src", "tests", "scripts", ".github")
+        for file in (ROOT / folder).rglob("*")
+        if file.suffix in {".py", ".sh", ".yml", ".md"}
+        for name in re.findall(r"(?<![\w/.-])(?:docs|contributing|releases)/[\w/.-]+\.md\b", file.read_text())
+        if not (ROOT / name).exists()
+    }
+    assert named == set()
+
+
 def test_every_public_name_says_what_it_is_for():
     found = [each for entries in reference().values() for entry in entries for each in (entry, *entry.parts)]
     assert [each.name for each in found if (each.module or each.short) and not each.text] == []
 
 
 def test_the_next_release_can_use_every_note():
-    notes = [file for file in (DOCS / "releases/next").iterdir() if file.name != "README.md"]
+    notes = [file for file in (ROOT / "releases/next").iterdir() if file.name != "README.md"]
     named = re.compile(r"\+[a-z0-9-]+\.(breaks|new|fixed)\.md")
     assert [file.name for file in notes if not named.fullmatch(file.name) or not file.read_text().strip()] == []
 
@@ -71,7 +106,8 @@ def test_the_page_of_examples_lists_them_all():
 
 
 def test_the_guide_to_the_settings_shows_the_built_in_values(tmp_path):
-    [tables] = re.findall(r"^```toml\n(\[run\].+?)^```", (DOCS / "settings.md").read_text(), re.MULTILINE | re.DOTALL)
+    page = (DOCS / "run/settings.md").read_text()
+    [tables] = re.findall(r"^```toml\n(\[run\].+?)^```", page, re.MULTILINE | re.DOTALL)
     (tmp_path / "minicomb.toml").write_text(tables)
     settings = load_settings(tmp_path / "minicomb.toml")
     assert replace(settings.run, item_timeout_s=None) == RunSettings()
@@ -156,7 +192,7 @@ print("Saved.")
 
 
 async def test_the_harness_in_the_guide_works(world, save_example, tmp_path, monkeypatch):
-    save_example("harnesses/custom.md")
+    save_example("setup/harnesses/custom.md")
     path = {"PATH": "/workspace/bin:/usr/local/bin:/usr/bin:/bin"}
     world.agent("writer", harness="my_plugins:MiniSweAgent", options={"effort": "low"}, env=path)
 
@@ -174,7 +210,7 @@ async def test_the_harness_in_the_guide_works(world, save_example, tmp_path, mon
 
 
 async def test_the_provider_in_the_guide_works(save_example):
-    save_example("providers/custom.md")
+    save_example("setup/providers/custom.md")
     asked, statuses = [], [503, 400, 200]
 
     class Service(BaseHTTPRequestHandler):

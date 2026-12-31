@@ -31,7 +31,7 @@ There is no judge: code decides all. Change a model in [`minicomb.toml`](minicom
 
 ## Run it
 
-You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and one for [Sail](../../docs/sandboxes/sail.md). Run these commands from this folder.
+You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and one for [Sail](../../docs/setup/sandboxes/sail.md). Run these commands from this folder.
 
 ```sh
 uv tool install "../..[harbor,sail]" --with "harbor[sail]"

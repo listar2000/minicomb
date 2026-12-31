@@ -66,7 +66,7 @@ type Files = Mapping[str, Any]
 
 @dataclass(frozen=True)
 class Outcome:
-    """How one item ended, from the files that docs/record.md lets anyone rely on."""
+    """How one item ended, from the files that docs/run/record.md lets anyone rely on."""
 
     status: str
     reason: str | None

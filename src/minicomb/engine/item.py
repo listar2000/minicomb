@@ -1,5 +1,5 @@
 """The life of one item: its history and the machine that holds it, starting again when that is lost, and what comes
-home at the end. docs/dev/history.md has the rules, from F1 to F9."""
+home at the end. contributing/history.md has the rules, from F1 to F9."""
 
 from __future__ import annotations
 

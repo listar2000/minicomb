@@ -229,7 +229,7 @@ async def resume(
     redo: Collection[str] = (),
     seen: RunState | None = None,
 ) -> RunState:
-    """Go on with the items of the record in `out`, or with one `item`. See docs/record.md for what is reused.
+    """Go on with the items of the record in `out`, or with one `item`. See docs/run/record.md for what is reused.
 
     An item that ended keeps its status, unless it failed, or was `rejected` and that is asked for. `redo` names steps
     whose saved calls are not reused; an item that called one runs again however it ended. Of these items, those run

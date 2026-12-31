@@ -1,4 +1,4 @@
-"""The command line. See docs/cli.md."""
+"""The command line. See docs/run/cli.md."""
 
 from __future__ import annotations
 
@@ -91,8 +91,8 @@ _RECORDS = click.option(
 _GRAPH = click.option(
     "--graph", is_flag=True, help="Draw the stages of the pipeline, how its items stand in each and how they moved."
 )
-_DOCS = f"{REPOSITORY}/docs"
-_MORE = f"More: {_DOCS}/cli.md"
+_MORE = f"More: {REPOSITORY}/docs/run/cli.md"
+_GUIDE = f"{REPOSITORY}/docs/write/pipelines.md"
 
 
 class _InOrder(click.Group):
@@ -101,14 +101,14 @@ class _InOrder(click.Group):
         return [*self.commands]
 
 
-@click.group(cls=_InOrder, epilog=f"To write a pipeline, begin with {_DOCS}/pipelines.md")
+@click.group(cls=_InOrder, epilog=f"To write a pipeline, begin with {_GUIDE}")
 @click.version_option(version("minicomb"), message="minicomb %(version)s")
 def _cli() -> None:
     """Minicomb runs pipelines in which AI agents do the work and your checks decide what is good enough."""
 
 
 def main(arguments: Sequence[str]) -> int:
-    """Run a command and return its exit code, which docs/cli.md explains."""
+    """Run a command and return its exit code, which docs/run/cli.md explains."""
     try:
         # Not `_cli.main`, which has its own ways with Ctrl-C and with a pipe that nobody reads.
         with _cli.make_context("minicomb", [*arguments] or ["--help"]) as context:
@@ -683,7 +683,7 @@ def _export(name: str | None, to: Path, version: str | None, records: Path) -> i
     return 0
 
 
-@_cli.command("api", epilog=f"To learn how to write a pipeline: {_DOCS}/pipelines.md")
+@_cli.command("api", epilog=f"To learn how to write a pipeline: {_GUIDE}")
 @click.argument("name", required=False)
 def _api(name: str | None) -> int:
     """Look up what a pipeline can use.

@@ -1,4 +1,4 @@
-"""Draw docs/images/show.svg for the README, as `minicomb show` prints it: `uv run python scripts/show_picture.py`.
+"""Draw .github/images/show.svg for the README, as `minicomb show` prints it: `uv run python scripts/show_picture.py`.
 
 What happened is in show_picture.jsonl: the events of a real run, without what the agents wrote. The code of today makes
 the page from them. The run is older than versions and names,
@@ -25,7 +25,7 @@ from minicomb.engine.parts import Parts
 from minicomb.engine.record import OUTPUT, Record
 
 EVENTS = Path(__file__).with_suffix(".jsonl")
-PICTURE = Path(__file__).parents[1] / "docs/images/show.svg"
+PICTURE = Path(__file__).parents[1] / ".github/images/show.svg"
 RECORD = Record(Path("records/runs/quiet-amber-fox"))
 COLUMNS = 80
 
@@ -50,7 +50,7 @@ def main() -> int:
     if new == old:
         return 0
     PICTURE.write_text(new, encoding="utf-8")
-    print("docs/images/show.svg was out of date and is drawn again. Does the README still say what it shows?")
+    print(".github/images/show.svg was out of date and is drawn again. Does the README still say what it shows?")
     return 1
 
 

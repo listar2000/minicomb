@@ -1,6 +1,6 @@
 # Thread mining
 
-Most threads of a forum are no use for a task: someone asks for advice, or never finds the cause. This pipeline reads threads about running servers, and rebuilds the problem of each good one on a machine. The others cost almost nothing, because a [decider](../../docs/deciders.md) reads every thread first.
+Most threads of a forum are no use for a task: someone asks for advice, or never finds the cause. This pipeline reads threads about running servers, and rebuilds the problem of each good one on a machine. The others cost almost nothing, because a [decider](../../docs/write/deciders.md) reads every thread first.
 
 From a thread about a cron job that needs 25 minutes to delete old PHP sessions, it made a theatre's ticket shop with 14,000 carts. The clean-up of old carts starts a program for every single one, and the check gives it four seconds.
 
@@ -30,7 +30,7 @@ Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set a
 
 ## Run it
 
-You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and one for [Sail](../../docs/sandboxes/sail.md). Run these commands from this folder.
+You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and one for [Sail](../../docs/setup/sandboxes/sail.md). Run these commands from this folder.
 
 ```sh
 uv tool install "../..[sail]"

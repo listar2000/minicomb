@@ -1,5 +1,5 @@
 """The page of a run as a graph: a card for each stage of its pipeline, which says how the items stand there, and arrows
-for how they moved. docs/cli.md describes what it looks like."""
+for how they moved. docs/run/cli.md describes what it looks like."""
 
 from __future__ import annotations
 

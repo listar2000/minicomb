@@ -133,7 +133,7 @@ def step(function=None, /, *, writes=None, input=None):
 
     Await it, as in `await page(ws, "French")`. When a run goes on, a finished step is reused as a whole if it called no
     `agent.work`, no `verify`, no service and no other step. Otherwise it runs again, and reuses those calls. So put an
-    expensive question or session in a step of its own. docs/record.md has the rules.
+    expensive question or session in a step of its own. docs/run/record.md has the rules.
 
     ```python
     @step(writes="page.md")

@@ -2,7 +2,7 @@
 
 <!-- scripts/api_pages.py makes this page from the docstrings in src/minicomb. Change them, not the page. -->
 
-Every public call of minicomb, with what it takes, what it costs and when it raises an error. To learn how the calls work together, read [Pipelines](../pipelines.md). `minicomb api` shows the same in a terminal, and `minicomb api copy` shows one call.
+Every public call of minicomb, with what it takes, what it costs and when it raises an error. To learn how the calls work together, read [Pipelines](../write/pipelines.md). `minicomb api` shows the same in a terminal, and `minicomb api copy` shows one call.
 
 ## Writing a pipeline
 

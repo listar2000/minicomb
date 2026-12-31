@@ -2,7 +2,7 @@ name: Release
 
 # When main has a version without a tag, this runs all tests that need no key, builds the package, and publishes both
 # files as a release on GitHub, which also makes the tag. So a release needs only a pull request with what
-# scripts/release.sh does, and CI makes sure that it has nothing else. docs/dev/review.md says more.
+# scripts/release.sh does, and CI makes sure that it has nothing else. contributing/review.md says more.
 #
 # If a test fails, repair it and keep the version: the next merge tries again. A version such as 0.1.1.dev0 is not
 # released, so set one only when the tag of the last version is there.
@@ -47,7 +47,7 @@ jobs:
           if [[ "$tag" == *.dev* ]]; then exit 0; fi
           there=$(git ls-remote origin "refs/tags/$tag")
           if [ -n "$there" ]; then exit 0; fi
-          test -f "docs/releases/$tag.md"
+          test -f "releases/$tag.md"
           grep -F "listar2000/minicomb@$tag\"" README.md
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
@@ -79,4 +79,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
-        run: gh release create "$TAG" dist/*.whl dist/*.tar.gz --target "$GITHUB_SHA" --title "$TAG" --notes-file "docs/releases/$TAG.md"
+        run: gh release create "$TAG" dist/*.whl dist/*.tar.gz --target "$GITHUB_SHA" --title "$TAG" --notes-file "releases/$TAG.md"

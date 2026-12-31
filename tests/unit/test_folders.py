@@ -1,4 +1,4 @@
-"""Imports in `src/minicomb` go only the way that docs/dev/architecture.md says."""
+"""Imports in `src/minicomb` go only the way that contributing/architecture.md says."""
 
 import ast
 import re

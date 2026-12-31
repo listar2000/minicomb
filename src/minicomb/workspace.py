@@ -147,7 +147,7 @@ class Files(Protocol):
 
 
 class Line(Files, Protocol):
-    """Where a `Workspace` has its files, and what changes them. docs/dev/history.md has the rules."""
+    """Where a `Workspace` has its files, and what changes them. contributing/history.md has the rules."""
 
     def version(self) -> Files:
         """The files as they are now."""

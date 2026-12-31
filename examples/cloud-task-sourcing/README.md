@@ -29,7 +29,7 @@ Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set a
 
 ## Run it
 
-You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and a [Modal](../../docs/sandboxes/modal.md) account. Run these commands from this folder.
+You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and a [Modal](../../docs/setup/sandboxes/modal.md) account. Run these commands from this folder.
 
 ```sh
 uv tool install "../..[modal]"

@@ -1,5 +1,5 @@
 """The pages of a run: how it stands while it goes on, and how its items went. They are made from the run state, so
-`run` and `show` show the same. docs/cli.md describes what they look like."""
+`run` and `show` show the same. docs/run/cli.md describes what they look like."""
 
 from __future__ import annotations
 
