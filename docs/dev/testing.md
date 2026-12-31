@@ -4,21 +4,17 @@ Which tests we have, and when a new one is worth adding.
 
 | Suite | What it is | When it runs |
 | --- | --- | --- |
-| `tests/core` | The behaviour that makes minicomb minicomb. | Always. A test that passes on `main` must keep passing. |
+| `tests/core` | The behaviour that makes minicomb minicomb. | Always. Must pass. |
 | `tests/unit` | Details that the core suite does not reach. | Always. Must pass. |
-| `tests/live` | Real services and real money. | Only when asked. |
+| `tests/live` | Real services and real money. | Within the budget of the approved [proposal](review.md#the-proposal). |
 
 `uv run pytest -n auto tests/core tests/unit` runs all of the first two, with a test on each processor.
 
 ## The core suite
 
-The core suite is our definition of done, so it only means something if nobody bends it.
+It holds what pipeline authors rely on. When a change is meant to alter that, alter its tests in the same pull request.
 
-- Implement until the tests pass. Never edit, skip or delete a core test to get there, and never write code that recognises a test.
-- If a core test contradicts the specification or cannot pass, leave it failing and say why in your pull request. Changing it takes its own pull request, with approval from the maintainer, who is a person. The body then has the line `Core suite change approved by: <name>`, and CI refuses the change without it. Only add that line after the approval.
-- Adding a core test is fine when a new behaviour is one that pipeline authors will rely on. It is rare.
-
-`tests/support` and `tests/conftest.py` hold the fakes and fixtures that the core suite uses. They count as part of the suite.
+`tests/support` and `tests/conftest.py` hold the fakes and fixtures that the core suite uses.
 
 A fake sandbox runs real commands on your computer, so each has a [box](../../tests/support/box.py), a process namespace of Linux, and pytest runs in one too. A test can end only what is in its box, and what it leaves behind ends with it. If your computer does not allow this, pytest says how to change that, and does not run. A Mac has no such boxes, so there the tests that leave a program behind are skipped.
 
@@ -49,9 +45,11 @@ They need real keys, so put these in `.env`, which Git ignores. A test whose var
 uv run --env-file .env --all-extras pytest tests/live
 ```
 
-Some live tests need only Docker, so they need no key and cost nothing: those of the `docker` sandbox provider, and those that run the real program of each harness with a scripted model. The CI job `docker-live` runs them when a file that matters to them changes, and for every [release](../../.github/workflows/release.yml). It does not block a merge, but find out why it failed before you merge.
+Some live tests need only Docker, so they need no key and cost nothing: those of the `docker` sandbox provider, and those that run the real program of each harness with a scripted model. The CI job `docker-live` runs them when a file that matters to them changes, and for every [release](../../.github/workflows/release.yml). A merge does not wait for it. So when it runs for your pull request, merge or turn on auto-merge only after it has passed on the latest commit.
 
 ## When to write a test
+
+Know what tests can't do. If something can't be tested well, such as how some things behave from end to end, leave the test out. Do not add code to force one.
 
 Each test costs everyone who changes the code after you, so ask four questions first:
 

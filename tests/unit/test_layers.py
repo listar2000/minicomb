@@ -321,7 +321,8 @@ for do in ("open_view", "run", "commit", "take", "move", "close"):
 
 
 @pytest.mark.timeout(600)
-async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path):
+@pytest.mark.parametrize("operation", range(11))
+async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path, operation):
     """F1 and F6: whatever it was doing, asking again gives what it would have given, and so do the replies after it."""
     for name, content in {"d/a": "1", "d/b": "1", "gone/x": "1", "gone/y": "1", "keep": "1", "e/f": "1"}.items():
         (tmp_path / "given" / name).parent.mkdir(parents=True, exist_ok=True)
@@ -385,16 +386,15 @@ async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path):
 
     right, _ = await work(-1, 0)
 
-    async def every_step(killed: int) -> int:
-        """How many steps the operation has."""
-        for step in itertools.count(1):
-            seen, was_killed = await work(killed, step)
-            assert seen == right, f"operation {killed}, step {step}"
+    async def every_fourth(first: int) -> int:
+        """The first of these steps that the operation does not have."""
+        for step in itertools.count(first, 4):
+            seen, was_killed = await work(operation, step)
+            assert seen == right, f"step {step}"
             if not was_killed:
                 return step
 
-    steps = await asyncio.gather(*map(every_step, range(11)))
-    assert min(steps) >= 6, "this tests nothing"
+    assert min(await asyncio.gather(*map(every_fourth, range(1, 5)))) >= 6, "this tests nothing"
     await history.close()
 
 

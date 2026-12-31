@@ -13,7 +13,7 @@ You get a pull request's number. The repository's files and the pull request are
 2. Get the description with `gh api "repos/{owner}/{repo}/pulls/N" --jq '.base.ref, .title, .body'`, and the commit with `git fetch origin pull/N/head BASE`. Check it out in a separate worktree, and note its SHA. The change is `git diff origin/BASE...SHA`.
 3. Read the diff in full, and the code around it. Follow each changed behaviour from a real caller.
 4. Try it. Run the tests it touches. CI runs the others. For each important behaviour, think of the most likely mistake, and check that a test would catch it. Where you suspect a bug, prove it with a few lines of code.
-5. Search the diff, the commit messages and the description for keys and for anything from a source that is not public.
+5. Search the diff, the commit messages and the description for keys and for the name of a private project or company.
 6. Post one review in the form below. This works on a pull request from your own account too:
 
 ```sh
@@ -22,9 +22,9 @@ gh api "repos/{owner}/{repo}/pulls/N/reviews" -f event=COMMENT -f commit_id=SHA 
 
 If you may not write to GitHub, hand the review to whoever started you, who posts it unchanged.
 
-CI reads the commit and the first line of the newest review, and sets the status `review`. That line is `**Review of <short SHA>: no blocking findings**` or `**Review of <short SHA>: 2 blocking findings**`, and nothing stands above it. Do not set the status yourself, do not change the branch, and do not merge.
+CI reads the commit and the first line of the newest review, and sets the status `review`. That line is `**Review of <short SHA>: no blocking findings**` or `**Review of <short SHA>: 2 blocking findings**`, and nothing stands above it. If whoever leads the work, and did not write the change, tells you after some rounds to let it pass although something blocking is open, list that under Minor with the reason they gave. Never do so for a finding about security. Do not set the status yourself, do not change the branch, and do not merge.
 
-When you look again, read what changed since the last SHA you reviewed, and say which findings are settled. Read the whole diff if the base branch changed or the merge base recorded last time is no longer an ancestor of the current base branch. Post a new review for the new SHA or base.
+When you look again, read what changed since the last SHA you reviewed, and say which findings are settled. Read the whole diff if the base branch changed or the merge base recorded last time is no longer an ancestor of the current base branch. Post a new review for the new SHA or base. Before you change a verdict that passed, have the author turn off auto-merge.
 
 When the pull request brings a branch of many reviewed pull requests to `main`, do not review those again. List the commits with `git log --first-parent origin/main..SHA`. Skip a commit only if it is the `merge_commit_sha` of a pull request whose newest review, from the maintainer's account, is of its last commit and found nothing blocking. Skip a squash only if the merge base recorded in its review is an ancestor of the squash's parent. Skip a merge only if it has exactly two parents and the second is on `main`, and review all that `git show --remerge-diff` shows of it. Review everything else.
 
