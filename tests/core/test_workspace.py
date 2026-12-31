@@ -51,6 +51,8 @@ async def test_a_pattern_is_a_file_a_folder_or_a_glob(world):
             assert await ws.files(folder) == ["data/a.csv", "data/deep/b.csv", "data/deep/c.txt"]
         assert await ws.files("*.csv") == ["database.csv", "top.csv"]
         assert await ws.files("data/*") == ["data/a.csv"]
+        assert await ws.files("*/") == ["data/a.csv", "data/deep/b.csv", "data/deep/c.txt"]
+        assert await ws.files("*/", "!*/*/") == ["data/a.csv"]
         assert await ws.files("**/*.csv") == ["data/a.csv", "data/deep/b.csv", "database.csv", "top.csv"]
         assert await ws.files("**/*.csv", "!data/deep/") == ["data/a.csv", "database.csv", "top.csv"]
         assert await ws.files("!data/") == [".hidden", "database.csv", "top.csv"]

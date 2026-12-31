@@ -40,7 +40,7 @@ async def quiz(ws):
 
 A file that is missing or does not parse raises `FileProblem`. Inside a check that becomes a problem for the agent to fix. In a step it rejects the item, because the input is bad.
 
-A name stands for a file, or for a folder with everything in it. In a pattern, `*` stays within one part of the path, `**` crosses parts, and `!` leaves something out. So `ws.files("**/*.md", "!notes/")` finds the Markdown files at every depth, except in `notes/`.
+A name stands for a file, or for a folder with everything in it. In a pattern, `*` stays within one part of the path, `**` crosses parts, and `!` leaves something out. So `ws.files("**/*.md", "!notes/")` finds the Markdown files at every depth, except in `notes/`. With a slash at its end, a pattern with `*` takes only folders and what is in them: `*/` finds `notes/a.md`, but not a loose `a.md` or a link beside the folders.
 
 `ws.at("task")` is the same files, seen from a subfolder. For an agent, that folder is then all of `/workspace`.
 

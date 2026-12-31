@@ -61,7 +61,8 @@ def covers(patterns: Patterns, name: str) -> bool:
 def _covers(pattern: str, name: str) -> bool:
     if "*" in pattern and not pattern.endswith("/"):
         return _fits(pattern, name)  # P2
-    return any(_fits(pattern.rstrip("/"), each) for each in [name, *around(name)])  # P1, and P2 with `/` at its end
+    itself = [] if "*" in pattern else [name]  # P2 with `/` at its end covers no file of that name, and P1 does.
+    return any(_fits(pattern.rstrip("/"), each) for each in [*itself, *around(name)])
 
 
 def _fits(pattern: str, text: str, begins: bool = True) -> bool:
