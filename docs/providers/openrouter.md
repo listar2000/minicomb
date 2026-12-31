@@ -33,6 +33,10 @@ The cost of an LLM is what OpenRouter took from your account for each request. I
 
 The cost of an agent is what [its harness works out](../harnesses/README.md) from its own list of prices. It can differ from your bill, because the companies that run a model may ask different prices.
 
+## Before a run
+
+OpenRouter shows its list of models to everybody. So minicomb notices a misspelt model before a run starts, but not a wrong key, or a model that the rules of your account at OpenRouter block. Those fail the first item that needs them, with what OpenRouter says about it.
+
 ## Not tried yet
 
-We had no key for OpenRouter. We looked at the requests that Pi sends with this provider, and at how OpenRouter answers a wrong key. What this page says about the rest comes from its documentation.
+GLM 5.3 and Gemini 4 Hydrogen work as LLMs, with a JSON schema and with more or less thinking, and GLM 5.3 works as an agent in Pi. We have not tried Claude and GPT models there, and no agent in Claude Code. What this page says about them comes from OpenRouter's documentation.
