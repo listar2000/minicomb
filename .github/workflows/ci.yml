@@ -69,11 +69,8 @@ jobs:
           version=$(uv version --short)
           git worktree add --quiet ../base HEAD^1
           before=$(uv version --short --project ../base)
-          # The notes of the last version by name and content, wherever their folder is.
-          notes() { git ls-tree -r "$1" | sed -nE 's|^.* (.+)\t.*releases/(v[^/]*\.md)$|\1 \2|p'; }
-          if [[ "$version" == "$before" || "$version" == *.dev* ]] && [[ "$(notes HEAD^1)" == "$(notes HEAD)" ]]; then
-            exit 0
-          fi
+          if [[ "$version" == "$before" || "$version" == *.dev* ]] &&
+            git diff --quiet HEAD^1 HEAD -- "releases/v*.md"; then exit 0; fi
           ../base/scripts/release.sh "$version"
           git -C ../base diff --cached --exit-code "$GITHUB_SHA"
       - run: uv run pre-commit run --all-files --show-diff-on-failure
@@ -114,7 +111,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - name: New tests are worth having, and the description says why
+      - name: The description says why there are new tests, or longer docs
         env:
           BODY: ${{ github.event.pull_request.body }}
-        run: python3 scripts/check_tests.py HEAD^1
+        run: python3 scripts/check_description.py HEAD^1

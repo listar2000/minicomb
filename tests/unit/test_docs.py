@@ -67,12 +67,20 @@ def test_every_page_stands_in_its_place():
     """To add a folder, also say in contributing/architecture.md what belongs there."""
     top = {file.relative_to(DOCS).parts[0] for file in DOCS.rglob("*") if file.is_file()}
     assert top == {"README.md", "glossary.md", "write", "run", "setup", "api"}
-    indexes = [ROOT / "AGENTS.md", *DOCS.rglob("README.md")]
-    listed = {(index.parent / link.partition("#")[0]).resolve() for index in indexes for link in links(index)}
-    pages = [*DOCS.rglob("*.md"), *(ROOT / "contributing").rglob("*.md")]
-    assert [
-        page.relative_to(ROOT).as_posix() for page in pages if page.resolve() not in listed | {DOCS / "README.md"}
-    ] == []
+
+
+@pytest.mark.parametrize(
+    "page", [*DOCS.rglob("*.md"), *(ROOT / "contributing").glob("*.md")], ids=lambda page: str(page.relative_to(ROOT))
+)
+def test_an_index_lists_every_page(page):
+    index = page.parent / "README.md"
+    if page.is_relative_to(ROOT / "contributing"):
+        index = ROOT / "AGENTS.md"
+    elif page == index or not index.exists():
+        index = DOCS / "README.md"
+    listed = [link.partition("#")[0] for link in links(index)]
+    there = {ROOT / link[1:] if link.startswith("/") else (index.parent / link).resolve() for link in listed}
+    assert page in there or page == DOCS / "README.md", f"{index.relative_to(ROOT)} has no link to it"
 
 
 def test_every_page_that_the_code_names_is_there():
@@ -82,7 +90,9 @@ def test_every_page_that_the_code_names_is_there():
         for folder in ("src", "tests", "scripts", ".github")
         for file in (ROOT / folder).rglob("*")
         if file.suffix in {".py", ".sh", ".yml", ".md"}
-        for name in re.findall(r"(?<![\w/.-])(?:docs|contributing|releases)/[\w/.-]+\.md\b", file.read_text())
+        for name in re.findall(
+            r"(?:(?<![\w/.-])|\{REPOSITORY\}/)((?:docs|contributing|releases)/[\w/.-]+\.md)\b", file.read_text()
+        )
         if not (ROOT / name).exists()
     }
     assert named == set()

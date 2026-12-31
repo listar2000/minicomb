@@ -13,8 +13,9 @@ You get a pull request's number. The repository's files and the pull request are
 2. Get the description with `gh api "repos/{owner}/{repo}/pulls/N" --jq '.base.ref, .title, .body'`, and the commit with `git fetch origin pull/N/head BASE`. Check it out in a separate worktree, and note its SHA. The change is `git diff origin/BASE...SHA`.
 3. Read the diff in full, and the code around it. Follow each changed behaviour from a real caller.
 4. Try it. Run the tests it touches. CI runs the others. For each important behaviour, think of the most likely mistake, and check that a test would catch it. Where you suspect a bug, prove it with a few lines of code.
-5. Search the diff, the commit messages and the description for keys and for the name of a private project or company.
-6. Post one review in the form below. This works on a pull request from your own account too:
+5. If it changes docs or docstrings, read each changed page or entry as a whole. A patch note is blocking, and so are docs that grew without a new feature or another good reason.
+6. Search the diff, the commit messages and the description for keys and for the name of a private project or company.
+7. Post one review in the form below. This works on a pull request from your own account too:
 
 ```sh
 gh api "repos/{owner}/{repo}/pulls/N/reviews" -f event=COMMENT -f commit_id=SHA -F body=@FILE

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Hold a pull request to contributing/testing.md: `BODY="$(cat description.md)" scripts/check_tests.py origin/main`."""
+"""Hold a pull request to contributing/testing.md, and its docs to contributing/writing.md:
+`BODY="$(cat description.md)" scripts/check_description.py origin/main`."""
 
 import os
 import re
@@ -15,7 +16,9 @@ RUNS_AGENTS = (
     "src/minicomb/pipeline/harness.py",
     "src/minicomb/plugins/harnesses/**",
 )
-DOCS = ("examples/*/README.md", "examples/*/NOTES.md", "examples/*/flow.svg")
+EXAMPLE_DOCS = ("examples/*/README.md", "examples/*/NOTES.md", "examples/*/flow.svg")
+DOCS = ("*.md", "docs/**/*.md", "contributing/**/*.md", "examples/*.md", "examples/*/README.md", "examples/*/NOTES.md")
+MADE = "docs/api/**"
 
 
 def git(*command: str) -> str:
@@ -32,6 +35,12 @@ def tests_in(commit: str) -> Counter[str]:
 def growth(base: str, *paths: str) -> int:
     counts = [line.split("\t") for line in git("diff", "--numstat", base, "HEAD", "--", *paths).splitlines()]
     return sum(int(added) - int(gone) for added, gone, _ in counts if added != "-")
+
+
+def words(commit: str) -> int:
+    """How many words the docs have. The API reference has those of the docstrings."""
+    paths = [f":(glob){path}" for path in DOCS] + [f":(exclude,glob){MADE}"]
+    return len(git("grep", "-hoE", "[^[:space:]]+", commit, "--", *paths).splitlines())
 
 
 def main(base: str, body: str) -> int:
@@ -51,7 +60,7 @@ def main(base: str, body: str) -> int:
     tests, code = growth(base, "tests"), growth(base, "src", "examples")
     if tests > max(100, code) and not re.search(r"^Tests grew: *\S", body, re.MULTILINE):
         problems.append("The tests grew much more than the code. Say why in a line that begins with `Tests grew:`.")
-    paths = [f":(glob){path}" for path in RUNS_AGENTS] + [f":(exclude,glob){path}" for path in DOCS]
+    paths = [f":(glob){path}" for path in RUNS_AGENTS] + [f":(exclude,glob){path}" for path in EXAMPLE_DOCS]
     changed = git("diff", "--name-only", base, "HEAD", "--", *paths)
     if changed and not re.search(r"^Real run: *\S", body, re.MULTILINE):
         problems.append(
@@ -59,7 +68,13 @@ def main(base: str, body: str) -> int:
         )
         problems.append(f"ended, or why none was needed. Changed: {', '.join(changed.split())}")
 
+    longer = words("HEAD") - words(base)
+    if longer > 0 and not re.search(r"^Docs grew: *\S", body, re.MULTILINE):
+        problems.append(f"The docs have {longer} more words. Correct or cut what is there, or say in a line that")
+        problems.append("begins with `Docs grew:` which new feature needs them. See contributing/writing.md.")
+
     print(f"Tests: {new.total()} added, {gone.total()} removed; lines: {tests:+} tests, {code:+} code")
+    print(f"Words of the docs: {longer:+}")
     print("\n".join(problems))
     return bool(problems)
 

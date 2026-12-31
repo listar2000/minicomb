@@ -55,14 +55,21 @@ It looks for:
 - a key, the name of a private project or company, a sandbox left running, a path that escapes a workspace;
 - a broken [boundary](architecture.md#boundaries), code that could be deleted, and anything that nobody needs yet;
 - tests that [testing](testing.md) advises against, and a changed test that lets through what it caught before, unless that is meant;
-- docs that don't match the behaviour, or don't use the glossary's words.
+- docs that don't match the behaviour or don't use the glossary's words. Read each changed paragraph without the diff, also in docstrings, and ask what a reader would do differently without the new sentence.
 
 A finding names the file and line, says what goes wrong and when, and suggests a fix if there is a clear one. It is one of two kinds:
 
 - **Blocking**: a wrong result, a leak, a broken boundary, or complexity that the next person will have to undo. Never a matter of taste.
 - **Minor**: worth fixing, but the change is better merged than not.
 
-In docs and release notes, a finding is blocking only if someone who follows the sentence would lose work, money or a secret, or if the notes leave out something that breaks. Anything else that is wrong or imprecise there is minor.
+In docs and release notes, a finding is blocking only if:
+
+- someone who follows the sentence would lose work, money or a secret;
+- the release notes leave out something that breaks;
+- the docs tell of a fix instead of how things are, which is [a patch note](writing.md#docs);
+- the docs get longer without a new feature or another good reason.
+
+Anything else that is wrong or imprecise there is minor.
 
 The reviewer posts each round with GitHub's reviews. The first line names the commit and says whether anything is blocking, and CI makes the status `review` from it. The status belongs to that commit, so a new push needs another look, but only at what changed since. After a rebase, or with another base, that is often nothing.
 
@@ -74,7 +81,7 @@ All agents use the maintainer's account, so GitHub cannot tell the reviewer from
 | --- | --- |
 | `checks` | Formatting, linting, types, unit tests or the package build fail, the title has the wrong form, a change of `src` has no [release note](writing.md#release-notes), or a release has more than it should. |
 | `tests (1/8)` to `(8/8)` | A core test or a unit test fails in the container of `scripts/test.sh`. Each has an eighth of them. |
-| `new-tests` | The description leaves out what [testing](testing.md#when-to-write-a-test) asks for. |
+| `new-tests` | The description leaves out what [testing](testing.md#when-to-write-a-test) asks for, or why the [docs grew](writing.md#docs). |
 | `review` | The newest review found something blocking, or is about an earlier commit. It is missing until there is a review. |
 
 ## Merging
