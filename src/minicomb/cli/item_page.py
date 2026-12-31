@@ -234,7 +234,7 @@ def part_page(item: ItemState, part: Part, now: float, width: int, *, facts: Fac
         page += [Text(name, "yellow"), *_indented(problem, width), Text()]
     for reply in part.replies:
         page += [*_reply(reply, now, width, is_verdict=part.passed is not None and reply.agent != part.agent), Text()]
-    return [*page, *fact_lines(facts, width)]
+    return [*page, *fact_lines(facts, width)] if facts else page[:-1]
 
 
 def _checks(part: Part, width: int) -> list[Text]:
