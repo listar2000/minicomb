@@ -45,12 +45,14 @@ gh api --silent --method "$method" "$path" --input - <<'JSON'
           { "context": "checks", "integration_id": 15368 },
           { "context": "new-tests", "integration_id": 15368 },
           { "context": "review", "integration_id": 15368 },
-          { "context": "tests (1/6)", "integration_id": 15368 },
-          { "context": "tests (2/6)", "integration_id": 15368 },
-          { "context": "tests (3/6)", "integration_id": 15368 },
-          { "context": "tests (4/6)", "integration_id": 15368 },
-          { "context": "tests (5/6)", "integration_id": 15368 },
-          { "context": "tests (6/6)", "integration_id": 15368 }
+          { "context": "tests (1/8)", "integration_id": 15368 },
+          { "context": "tests (2/8)", "integration_id": 15368 },
+          { "context": "tests (3/8)", "integration_id": 15368 },
+          { "context": "tests (4/8)", "integration_id": 15368 },
+          { "context": "tests (5/8)", "integration_id": 15368 },
+          { "context": "tests (6/8)", "integration_id": 15368 },
+          { "context": "tests (7/8)", "integration_id": 15368 },
+          { "context": "tests (8/8)", "integration_id": 15368 }
         ]
       }
     }
