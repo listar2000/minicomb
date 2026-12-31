@@ -57,6 +57,23 @@ async def test_tests_have_to_be_there_and_to_parse(example, problems, files, tol
     assert told in found and bool(told) == bool(found)
 
 
+async def test_the_task_keeps_the_tests_without_compiled_python(example, world):
+    files = {
+        "seed.json": {"repository": "repo", "commit": "abc"},
+        "preparation.json": PLAN,
+        "preparation/runtime.sh": "",
+        "reference/program": "program",
+        "public-docs/interface.md": "Guide",
+        "task/tests/test_cli.py": "def test_it(): pass",
+        "task/tests/__pycache__/test_cli.cpython-312.pyc": "compiled",
+        "task/tests/helper.pyc": "compiled",
+        "evidence/helper.pyc": "compiled",
+    }
+    item = await world.in_step(example.scaffold, files)
+    assert "task/tests/test_cli.py" in item.files
+    assert [name for name in item.files if name.endswith(".pyc")] == ["evidence/helper.pyc"]
+
+
 REPORT = '<testsuite><testcase classname="test_cli" name="test_it">{}</testcase></testsuite>'
 
 
