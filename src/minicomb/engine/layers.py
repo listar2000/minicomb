@@ -46,20 +46,19 @@ PIECE = 1 << 20
 """Contents of up to this many bytes in all travel in a question or an answer, and more of them as files."""
 
 SETUP = """\
-lacks_tools() {
-    for tool in python3 ip iptables curl; do command -v $tool > /dev/null || return 0; done
-    return 1
+lacking() {
+    for tool in python3 ip:iproute2 iptables curl; do command -v ${tool%:*} > /dev/null || echo ${tool#*:}; done
 }
-if lacks_tools && command -v apt-get > /dev/null; then
+if [ -n "$(lacking)" ] && command -v apt-get > /dev/null; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq || exit 1
-    apt-get install -y -qq --no-install-recommends python3 iproute2 iptables curl ca-certificates || exit 1
+    apt-get install -y -qq --no-install-recommends $(lacking) ca-certificates || exit 1
 fi
 case $(uname -m) in
     x86_64) name=amd64 hash=647c77b65c8b2c43eb463eebda3959d9efc24e2aac3a8ac440dd2c75b12ec811 ;;
     aarch64) name=arm64 hash=4e5aa1ae3ad2f665f4d33d4305bf371ae7e2e83c7d73335f5e296d6ee34e8fca ;;
 esac
-if ! lacks_tools; then
+if [ -z "$(lacking)" ]; then
     folder=/usr/local/lib/minicomb
     mkdir -p $folder
     curl -fsSL --retry 5 -o $folder/crun.$$ \\
@@ -69,8 +68,8 @@ if ! lacks_tools; then
     mv $folder/crun.$$ $folder/crun  # Whoever finds it there can use it.
 fi
 """
-"""Installs what the machine needs beside its image. `crun` makes and ends the box of each reply. Where something cannot
-be installed, `_Machine.prepare` says so."""
+"""Installs what the machine needs and its image lacks. `crun` makes and ends the box of each reply. Where something
+cannot be installed, `_Machine.prepare` says so."""
 
 HELPER = f"""exec python3 -X utf8 -S -E -c '
 import sys
