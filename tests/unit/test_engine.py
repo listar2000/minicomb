@@ -309,25 +309,31 @@ async def test_an_item_whose_input_is_gone_does_not_run_on_an_empty_workspace(wo
 
 
 async def test_an_item_does_not_go_on_with_half_of_its_input(world):
-    """As when a record was copied, and not all of it arrived. Its saved calls would not fit, so all would be paid
-    again."""
+    """As when a record was copied, and not all of it arrived. Its saved call would not fit, so it would be paid
+    again, and with another result."""
     calls = []
 
     @step
-    async def draft(ws):
+    async def count(ws):  # It changes no files, so nothing of it is in the history.
         calls.append(await ws.files())
-        await ws.write("draft.md", "")
+        return len(calls[-1])
 
     @step
     async def pipeline(ws):
-        await draft(ws)
-        assert len(calls) > 1
+        found = await count(ws)
+        assert is_fixed
+        return found
 
-    given = {"a.md": "", "b.md": ""}
-    assert (await world.run_one(pipeline, given)).status == "failed"
-    (world.out / "items/item/input/b.md").unlink()
-    item = await world.run_one(pipeline, given)
-    assert "items/item/input is not what the item started from" in item.reason
+    is_fixed = False
+    assert (await world.run_one(pipeline, {"a.md": "", "b.md": ""})).status == "failed"
+    is_fixed, half = True, world.out / "items/item/input/b.md"
+    half.unlink()
+    for _ in range(2):
+        item = await world.run_one(pipeline)
+        assert item.status == "failed", "so it goes on when the input is whole again"
+        assert "items/item/input is not what the item started from" in item.reason
+    half.touch()
+    assert (await world.run_one(pipeline)).value == 2
     assert len(calls) == 1
 
 

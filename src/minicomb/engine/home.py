@@ -24,7 +24,7 @@ from minicomb.engine.history import Bring, Change, Copy, Reading, Remove, View, 
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.store import Store, copy_file
 from minicomb.engine.trees import CommitId, Committed, File, Tree, new_id
-from minicomb.errors import FileProblem, SandboxEnded, SaveGone, TransientError
+from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SaveGone, TransientError
 from minicomb.folders import copy_folder, files_and_links, new_folder
 from minicomb.patterns import Patterns, covers
 from minicomb.protocols import SandboxProvider, SandboxSpec
@@ -231,10 +231,11 @@ class History:
         self._bringing = asyncio.Lock()
         self._views = kind(self._home, **others)
 
-    async def begin(self, files: Path | None, id: CommitId) -> CommitId:
+    async def begin(self, files: Path | None, id: CommitId, *, may_differ: bool = True) -> CommitId:
         """The first commit, with what is in `files`, or empty. An item that goes on gets the one it had if it began
-        with the same files, and `id` is not used."""
-        return await self._home.do(in_thread(self._begin, files, id))
+        with the same files, and `id` is not used. If they are others, it gets a new one, or unless they `may_differ`,
+        this raises `MinicombError` and changes nothing."""
+        return await self._home.do(in_thread(self._begin, files, id, may_differ))
 
     async def has(self, commits: Sequence[CommitId]) -> Sequence[bool]:
         """Which of these commits are there, for an item that goes on."""
@@ -402,10 +403,15 @@ class History:
         if missing := await in_thread(self._home.missing, files):
             await self._views.bring(missing)
 
-    def _begin(self, files: Path | None, id: CommitId) -> CommitId:
+    def _begin(self, files: Path | None, id: CommitId, may_differ: bool) -> CommitId:
         new = self._take_in(files and files.resolve())  # So its contents are here in any case.
-        if self._first.exists() and self._store.tree(before := self._first.read_text()) == new:
-            return before
+        if self._first.exists():
+            if self._store.tree(before := self._first.read_text()) == new:
+                return before
+            if not may_differ:
+                raise MinicombError(
+                    f"{files} is not what the item started from; if the record was copied, copy it again"
+                )
         self._store.make(id, None, new)
         with self._store.work() as work:
             (work / "first").write_text(id)
