@@ -714,8 +714,9 @@ async def test_what_a_reply_does_with_a_file_reaches_no_other_commit_or_view(sha
     copied = await shared.change(base, Copy(".", "copy"), Copy("written over/a", "b"))
     view, others = await shared.open(later, writes=None), [await shared.open(each) for each in (base, later, copied)]
     commits = [base, later, copied]
-    for _ in range(2):  # The second time in files of the commit that the view just made.
-        await view.do(all_ways)
+    for stop in ("set -e", ""):  # The second time in files of the commit that the view just made, where some ways fail.
+        done = await view.do(f"{stop}\n{all_ways}")
+        assert done.exit_code == 0 or not stop, done
         for other in others:
             await other.check()
         commits.append(await view.end_reply())
