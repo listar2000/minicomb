@@ -77,10 +77,12 @@ def within(inner: Patterns, outer: Patterns) -> str | None:
         return None
     if inner is None:
         return _ANY
+    folders = tuple(limit for limit in _positive(outer) if limit.endswith("/"))
     kept_out = [pattern[1:] for pattern in outer if pattern.startswith("!")]
     for pattern in _positive(inner):
-        # Someone who names a file that a pattern covers does not mean a folder of that name.
-        is_named = "*" not in pattern and covers(outer, pattern.rstrip("/"))
+        # Someone who names a file that a pattern covers does not mean a folder of that name, and the other way round.
+        name = pattern.rstrip("/")
+        is_named = "*" not in pattern and (covers(outer, name) or covers(folders, f"{name}/"))
         if not is_named and not any(_is_within(pattern, limit) for limit in _positive(outer)):
             return pattern
         left_out = {pattern[1:] for pattern in inner if pattern.startswith("!")}
@@ -138,17 +140,16 @@ def _expression(patterns: Iterable[str]) -> re.Pattern[str]:
 @functools.lru_cache(1000)
 def _ways(pattern: str) -> tuple[tuple[str, ...], ...]:
     """The pattern as lists of characters and of the two tokens. There are several where a part may be missing."""
-    # A name stands for a folder and all that is in it, and so does a pattern with `/` at its end.
-    is_whole = "*" not in pattern or pattern.endswith("/")
     ways: list[tuple[str, ...]] = [()]
     for piece in re.split(r"((?<![^/])\*\*/|\*\*|\*)", pattern.rstrip("/")):
         if piece == "**/":  # Any folders, or none.
             ways += [(*way, _ANY, "/") for way in ways]
         else:
             ways = [(*way, *([piece] if piece in (_ANY, _PART) else piece)) for way in ways]
-    if is_whole:
-        ways += [(*way, "/", _ANY) for way in ways]
-    return tuple(ways)
+    below = [(*way, "/", _ANY) for way in ways]
+    if "*" not in pattern:  # A name stands for a file, or for a folder and all that is in it.
+        return (*ways, *below)
+    return tuple(below if pattern.endswith("/") else ways)
 
 
 def _meet(one: Sequence[str], other: Sequence[str]) -> bool:
