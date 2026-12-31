@@ -70,7 +70,7 @@ class HarnessSession:
         Raise `TimeIsUp` after `limit_s`, and `TransientError` when one that failed may work if it is sent again.
         The session remembers a reply as far as it got, however it ended.
         """
-        output = _Output(self._mark, on_event)
+        output, told = _Output(self._mark, on_event), list[ReplyEvent]()
         running = asyncio.create_task(
             self._view.exec(
                 self._command(limit_s),
@@ -83,7 +83,7 @@ class HarnessSession:
             )
         )
         running.add_done_callback(lambda _: output.end())
-        reading = asyncio.create_task(self._read(output, on_event))
+        reading = asyncio.create_task(self._read(output, on_event, told))
         try:
             done, _ = await asyncio.wait({running, reading}, timeout=limit_s, return_when=asyncio.FIRST_EXCEPTION)
             for task in (running, reading):  # When both failed, the end of the program is why `read` did.
@@ -94,6 +94,8 @@ class HarnessSession:
             for task in (running, reading):
                 task.cancel()
             await asyncio.gather(running, reading, return_exceptions=True)
+            for event in () if output.has_notes else told:
+                on_event(event)
         if len(done) < 2 or ended.exit_code == TIMED_OUT:
             raise TimeIsUp
         return self._reply(ended.exit_code, ended.stderr, reading.result())
@@ -116,20 +118,18 @@ mkdir -p {MEMORY} || exit
 timeout --signal=INT {limit_s} bash -c {shlex.quote(script)}
 exit  # With that, a program that a signal ended has the exit code that bash gives it."""
 
-    async def _read(self, output: _Output, on_event: Callable[[ReplyEvent], None]) -> ReplyEvent | None:
-        """Pass the events of a reply on, and return how it ended. What the program itself says about its usage counts
-        only if no request went through the relay."""
-        end, told = None, list[ReplyEvent]()
-        try:
-            async for event in self._harness.read(output.lines()):
-                if event.kind in ("done", "failed"):
-                    end = event
-                elif event.kind == "usage" and self._relay:
-                    told.append(event)
-                else:
-                    on_event(event)
-        finally:
-            for event in () if output.has_notes else told:
+    async def _read(
+        self, output: _Output, on_event: Callable[[ReplyEvent], None], told: list[ReplyEvent]
+    ) -> ReplyEvent | None:
+        """Pass the events of a reply on, and return how it ended. What the program itself says about its usage goes to
+        `told`, because it counts only if no request went through the relay."""
+        end = None
+        async for event in self._harness.read(output.lines()):
+            if event.kind in ("done", "failed"):
+                end = event
+            elif event.kind == "usage" and self._relay:
+                told.append(event)
+            else:
                 on_event(event)
         return end
 

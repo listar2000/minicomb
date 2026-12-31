@@ -52,11 +52,11 @@ A save of the machine holds the view of each open session, so [an agent can go o
 
 ## The key
 
-The provider's key stays outside of the agent's view. Minicomb adds it to each request on the way to the provider, so nothing in the sandbox can give it away. Only this agent and its commands can use this way, and only during a reply.
+The provider's key stays outside of the agent's view, because minicomb adds it to each request on the way to the provider. During a reply, the agent and its commands can send any request to this provider in that way, and no other agent can.
 
-There are two exceptions. On [Amazon Bedrock](../providers/bedrock.md), the program signs in by itself and needs the key. And a key that [`pass_env`](../../run/settings.md#keys-for-an-agent) names is there because you want it to be.
+On [Amazon Bedrock](../providers/bedrock.md), the program signs in by itself, so the agent can read the key. An agent with `privileged = true` has rights over the whole machine, and could find it there.
 
-An agent can still spend money with the provider. If the workspaces come from people you don't trust, use a key of its own for the run. With many services you can also give a key a budget.
+If the workspaces come from people you don't trust, use a key of its own for the run. With many services you can also give a key a budget.
 
 ## A sandbox without a network
 

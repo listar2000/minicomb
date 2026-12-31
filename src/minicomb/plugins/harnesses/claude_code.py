@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import json
 import shlex
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections import Counter
+from collections.abc import AsyncIterator, Mapping
+from dataclasses import replace
 from typing import Any
 
 from minicomb.errors import SettingsError
@@ -25,6 +27,14 @@ _ALLOW = {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision
 _HOOK = {"type": "command", "command": f"echo '{json.dumps(_ALLOW)}'"}
 _SETTINGS = json.dumps({"hooks": {"PermissionRequest": [{"hooks": [_HOOK]}]}})
 """Says yes whenever Claude Code asks for permission. It refuses to skip its permission checks when it runs as root."""
+
+_TOKENS = {
+    "input_tokens": "inputTokens",
+    "output_tokens": "outputTokens",
+    "cache_read_input_tokens": "cacheReadInputTokens",
+    "cache_creation_input_tokens": "cacheCreationInputTokens",
+}
+"""What an answer calls them, and what Claude Code calls them at the end of a reply."""
 
 
 class ClaudeCodeHarness:
@@ -62,6 +72,7 @@ done
 printf %s "$MODEL_OPTIONS" > "$CLAUDE_CONFIG_DIR/settings.json"  # The settings of the `user`.
 options=(--print --model "$MODEL" --settings {shlex.quote(_SETTINGS)} --setting-sources user)
 options+=(--input-format stream-json --output-format stream-json --verbose)
+[[ $MODEL_PROVIDER != bedrock ]] || options+=(--include-partial-messages)  # It says what each request used.
 [[ ! -e $MEMORY/projects ]] || options+=(--continue)
 
 # As JSON and `client_composed`, the message is only text. Otherwise one that starts with a slash is a command.
@@ -90,10 +101,17 @@ echo '{{"type": "user", "message": {{"role": "user", "content": "'"$message"'"}}
             raise SettingsError(f"on Amazon Bedrock, Claude Code works only with Claude models, and not {agent.model}")
 
     async def read(self, output: AsyncIterator[str]) -> AsyncIterator[ReplyEvent]:
-        error = None
+        error, request, told = None, Counter[str](), Counter[str]()
         async for line in output:
             said = _parsed(line)
             match said:
+                case {"type": "stream_event", "event": {"type": "message_start", "message": {**message}}}:
+                    request = _tokens(message)
+                case {"type": "stream_event", "event": {"type": "message_delta"} as so_far}:
+                    request |= _tokens(so_far)  # It counts from the start of the answer.
+                case {"type": "stream_event", "event": {"type": "message_stop"}}:
+                    told += request
+                    yield ReplyEvent("usage", usage=_usage(request))
                 case {"type": "assistant", "message": {"content": blocks}, "parent_tool_use_id": parent}:
                     error = said.get("error")
                     for block in blocks:
@@ -102,8 +120,10 @@ echo '{{"type": "user", "message": {{"role": "user", "content": "'"$message"'"}}
                         elif block["type"] == "text" and parent is None and not error:
                             yield ReplyEvent("text", block["text"])
                 case {"type": "result", "model_usage_since_last_result": spent} as result:
-                    if (usage := _usage([*spent.values()])).input_tokens:
-                        yield ReplyEvent("usage", usage=usage)
+                    used = Counter({name: sum(each[here] for each in spent.values()) for name, here in _TOKENS.items()})
+                    if rest := used - told:  # Of subagents, and of summing up the session.
+                        yield ReplyEvent("usage", usage=replace(_usage(rest), is_sum=True))
+                    told.clear()
                     if result["is_error"]:
                         reason = result.get("result") or "; ".join(result.get("errors", ()))
                         yield ReplyEvent("failed", reason, may_pass=_may_pass(result.get("api_error_status"), error))
@@ -125,11 +145,15 @@ def _may_pass(status: int | None, error: str | None) -> bool:
     return status in (408, 429) or status >= 500
 
 
-def _usage(models: Sequence[Mapping[str, int]]) -> Usage:
-    """What the requests of a reply spent, with those of subagents and those that summed up the session."""
-    kinds = ("inputTokens", "cacheReadInputTokens", "cacheCreationInputTokens", "outputTokens")
-    new, read, written, output = (sum(model[kind] for model in models) for kind in kinds)
-    return Usage(new + read + written, output, cache_read_tokens=read, cache_write_tokens=written, is_sum=True)
+def _tokens(answer: Mapping[str, Any]) -> Counter[str]:
+    usage = answer.get("usage") or {}
+    return Counter({name: usage.get(name) or 0 for name in _TOKENS})
+
+
+def _usage(tokens: Counter[str]) -> Usage:
+    """`tokens` have the names of `_TOKENS`."""
+    new, output, read, written = (tokens[name] for name in _TOKENS)
+    return Usage(new + read + written, output, cache_read_tokens=read, cache_write_tokens=written)
 
 
 def _describe(tool: str, arguments: Mapping[str, Any]) -> str:

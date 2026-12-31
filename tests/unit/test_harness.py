@@ -58,7 +58,7 @@ async def test_a_program_gets_all_it_needs_and_exports_none_of_it(world):
 
     *given, folder, exported = item.value
     model, url, *rest = given
-    assert model == "helper/1" and url.startswith("http://10.77."), "the relay, which has the key"
+    assert model == "helper/1" and url.startswith("http://10.77.") and url.endswith("/fake.invalid"), "the relay"
     assert rest == ["none", '{"effort": "low"}', "", "Look\naround."]
     assert folder.endswith("/workspace")
     assert "BIRDS_REGION=north" in exported

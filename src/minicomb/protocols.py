@@ -70,7 +70,8 @@ def usage_in(answer: Mapping[str, Any]) -> Usage:
     form of chat completions, Anthropic's Messages API, OpenAI's Responses API or decisions."""
     usage = answer.get("usage") or {}
     of_input = usage.get("prompt_tokens_details") or usage.get("input_tokens_details") or {}
-    read = of_input.get("cached_tokens") or usage.get("cache_read_input_tokens") or 0
+    names = ("cached_tokens", "prompt_cache_hit_tokens", "cache_read_input_tokens")  # Kimi, DeepSeek and Anthropic.
+    read = of_input.get("cached_tokens") or next(filter(None, map(usage.get, names)), 0)
     written = of_input.get("cache_write_tokens") or usage.get("cache_creation_input_tokens") or 0
     # Only the Messages API counts these beside the input.
     apart = 0 if of_input or "prompt_tokens" in usage else read + written

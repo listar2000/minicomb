@@ -64,6 +64,25 @@ async def test_a_reply_reports_texts_tools_and_what_it_spent():
     ]
 
 
+async def test_each_request_is_told_once_and_then_what_is_left():
+    def request(begun: dict[str, int], ended: dict[str, int]) -> list[dict[str, Any]]:
+        """What Bedrock says about a request of the agent itself."""
+        start = {"type": "message_start", "message": {"usage": begun}}
+        events = [start, {"type": "message_delta", "usage": ended}, {"type": "message_stop"}]
+        return [{"type": "stream_event", "event": event, "parent_tool_use_id": None} for event in events]
+
+    cached = {"input_tokens": 10, "cache_read_input_tokens": 90, "cache_creation_input_tokens": 5, "output_tokens": 1}
+    asked = [*request(cached, {"output_tokens": 50}), *request({"input_tokens": 200}, {"output_tokens": 10})]
+
+    stopped = await read(*asked)
+    *alone, _ = await read(*asked, result("Done.", spent(210, 5, 90, 60)))
+    *with_subagent, _ = await read(*asked, result("Done.", spent(210, 5, 90, 60), spent(30, 0, 0, 5)))
+
+    each = [Usage(105, 50, cache_read_tokens=90, cache_write_tokens=5), Usage(200, 10)]
+    assert stopped == alone == [ReplyEvent("usage", usage=usage) for usage in each]
+    assert with_subagent == [*alone, ReplyEvent("usage", usage=Usage(30, 5, is_sum=True))]
+
+
 @pytest.mark.parametrize(
     ("status", "error", "may_pass"),
     [

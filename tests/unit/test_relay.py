@@ -13,6 +13,8 @@ from minicomb.protocols import Usage, usage_in
 
 KEY = "sk-fake-0123456789"
 MARK = "a-random-mark"
+CHUNK = -1
+"""That the last chunk is lost, which says that the answer is over."""
 STREAM, JSON = "text/event-stream", "application/json"
 GATEWAY = {"routing": {"finalProvider": "north"}, "cost": "0.5", "gatewayCost": "0.625"}
 
@@ -35,9 +37,12 @@ def relayed(capfd):
                 asked.append((self.path, dict(self.headers.items())))
                 self.send_response(status)
                 self.send_header("Content-Type", kind)
-                self.send_header("Content-Length", str(len(answer.encode()) + lost))
+                if is_chunked := lost == CHUNK:
+                    self.send_header("Transfer-Encoding", "chunked")
+                else:
+                    self.send_header("Content-Length", str(len(answer.encode()) + lost))
                 self.end_headers()
-                self.wfile.write(answer.encode())
+                self.wfile.write((f"{len(answer.encode()):x}\r\n{answer}\r\n" if is_chunked else answer).encode())
 
             def log_message(self, *_: object) -> None:
                 pass
@@ -106,11 +111,33 @@ RESPONSE = {"input_tokens": 100, "input_tokens_details": {"cached_tokens": 80}, 
             ),
             Usage(100, 9, 0.625, cache_read_tokens=80),
         ),
+        (
+            "/chat/completions",
+            STREAM,
+            stream({"choices": [{"usage": {"prompt_tokens": 100, "completion_tokens": 9, "cached_tokens": 80}}]}),
+            Usage(100, 9, cache_read_tokens=80),
+        ),
+        (
+            "/chat/completions",
+            JSON,
+            json.dumps({"usage": {"prompt_tokens": 100, "completion_tokens": 9, "prompt_cache_hit_tokens": 80}}),
+            Usage(100, 9, cache_read_tokens=80),
+        ),
         ("/chat/completions", STREAM, stream({"choices": []}), Usage()),
         ("/chat/completions", STREAM, 'data: {"usage": "none"}\n\ndata: {"usage": {"pro', Usage()),
         ("/messages/count_tokens", JSON, '{"input_tokens": 12}', None),
     ],
-    ids=["chat", "free, in many lines", "Messages", "Responses", "no word on it", "nonsense", "no answer of a model"],
+    ids=[
+        "chat",
+        "free, in many lines",
+        "Messages",
+        "Responses",
+        "Kimi",
+        "DeepSeek",
+        "no word on it",
+        "nonsense",
+        "no answer",
+    ],
 )
 def test_the_cost_of_each_answer_is_noted_and_the_program_gets_all_of_it(relayed, path, kind, answer, spent):
     [(response, body)], [(asked, _)], notes = relayed(kind, answer, path)
@@ -119,8 +146,9 @@ def test_the_cost_of_each_answer_is_noted_and_the_program_gets_all_of_it(relayed
     assert notes == ([spent] if spent else [])
 
 
-def test_an_answer_that_breaks_off_does_so_for_the_program_too_and_keeps_its_cost(relayed):
-    got, _, notes = relayed(STREAM, stream({"message": {"usage": BEGINS}}), "/messages", lost=9)
+@pytest.mark.parametrize("lost", [9, CHUNK])
+def test_an_answer_that_breaks_off_does_so_for_the_program_too_and_keeps_its_cost(relayed, lost):
+    got, _, notes = relayed(STREAM, stream({"message": {"usage": BEGINS}}), "/messages", lost=lost)
 
     assert got == []
     assert notes == [Usage(105, 1, cache_read_tokens=90, cache_write_tokens=5)]

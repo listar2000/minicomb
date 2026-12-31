@@ -44,7 +44,8 @@ class Relay(ThreadingTCPServer):
         self.secrets = Secrets([key])
         self.waiting: set[_Request] = set()
         """Requests about which there is no note yet."""
-        self.url = self.service._replace(scheme="http", netloc=f"{address}:{self.server_address[1]}").geturl()
+        # It still has the name of the service, because some programs know from it what the service can do.
+        self.url = f"http://{address}:{self.server_address[1]}/{self.service.netloc}{self.service.path}"
         Thread(target=self.serve_forever, daemon=True).start()
 
     def verify_request(self, request: Any, client_address: Any) -> bool:
@@ -91,14 +92,14 @@ class _Request(BaseHTTPRequestHandler):
         headers["x-session-id"] = relay.session
         if relay.key:
             headers["Authorization"] = f"Bearer {relay.key}"
-        connect = HTTPSConnection if relay.service.scheme == "https" else HTTPConnection
-        service = connect(relay.service.netloc)
+        service_name = relay.service.netloc
+        service = (HTTPSConnection if relay.service.scheme == "https" else HTTPConnection)(service_name)
         try:
-            service.request(self.command, self.path, body or None, headers)
+            service.request(self.command, self.path.removeprefix(f"/{service_name}"), body or None, headers)
             answer = service.getresponse()
         except (OSError, HTTPException) as error:
             self.is_answer = False
-            self.send_error(502, explain=f"{relay.service.netloc} did not answer: {error}")
+            self.send_error(502, explain=f"{service_name} did not answer: {error}")
             return
         self.is_answer &= answer.status < 300
         self.send_response_only(answer.status, answer.reason)
@@ -108,13 +109,21 @@ class _Request(BaseHTTPRequestHandler):
         self.send_header("Transfer-Encoding", "chunked")
         self.end_headers()
         is_stream = "event-stream" in answer.headers.get("Content-Type", "")
-        for part in answer if is_stream else filter(None, [answer.read()]):
-            self._read(part)
-            told = relay.secrets.clean_content(part)
-            self.wfile.write(b"%x\r\n%b\r\n" % (len(told), told))
-        if answer.length:  # It broke off, and the program has to notice that too.
+        rest = b""
+        while part := answer.read1(1 << 16):
+            # Of a stream, whole lines go on at once. Anything else goes on when all of it is there.
+            lines, end, rest = (rest + part).rpartition(b"\n") if is_stream else (b"", b"", rest + part)
+            self._tell(lines + end, lines.split(b"\n"))
+        if answer.length:  # It broke off, and the program has to notice that too. Without a length, `read1` raises it.
             raise IncompleteRead(b"", answer.length)
+        self._tell(rest, [rest])
         self.wfile.write(b"0\r\n\r\n")
+
+    def _tell(self, text: bytes, parts: list[bytes]) -> None:
+        for part in parts:
+            self._read(part)
+        if told := self.server.secrets.clean_content(text):
+            self.wfile.write(b"%x\r\n%b\r\n" % (len(told), told))
 
     def _read(self, part: bytes) -> None:
         """Take in what a line of a stream, or a whole answer, says about its cost. Some of it may come at the start,
@@ -124,7 +133,7 @@ class _Request(BaseHTTPRequestHandler):
         with suppress(ValueError, TypeError, AttributeError):  # A service may write anything there.
             said = json.loads(part.removeprefix(b"data:"))
             said = said.get("response") or said.get("message") or said
-            usage = said.get("usage") or {}
+            usage = said.get("usage") or (said.get("choices") or [{}])[0].get("usage") or {}  # Moonshot has it there.
             self.usage.update({name: it for name, it in usage.items() if it or name not in self.usage})
             gateway = (said.get("provider_metadata") or {}).get("gateway") or {}
             self.gateway.update({name: gateway[name] for name in ("gatewayCost", "cost") if name in gateway})
