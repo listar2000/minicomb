@@ -364,7 +364,10 @@ def test_an_item_that_breaks_off_again_and_again_ends_as_if_it_had_not(world, hi
     while broken < breaks:
         items += 1
         world = new_world(items)
-        while not has_ended(world) or kept_in(world).machines:  # The next run stops a machine that is left.
+        # A command that is killed after the item has ended leaves its lock file, and maybe a machine, to the next one.
+        while not has_ended(world) or kept_in(world).machines or [*world.out.glob(".running-*")]:
+            if world.out.exists() and not is_record(world.out):  # Nobody deletes what a killed start left.
+                world.out = world.out.with_name(f"{world.out.name}+")
             go_on(world, choose.choice(["kill", "stop", "lose"]), choose.uniform(0, whole_s), choose.random() < 0.7)
             if choose.random() < 0.1 and (gone := last_save(world)) and not has_ended(world):
                 shutil.rmtree(gone) if gone.is_dir() else gone.unlink(missing_ok=True)
