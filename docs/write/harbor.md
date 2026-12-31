@@ -163,4 +163,6 @@ Keys in Harbor's files are replaced when Harbor has ended. If Harbor was cut off
 
 ## Cost
 
-The cost of a solver is what Harbor reports, and that of a judge is what rewardkit writes to `verifier/reward-details.json` in the folder of the trial. In a task with steps, that is `steps/<name>/verifier/reward-details.json`. Both mostly come from lists of prices, so they are wrong if [a company behind your provider](../setup/providers/README.md#what-it-costs) asks more or less. For a model that is in none of them, minicomb [estimates the cost](../setup/providers/README.md#what-it-costs) from the tokens. A judge that your tests call in some other way counts only if they write such a file. If `retry` repeated a trial, what was spent before is not counted, because Harbor deletes what it knew about the first try. For a solver, the cost of that `solve` is then unknown.
+Minicomb shows what Harbor says that a solver cost, for every agent and model, and for a judge what rewardkit writes to `verifier/reward-details.json` in the folder of the trial, or of the step. Harbor may say 0 for a model whose price it does not know. What a trial that `retry` repeated cost is only in the sum of all trials, and what its judge cost is gone. If Harbor says nothing, minicomb shows it as unknown.
+
+A judge that your tests call in some other way counts only if they write such a file.

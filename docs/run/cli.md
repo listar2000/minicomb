@@ -175,7 +175,7 @@ Stopped
 - **`quiet`** beside an item means that [nothing has happened in it for five minutes](../glossary.md#quiet). Its agent may think for a long time, or wait for a command that never ends. With too many items for the screen, those that are quiet or being retried come first.
 - **An item that stopped** says why in a few words. `honest` is a criterion of a [rubric](../write/pipelines.md#rubrics) that lacked points, or a check that found something.
 - **The totals** on top are added up from the items. The time counts while any of them ran. `1 machine lost` says how often an item [started again](record.md#when-a-machine-is-lost) on another one, and `1 item not saved` that its last save failed.
-- **A cost** such as `≈$0.30` is [an estimate](../setup/providers/README.md#what-it-costs), at least in part. `$0.30+` may be higher, because the cost of a part is not known, and the page names the models without a price. `$ ?` means that none is known.
+- **A cost** such as `≈$0.30` is [an estimate](../setup/providers/README.md#what-it-costs), at least in part. `$0.30+` may be higher, because the cost of a part is not known, and the page names the models if it can. `$ ?` means that none is known.
 
 When the run has ended, the items are grouped by how they did:
 
