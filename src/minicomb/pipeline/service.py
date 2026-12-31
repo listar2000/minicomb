@@ -206,9 +206,9 @@ async def _call(service: Any, files: Workspace | Version | Path, *args: Any, **k
         before = started()
         group, who = f"services/{name}", agent.name if agent else "call"
         async with kept_folder(group, who, before and before.source.path) as out:
+            emit("service_files", folder=f"{group}/{out.name}")
             if does.resumes and not before:
                 await save_start(kept_version(out))
-            emit("service_files", folder=f"{group}/{out.name}")
             job = Job(folder, out, name, agent)
             is_over = True
             try:

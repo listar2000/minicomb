@@ -67,9 +67,10 @@ class Run:
         *,
         call: str | None = None,
         reply: int | None = None,
+        at: float | None = None,
         **data: Any,
     ) -> None:
-        event = self.record.add(Event(kind, time.time(), item, step, data, call, reply))
+        event = self.record.add(Event(kind, at or time.time(), item, step, data, call, reply))
         if self.on_event:
             self.on_event(event)
 
@@ -323,8 +324,12 @@ class Call:
         self, mine: Workspace | None, arguments: Mapping[str, Any], sees: Sequence[Patterns]
     ) -> tuple[str, str]:
         """A hash of all that the result depends on, except for the settings, and one for `scope`."""
-        given = dict(arguments)
-        contents = {id(version): await digest(version, None) for version in versions_in(given)}
+        given, contents = dict(arguments), {}
+        for version in versions_in(given):
+            if isinstance(version.source, KeptFolder) and self.item.is_of_another(version.source.path):
+                told = "was made for another item; copy what you need of it into the workspace first, with `ws.copy`"
+                raise TypeError(f"{version.source.path} {told}")
+            contents[id(version)] = await digest(version, None)
         seen = {patterns: await digest(mine, patterns) for patterns in dict.fromkeys(sees)} if mine else {}
         encoded, own = (encode(some, lambda version: contents[id(version)]) for some in (given, dict(self.given)))
         whole = [self.name, mine and mine.folder, encoded, [seen[patterns] for patterns in sees if mine]]

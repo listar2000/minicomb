@@ -211,18 +211,18 @@ class ItemWriter:
         new.mkdir()
         return new
 
-    def end(self, ended: Mapping[str, Any]) -> None:
-        """Put every `new_folder` in its place. Write the data of `item_ended`, with when the item ran and what it
-        cost over all runs, where a person finds them."""
+    def end(self, ended: Mapping[str, Any], at: float) -> None:
+        """Put every `new_folder` in its place. Write the data of `item_ended`, which happens `at` that time, with when
+        the item ran and what it cost over all runs, where a person finds them."""
         self._folder.mkdir(parents=True, exist_ok=True)
         for name in (OUTPUT, WORKSPACE, LAST_ATTEMPT):
             new = self._folder / f".new-{name}"
             if new.exists() and (name == OUTPUT) == (ended["status"] == "done"):
                 new.rename(self._folder / name)
-        item, now = self._record.state.items[self.id], time.time()
+        item = self._record.state.items[self.id]
         spent = {
-            "ran": [{"from": round(start, 6), "to": round(end, 6)} for start, end in item.ran(now)],
-            "seconds": round(item.seconds(now), 6),
+            "ran": [{"from": round(start, 6), "to": round(end, 6)} for start, end in item.ran(at)],
+            "seconds": round(item.seconds(at), 6),
             "cost": round(item.cost_usd, 6),
             "some_cost_unknown": item.some_cost_unknown,
             "some_cost_estimated": item.some_cost_estimated,
@@ -230,9 +230,12 @@ class ItemWriter:
         _write_json(self._folder / _ITEM, self._record.secrets.clean({**ended, **spent}))
 
     def new_folder_in(self, group: str, name: str) -> Path:
-        """An empty folder in `group`, a folder of the item, named after `name`."""
+        """An empty folder in `group`, a folder of the item, named after `name`, where no service wrote before."""
         for number in itertools.count(1):
-            folder = self._folder / group / f"{_file_name(name)}-{number}"
+            path = f"{group}/{_file_name(name)}-{number}"
+            if path in self.kept.service_folders:
+                continue
+            folder = self._folder / path
             with suppress(FileExistsError):
                 folder.mkdir(parents=True)
                 return folder
@@ -242,6 +245,10 @@ class ItemWriter:
         """Where in the item's folder another one is, or None if it is not there."""
         path, own = folder.resolve(), self._folder.resolve()
         return path.relative_to(own).as_posix() if path.is_relative_to(own) else None
+
+    def is_of_another(self, folder: Path) -> bool:
+        """Whether a folder belongs to another item of the record."""
+        return folder.resolve().is_relative_to(self._folder.parent.resolve()) and self.path_of(folder) is None
 
     def folder_at(self, path: str) -> Path:
         """The folder for what `path_of` gave. Raise `LookupError` when it is gone or cannot be read."""

@@ -284,8 +284,9 @@ class _Item:
             "value": end.value,
             "input": self._input,
         }
-        await in_thread(self._item.end, ended)
-        self._run.publish("item_ended", self._item.id, **ended)
+        at = time.time()
+        await in_thread(self._item.end, ended, at)
+        self._run.publish("item_ended", self._item.id, at=at, **ended)
 
 
 def _version(files: Workspace | Version | None) -> Version:

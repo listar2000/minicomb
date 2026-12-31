@@ -63,7 +63,7 @@ Minicomb does the rest: it saves the result and [reuses it](record.md#resuming),
 - **The options** are a dataclass, whose names and types minicomb checks before a run starts. A field can be a `str`, `bool`, `int` or `float`, a `list` of them, a `dict` from `str` to them, `Any`, or one of these `| None`. Write `Service[dict[str, Any]]` instead if another program checks them.
 - **`keys`** names the environment variables that it always needs. The settings still have to pass them with `pass_env`, so that a person decides which keys go where. A key never belongs in `options`, because the record shows those.
 - **`check`** is optional. It raises `SettingsError` for options that cannot work together.
-- **`run`** does the work. It can take JSON values and dataclasses, and return these and versions. All files of the item that it needs go into the one folder, because it may have to work after the item's machine is lost. A version that another service returned can be an argument too.
+- **`run`** does the work. It can take JSON values and dataclasses, and return these and versions. All files of the item that it needs go into the one folder, because it may have to work after the item's machine is lost. A version that a service returned for the same item can be an argument too. What one made for another item has to be copied into the workspace first, with `ws.copy`.
 
 `self.options` and `self.env` are there in `check` and `run`, but not when the file is imported, so the class can have no `__init__`. Each run has an object of its own.
 

@@ -173,7 +173,7 @@ class ItemState(Spent):
     started_at: float | None = None
     ended_at: float | None = None
     ran_before: tuple[tuple[float, float], ...] = ()
-    """When it began and ended in each earlier run of the record in which it ran."""
+    """When it began and ended each time that it ran before."""
     machines_lost: int = 0
     """How often it started again because its machine had ended, over all runs."""
     unsaved: str = ""
@@ -212,8 +212,9 @@ class ItemState(Spent):
         self.kept.apply(event.kind, event.step, data)
         match event.kind:
             case "item_started":
+                self.ran_before = self.ran(event.at)  # With the time until its machine was lost.
                 self.status = "running"
-                self.started_at = self.started_at or event.at
+                self.started_at = event.at
                 self.steps.clear()  # What went on before its machine was lost.
                 self._problems.clear()
                 self._forget()
@@ -305,7 +306,7 @@ class ItemState(Spent):
             _drop(each, of)
 
     def ran(self, now: float) -> tuple[tuple[float, float], ...]:
-        """When it began and ended in each run of the record in which it ran. One that is running ends `now`."""
+        """When it began and ended each time that it ran. One that is running ends `now`."""
         return (*self.ran_before, *([(self.started_at, self.ended_at or now)] if self.started_at else []))
 
     def seconds(self, now: float) -> float:

@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import http.server
 import io
+import shutil
 import tarfile
 import threading
 from dataclasses import dataclass, field, replace
@@ -368,6 +369,52 @@ async def test_a_service_gets_files_only_as_its_first_argument(world):
             await both(ws, ws.version)
 
     await world.in_step(use)
+
+
+class Writes(Service[dict]):
+    name = "writes"
+
+    async def run(self, job: Job, text: str, more: Version | None = None) -> list[Version | None]:
+        MADE.append(text)
+        (job.out / "page.md").write_text(text)
+        return [job.kept, more]
+
+
+async def test_a_call_with_what_a_service_made_for_another_item_is_refused_before_it_starts(world):
+    """It might return that, and could not be saved after all its work."""
+    MADE.clear()
+    writes, found = Writes(), []
+
+    @step
+    async def pipeline(ws):
+        if not found:
+            found.extend(await writes(ws, "Otters."))
+            return
+        with pytest.raises(TypeError, match="made for another item"):
+            await writes(ws, "Herons.", found[0])
+        await ws.copy("page.md", of=found[0])
+        await writes(ws, "Herons.")
+
+    world.limits["at_once"] = 1
+    ran = await world.run(pipeline, {"a": {}, "b": {}})
+    assert [item.status for item in ran.values()] == ["done", "done"], ran["b"].reason
+    assert (ran["b"].files, MADE) == ({"page.md": "Otters."}, ["Otters.", "Herons."])
+
+
+async def test_a_service_never_writes_where_a_saved_call_expects_its_files(world):
+    writes, texts = Writes(), ["Otters.", "Herons."]
+
+    @step
+    async def pipeline(ws):
+        kept = [(await writes(ws, text))[0] for text in texts]
+        assert "Newts." in texts, "the first run stops here"
+        return [await each.read("page.md") for each in kept]
+
+    await world.run_one(pipeline)
+    shutil.rmtree(world.out / "items/item/services/writes/call-2")
+    texts[0] = "Newts."
+    item = await world.run_one(pipeline)
+    assert item.value == ["Newts.", "Herons."], item.reason
 
 
 async def test_a_saved_check_depends_on_the_service_that_it_used(world):
