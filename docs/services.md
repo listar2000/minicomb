@@ -61,7 +61,7 @@ Minicomb does the rest: it saves the result and [reuses it](record.md#resuming),
 
 A class has a `name`, a type for its options, and the method `run`. Minicomb checks the options and `keys` before a run starts, and [`check`](api/pipelines.md#servicecheck) can look for options that do not work together, if you write one.
 
-All files of the item that `run` needs go into the one folder, because it may have to work after the item's machine is lost. A result of another service can be an argument too, but [one from another item](api/pipelines.md#servicerun) has to be copied into the workspace first.
+All files of the item that `run` needs go into the one folder, because it may have to work after the item's machine is lost. A version returned by another service can be an argument too, but [one from another item](api/pipelines.md#servicerun) has to be copied into the workspace first.
 
 `run` can also return a `Path`. One below `job.out` still leads there after the record was moved. Make links between your files relative, because an absolute one leads to the old place then.
 
