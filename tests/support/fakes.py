@@ -14,7 +14,7 @@ import re
 import shutil
 import signal
 import subprocess
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -290,6 +290,21 @@ async def _copy(*paths: Path) -> None:
     await process.wait()
 
 
+async def _end_groups(views: Iterable[str]) -> None:
+    """End the control groups that these views had on an earlier machine, as if the new one had a Linux of its own.
+
+    One is left when that machine ended in the middle of removing a box. Some versions of Linux, such as 7.0, kill
+    whatever starts later in a group that was killed once, so these views would never start again."""
+    for group in (Path("/sys/fs/cgroup/mc") / view for view in views):
+        for _ in range(500):  # The last processes of the earlier machine may still be ending.
+            if not group.exists():
+                break
+            for folder in sorted(group.glob("**/"), reverse=True):
+                with suppress(OSError):
+                    folder.rmdir()
+            await asyncio.sleep(0.01)
+
+
 class FakeSandboxProvider:
     """Creates sandboxes in the world's folder, which are folders of this computer, each with a box for its processes.
 
@@ -320,6 +335,8 @@ class FakeSandboxProvider:
                     shutil.copytree(spec.build / source, root / target.lstrip("/"), dirs_exist_ok=True, symlinks=True)
         if spec.saved:
             await _copy(*save.iterdir(), root / "mc")
+            if spec.kept:
+                await _end_groups(path.name for path in root.glob("mc/views/*"))
         sandbox = FakeSandbox(spec, root)
         self._world.sandboxes.append(sandbox)
         return sandbox
