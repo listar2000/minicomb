@@ -1,0 +1,36 @@
+name: Bugs
+
+on:
+  push:
+    branches: [ci/measure-bugs]
+
+permissions:
+  contents: read
+
+jobs:
+  bug:
+    strategy:
+      fail-fast: false
+      matrix:
+        bug: [commit, network, shown, layout, close, rename, over, discard, answers]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.6
+          enable-cache: true
+          cache-suffix: extras
+      - run: uv sync --locked --all-extras
+      - run: |
+          .venv/bin/python -c "from minicomb.engine.layers import SETUP; print(SETUP)" | sudo bash
+          python3 scripts/bugs/plant.py ${{ matrix.bug }}
+      - run: |
+          tests="sudo MINICOMB_THROWAWAY=1 .venv/bin/python -m pytest -n auto --tb=line -k helper_may_be_killed tests/unit/test_layers.py"
+          echo "== new"; time $tests | tail -25 || true
+          git show origin/main:tests/unit/test_layers.py > tests/unit/test_layers.py
+          echo "== old"; time $tests | tail -25 || true
