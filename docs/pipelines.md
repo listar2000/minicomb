@@ -227,7 +227,7 @@ from minicomb.components import name_task, pack, prompts
 from minicomb.components.harbor import explain_failures, proven
 ```
 
-- With `ask = prompts(HERE / "prompts")`, `ask("requests", count=10)` reads `prompts/requests.md` and puts `10` in each `$count`.
+- With `prompt = prompts(HERE / "prompts")`, `prompt("requests", count=10)` reads `prompts/requests.md` and puts `10` in each `$count`. If the pipeline [takes a prompt](#inputs), call the reader `prompt_from` as in [Thread mining](../examples/thread-mining/pipeline.py).
 - `await pack(ws, HERE / "template", "task", fill={"name": name}, files={"solution": "draft"})` replaces `task/` with the template, fills `$name` in `instruction.md` and `task.toml`, then copies `draft` to `task/solution` unchanged.
 - `await ws.copy("task", await name_task(ws, "Course Enrollment"))` copies the finished task to a folder such as `task-course-enrollment-1a2b3c4d`. Choose a title that gives nothing away if the solver can see the folder name.
 - `until=proven("task", wrong="near-miss.sh")` gives you the [Harbor checks](#harbor-tasks). Put your own beside them, as in `until=[packaged, *proven("task")]`.

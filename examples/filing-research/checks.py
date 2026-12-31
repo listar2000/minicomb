@@ -15,7 +15,7 @@ from tool.try_draft import found_at_once, plain, states
 from minicomb import LLM, Workspace, check
 from minicomb.components import prompts
 
-ask = prompts(Path(__file__).parent / "prompts")
+prompt = prompts(Path(__file__).parent / "prompts")
 
 TRIES = 3
 """How often the verifier may quote wrongly before the chunk counts as failed, as published."""
@@ -145,7 +145,7 @@ async def quotes_are_found(ws: Workspace, file: str, verifier: LLM, before: str 
 
 async def _verify(verifier: LLM, clues: str, task: dict, item: dict) -> dict:
     chunk = corpus.text_of(item["chunk_id"])
-    message = ask("verify", clues=clues, question=task["question"], truth=task["truth"], chunk=chunk, **item)
+    message = prompt("verify", clues=clues, question=task["question"], truth=task["truth"], chunk=chunk, **item)
     return await quoted(verifier, message, clues, chunk)
 
 
@@ -154,7 +154,7 @@ async def bridge_quotes_are_found(ws: Workspace, file: str, verifier: LLM, earli
     """The same for the bridge. `earlier` shows the clues, question and truth before it, and `truth_chunk` proves it."""
     bridge = await ws.json(file)
     chunk = corpus.text_of(bridge["chunk_id"])
-    message = ask("verify-bridge", earlier=earlier, truth_chunk=truth_chunk, chunk=chunk, **bridge)
+    message = prompt("verify-bridge", earlier=earlier, truth_chunk=truth_chunk, chunk=chunk, **bridge)
     quotes = await quoted(verifier, message, bridge["clue"], chunk)
     if quotes["fault"]:
         yield f"{file}: chunk {bridge['chunk_id']} {quotes['fault']}. The verifier says: {quotes['reasoning']}"

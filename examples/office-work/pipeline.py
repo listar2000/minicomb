@@ -32,7 +32,7 @@ FITS = {
     "additionalProperties": False,
 }
 
-ask = prompts(HERE / "prompts")
+prompt = prompts(HERE / "prompts")
 
 
 @step(input="./", writes=["task-*/", "report.json"])
@@ -106,18 +106,18 @@ async def describe(ws: Workspace) -> None:
 async def _seed_prompt(name: str, ws: Workspace) -> str:
     files = ["item.json", *await ws.files("text/references/")]
     shown = [f'<file name="{file}">\n{await ws.read(file)}\n</file>' for file in files]
-    return "\n\n".join([ask(name), *shown])
+    return "\n\n".join([prompt(name), *shown])
 
 
 @step
 async def build(ws: Workspace, seed: str, findings: list[str], *, rounds: int, facts: float) -> int:
     """The author makes the whole task folder in one episode, and the quality gate sends it back until it passes."""
-    prompt = ask("build")
+    message = prompt("build")
     if findings:
-        prompt = "\n\n".join([prompt, ask("repair"), *findings])
+        message = "\n\n".join([message, prompt("repair"), *findings])
     work = await Agent("author").work(
         ws,
-        prompt,
+        message,
         writes=[REQUEST, REFERENCES, f"!{REFERENCES}{seed}", GOLDEN, RUBRIC],
         attempts=rounds,
         until=[
@@ -146,8 +146,8 @@ async def attack(ws: Workspace) -> tuple[dict[str, dict[str, float]], list[str]]
     given, attacker = [REQUEST, REFERENCES, "text/references/"], Agent("attacker")
     white, black = ws.fork(), ws.fork()
     await gather(
-        attacker.work(white, ask("white_box"), sees=[*given, "task/tests/"], writes=["handed_in/", "how.md"]),
-        attacker.work(black, ask("black_box"), sees=given, writes=["handed_in/", "unclear.md"]),
+        attacker.work(white, prompt("white_box"), sees=[*given, "task/tests/"], writes=["handed_in/", "how.md"]),
+        attacker.work(black, prompt("black_box"), sees=given, writes=["handed_in/", "unclear.md"]),
     )
     (by_white, about_white), (by_black, about_black), doubts = await gather(
         compare(white), compare(black), verify(black, [no_gaps])

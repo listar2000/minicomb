@@ -115,7 +115,7 @@ async def evolve(ws: Workspace, feedback: str) -> Work:
 
 @step(writes=["task/instruction.md", "difficulty.json"])
 async def calibrate(ws: Workspace, tries: int, made: dict) -> tuple[dict, Version | None]:
-    """Let a solver try each variant, and put the hardest fair one into the task. Return its trial logs."""
+    """Try each variant. Keep the hardest fair one in the task. Return the difficulty and its trial logs."""
     tried, logs_by_variant = [], {}
     for number in VARIANTS:
         variant = ws.fork()
@@ -143,14 +143,22 @@ async def calibrate(ws: Workspace, tries: int, made: dict) -> tuple[dict, Versio
 
 @step
 async def why_it_failed(ws: Workspace, logs: Version) -> dict:
-    """One verdict per variant. Hard or a flaw in the task or wording? `explain_failures` gives one per failed trial."""
+    """Return the investigator's verdict on this variant and the reason for it.
+
+    `minicomb.components.harbor.explain_failures` asks what went wrong in each failed trial. Here the investigator
+    compares all the trials to tell a hard task from a flaw in the wording, the tests or the environment.
+    """
     session = investigator.session(ws, writes=(), reading={"trials": logs})
     return await session.say(prompt("why_it_failed"), schema=VERDICT_SCHEMA)
 
 
 @step(writes="spec.md")
 async def make_harder(ws: Workspace, logs: Version, feedback: str) -> None:
-    """All solvers passed. The author makes the spec harder for a full rebuild. The shared `harden` revises the task."""
+    """When every fair variant was solved every time, ask the author to make the problem in `spec.md` harder.
+    The step returns nothing and leaves the new specification for the next round to rebuild the task and its variants.
+
+    `minicomb.components.harbor.harden` copies back only the task folder, so the new `spec.md` would be lost.
+    """
     until = [is_rewritten.bind(before=await ws.read("spec.md"))]
     await author.work(ws, prompt("make_harder") + feedback, writes="spec.md", until=until, reading={"trials": logs})
 

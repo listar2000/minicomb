@@ -9,11 +9,11 @@ SCRIPTS = ["break.sh", "check.sh", "repair.sh"]
 
 @check(sees=SCRIPTS)
 async def breaks_and_can_be_repaired(ws):
-    """The check runs twice before the repair, so that it cannot be the one that repairs the machine."""
+    """Running `check.sh` twice before the repair catches a check that fixes the problem on its first run."""
     before = []
     async with open_sandbox() as machine:
         for script, wanted in [("break.sh", 0), ("check.sh", 1), ("check.sh", 1), ("repair.sh", 0), ("check.sh", 0)]:
-            run = "cat > /tmp/script && bash /tmp/script < /dev/null"
+            run = "cat > /tmp/script || exit 2; bash /tmp/script < /dev/null"
             ran = await machine.exec(run, stdin=await ws.read(script), timeout_s=600)
             if ran.exit_code != wanted:
                 said = (ran.stdout + ran.stderr)[-1500:]

@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path, PurePosixPath
 from string import Template
 
-from minicomb import Workspace
+from minicomb import FileProblem, Workspace
 
 __all__ = ["name_task", "pack", "prompts"]
 
@@ -19,7 +19,7 @@ __all__ = ["name_task", "pack", "prompts"]
 def prompts(folder: Path) -> Callable[..., str]:
     """Return a prompt reader that a step can take as an argument.
 
-    With `ask = prompts(folder)`, `ask("requests", count=10)` reads `folder/requests.md` and fills in `$count`.
+    With `prompt = prompts(folder)`, `prompt("requests", count=10)` reads `folder/requests.md` and fills in `$count`.
     Pass a mapping as the second argument to share values across prompts, using keywords to override them.
     As in `string.Template`, write `$$` for a dollar sign. Braces in JSON and dollars in the values stay as they are.
     A missing file raises `FileNotFoundError`. A stray `$`, a missing value or an unused keyword raises `ValueError`.
@@ -118,8 +118,12 @@ async def name_task(ws: Workspace, title: str, *, task: str = "task") -> str:
     Start with `"task"` and the words of the lowercased title (ASCII letters and digits), joined by hyphens.
     Keep the first 50 characters and drop any trailing hyphen. To tell tasks with the same title apart,
     append a hyphen and the first eight hex digits of a hash of the file names and contents in `task`.
+    Raise `FileProblem` if the folder is missing or empty.
     """
+    hashes = await ws.at(task).hashes()
+    if not hashes:
+        raise FileProblem(f"{task} is missing or empty")
     words = re.findall(r"[a-z0-9]+", title.lower())
     prefix = "-".join(["task", *words])[:50].rstrip("-")
-    files = json.dumps(await ws.at(task).hashes(), sort_keys=True)
+    files = json.dumps(hashes, sort_keys=True)
     return f"{prefix}-{hashlib.sha256(files.encode()).hexdigest()[:8]}"

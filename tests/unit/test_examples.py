@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from harbor.models.task.config import TaskConfig
 
+from minicomb import FileProblem
 from minicomb.components import name_task
 from minicomb.engine.inputs import read_entries
 from minicomb.engine.step import needs_of
@@ -27,24 +28,29 @@ def test_the_command_in_the_readme_of_an_example_fits_its_inputs(name, load_exam
 
 
 @pytest.mark.parametrize(
-    ("name", "pipeline", "title", "prefix"),
+    ("name", "pipeline", "task", "title", "prefix"),
     [
-        ("business-apps", "build_app", "03-Pay Claim", "task-03-pay-claim"),
-        ("business-sql", "make_task", "Course Enrollment", "task-course-enrollment"),
-        ("feature-rebuilding", "rebuild_feature", "Заказы", "task"),
-        ("filing-research", "research", "filings", "task-filings"),
-        ("office-work", "office_work", "A" * 44 + " B", "task-" + "a" * 44),
-        ("terminal-tasks", "terminal_task", "terminal", "task-terminal"),
+        ("business-apps", "build_app", "task", "03-Pay Claim", "task-03-pay-claim"),
+        ("business-sql", "make_task", "quiz", "Course Enrollment", "task-course-enrollment"),
+        ("feature-rebuilding", "rebuild_feature", "task", "Заказы", "task"),
+        ("filing-research", "research", "task", "filings", "task-filings"),
+        ("office-work", "office_work", "task", "A" * 44 + " B", "task-" + "a" * 44),
+        ("terminal-tasks", "terminal_task", "task", "terminal", "task-terminal"),
     ],
 )
-async def test_the_examples_keep_tasks_with_the_same_title_apart(world, load_example, name, pipeline, title, prefix):
+async def test_the_examples_keep_tasks_with_the_same_title_apart(
+    world, load_example, name, pipeline, task, title, prefix
+):
     writes = getattr(load_example(name), pipeline).writes
 
     async def two_tasks(ws):
+        with pytest.raises(FileProblem, match=task):
+            await name_task(ws, title, task=task)
+
         names = set()
         for instruction in ("Count the students.", "Count the teachers."):
-            await ws.write("task/instruction.md", instruction)
-            folder = await name_task(ws, title)
+            await ws.write(f"{task}/instruction.md", instruction)
+            folder = await name_task(ws, title, task=task)
             assert re.fullmatch(rf"{prefix}-[0-9a-f]{{8}}", folder)
             assert covers(writes, f"{folder}/task.toml")
             names.add(folder)

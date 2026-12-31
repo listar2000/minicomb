@@ -35,7 +35,9 @@ the sandboxes run. -->
 
 ## Run it
 
-<!-- What it needs, the commands (`run` with `-i inputs.json`, `show`, `export`), where the exported result is, and about how long one input takes and what it costs. -->
+<!-- Start with `uv tool install "../..[harbor,sail]" --with "harbor[sail]"` for Harbor on Sail. Without Harbor use
+`uv tool install "../..[sail]"` or `uv tool install "../..[modal]"`. Include `run` with `-i inputs.json`, `show` and
+`export`. Say what the pipeline needs, where the result is, how long one input takes and what it costs. -->
 
 ## Source
 

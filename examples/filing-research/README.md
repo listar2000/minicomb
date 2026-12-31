@@ -23,14 +23,15 @@ Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set l
 ## What else you can change
 
 - **Inputs.** An input is a file with a company. Two are here, listed in [`inputs.json`](inputs.json). Copy one and name another of the 43 companies in [`companies.json`](companies.json), or change its `seed` to get another task. [The notes](NOTES.md#add-a-company) say how to add a company.
-- **Tries of the solver.** `--set pipeline.trials=8`.
+- **Tries of the solver.** `--set pipeline.tries=8`.
 - **Where it runs.** On Sail by default. For Docker or Modal, change `[sandbox.default]` and `[service.harbor.options]`, and take `SAIL_API_KEY` out of `pass_env`. We have not tried them here.
 
 ## Run it
 
-You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and one for [Sail](../../docs/sandboxes/sail.md). Install minicomb with the extra `harbor`, and with `--with "harbor[sail]"`. Then, from this folder:
+You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and one for [Sail](../../docs/sandboxes/sail.md). Run these commands from this folder.
 
 ```sh
+uv tool install "../..[harbor,sail]" --with "harbor[sail]"
 uv run index.py        # once, about six minutes: downloads the reports
 export AI_GATEWAY_API_KEY=... SAIL_API_KEY=...
 minicomb run pipeline.py:research -i inputs.json

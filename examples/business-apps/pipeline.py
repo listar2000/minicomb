@@ -21,7 +21,7 @@ prompt = prompts(HERE / "prompts")
 
 
 @step(input="scenario.json", writes=["task-*/", "report.json"])
-async def build_app(ws, requests: int = 10, max_failed: float = 0.1, trials: int = 2, at_once: int = 5) -> dict:
+async def build_app(ws, requests: int = 10, max_failed: float = 0.1, tries: int = 2, at_once: int = 5) -> dict:
     await draw_day_and_names(ws)
     await write_requests(ws, requests)
     await build_database(ws, max_failed)
@@ -33,7 +33,7 @@ async def build_app(ws, requests: int = 10, max_failed: float = 0.1, trials: int
         copy, name = ws.fork(), f"{number:02}-{request['name']}"
         try:
             async with slots:
-                made = await make_task(copy, name, request, trials)
+                made = await make_task(copy, name, request, tries)
         except Reject as rejection:
             return {"name": name, "kept": False, "why": str(rejection)}
         await ws.copy("task", made["name"], of=copy)
@@ -112,7 +112,7 @@ async def build_functions(ws):
 
 
 @step(writes="task/")
-async def make_task(ws, name: str, request: dict, trials: int) -> dict:
+async def make_task(ws, name: str, request: dict, tries: int) -> dict:
     await ws.write("request.md", "\n".join([request["text"], *answer_wanted(request.get("report"))]) + "\n")
     app, today = (await ws.json("requests.json"))["app"], (await ws.json("day-and-names.json"))["today"]
     await ws.write_json("about.json", {"name": name, "app": app, "today": today})
@@ -134,7 +134,7 @@ async def make_task(ws, name: str, request: dict, trials: int) -> dict:
     )
     folder, settings = await name_task(ws, name), await ws.read("task/task.toml")
     await ws.write("task/task.toml", settings.replace(f"business-apps/{name}", f"business-apps/{folder}"))
-    tried = await solve(ws.at("task"), solver, times=trials, allow_fewer=True)
+    tried = await solve(ws.at("task"), solver, times=tries, allow_fewer=True)
     return {
         "name": folder,
         "repaired": repair.attempts > 0,
