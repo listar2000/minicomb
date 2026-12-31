@@ -217,10 +217,10 @@ async def _call(service: Any, files: Workspace | Version | Path, *args: Any, **k
         raise TypeError(f"{name} can run only one agent in a call, and has to get it as an argument")
     agent = agents[0] if agents else None
     settings = agent_settings(agent.name) if agent else None
-    reusable = True
+    reusable, returned = True, False
 
     async def once(copy: Path) -> Any:
-        nonlocal reusable
+        nonlocal reusable, returned
         folder = await kept_version(copy).fetch()  # `run` may have changed the last one.
         group, who = f"services/{name}", agent.name if agent else "call"
         before = keys = left = None
@@ -239,7 +239,9 @@ async def _call(service: Any, files: Workspace | Version | Path, *args: Any, **k
             job = Job(folder, out, name, agent)
             is_over = True
             try:
-                result = _without_keys(name, await does.run(job, *args, **kwargs))
+                result = await does.run(job, *args, **kwargs)
+                returned = True
+                result = _without_keys(name, result)
                 is_over = not job.reusable
             except (TransientError, asyncio.CancelledError):
                 is_over = False
@@ -266,7 +268,7 @@ async def _call(service: Any, files: Workspace | Version | Path, *args: Any, **k
             outlives_machine()  # So nothing after this may ask it for anything.
             return await retrying(partial(once, copy))
         finally:
-            emit("service_ended")
+            emit("service_ended", returned=returned)
 
     arguments = {"files": sent, "arguments": dict(given)}
     return await saved_call(name, None, arguments, body, sees=(), reuse=lambda _: "always" if reusable else "never")

@@ -33,6 +33,7 @@ from minicomb import (
 )
 from minicomb.cli import main
 from minicomb.engine import plugins
+from minicomb.engine.context import at_end
 from minicomb.engine.preflight import check_settings
 from minicomb.engine.record import Record
 from minicomb.engine.secrets import Secrets
@@ -341,12 +342,15 @@ def test_a_service_does_not_go_on_with_what_may_hold_a_key_that_it_had_before(tm
         return ran.returncode, ran.stdout + ran.stderr
 
     assert minicomb("run", "lab.py:pipe", START="first")[0] == 9
-    for command, expected in ("show", 0), ("pause", 1):
-        code, told = minicomb(command)
+    [id] = last_run(tmp_path / "records").ids()
+    left = f"The service lab worked for {id} when the command that started it was killed."
+    for command, expected in (["show"], 0), (["show", id], 0), (["pause"], 1):
+        code, told = minicomb(*command)
         assert code == expected
-        assert "The service lab may still be working for" in told and "uses its results" in told
+        assert left in told and "goes on with that work if" in told
     code, told = minicomb("resume", START="second", **{changed: "another-0123456789"})
     assert code == 0 and "a key has changed, so it starts anew in solver-2" in told
+    assert left in told and "goes on with that work" not in told, "nobody waits for the first one any more"
 
     record = last_run(tmp_path / "records")
     [item] = map(record.folder, record.ids())
@@ -355,14 +359,17 @@ def test_a_service_does_not_go_on_with_what_may_hold_a_key_that_it_had_before(tm
     assert "0123456789" not in (item / "events.jsonl").read_text()
 
 
-async def test_a_result_that_was_returned_before_a_cancellation_is_not_asked_for_again(world, monkeypatch):
-    asked, cleaning, may_end = [], threading.Event(), threading.Event()
+@pytest.mark.parametrize("is_clean", [True, False])
+async def test_a_result_that_was_returned_before_a_cancellation_is_kept_if_it_is_clean(world, monkeypatch, is_clean):
+    asked, went_on, cleaning, may_end = [], [], threading.Event(), threading.Event()
     clean_files = Secrets.clean_files
 
     def slowly(self, folder):
         if "services" in folder.parts:
             cleaning.set()
             may_end.wait(10)
+            if not is_clean and len(asked) == 1:
+                raise PermissionError(folder)
         clean_files(self, folder)
 
     class Asks(Service[dict]):
@@ -370,24 +377,34 @@ async def test_a_result_that_was_returned_before_a_cancellation_is_not_asked_for
 
         async def run(self, job: Job) -> int:
             asked.append(1)
+            if not is_clean and len(asked) == 1:
+                at_end(cancel)  # So that it comes when cleaning has failed already.
             return len(asked)
+
+    async def cancel():
+        run.cancel()
 
     asks = Asks()
 
     @step
     async def pipeline(ws):
-        return await asks(ws)
+        value = await asks(ws)
+        went_on.append(value)
+        return value
 
     monkeypatch.setattr(Secrets, "clean_files", slowly)
     run = asyncio.create_task(world.run_one(pipeline))
     await asyncio.to_thread(cleaning.wait, 10)
-    run.cancel()
-    await asyncio.sleep(0)
+    if is_clean:
+        run.cancel()
+        await asyncio.sleep(0)
     may_end.set()
     with pytest.raises(asyncio.CancelledError):
         await run
-    assert Record(world.out).item("item").status == "paused"
-    assert ((await world.run_one(pipeline)).value, asked) == (1, [1])
+    assert not went_on
+    last = 1 if is_clean else 2
+    assert (await world.run_one(pipeline)).value == last
+    assert (went_on, len(asked)) == ([last], last)
 
 
 def told_with(key: str) -> object:

@@ -37,7 +37,7 @@ from minicomb.protocols import Message
 from minicomb.settings import Settings
 from minicomb.workspace import Version
 
-FORMAT = 13
+FORMAT = 14
 """The number of the record's format. Raise it with any change after which older records cannot be read, or are read
 wrongly."""
 

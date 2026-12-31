@@ -90,7 +90,7 @@ def about_plus(spent: Spent, without_price: Sequence[str], width: int) -> list[T
         return []
     models = listed({"first": without_price, "count": len(without_price)})
     why = f"no price is known for {models}" if models else "the cost of a part was not reported"
-    return [Text(line, "dim") for line in paragraphs(f"The + means that more was spent: {why}.", width)]
+    return [Text(line, "dim") for line in paragraphs(f"The + means that more may have been spent: {why}.", width)]
 
 
 def costs(column: Iterable[Spent]) -> list[str]:

@@ -243,6 +243,7 @@ async def kept_folder(group: str, name: str, again: Path | None = None) -> Async
         try:
             await in_thread(call.run.record.secrets.clean_files, folder)
         except OSError as error:
+            call.returned = ()  # What it returned may have files with a key.
             raise MinicombError(f"{folder} may still hold a key, because minicomb cannot clean it: {error}") from error
 
 

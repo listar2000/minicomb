@@ -161,9 +161,10 @@ def describe_run(record: Record, phase: Phase, state: RunState, stages: Stages |
         notes.append(Text("The process of this run died. The record keeps what was finished.", "red"))
     elif phase == "ended" and state.no_more:
         notes += [Text(line, "yellow") for line in paragraphs(no_more(state), width)]
+    left = _still_at_work(record, state.items)
     if phase != "live":
-        left = [*_still_at_work(record, state.items), *_left_behind(record, state.items)]
-        notes += [Text(line) for note in left for line in paragraphs(note, width)]
+        left += _left_behind(record, state.items)
+    notes += [Text(line) for note in left for line in paragraphs(note, width)]
     first = next((item.id for status in IN_ORDER for item in state.items.values() if item.status == status), "")
     lines = [Text(), *page, *([Text(), *notes] if notes else [])]
     return lines if stages or not first else [*lines, Text(), _more("One item", record, first)]
@@ -209,18 +210,22 @@ def _left_behind(record: Record, items: Mapping[str, ItemState]) -> list[str]:
 
 
 def _still_at_work(record: Record, items: Mapping[str, ItemState]) -> list[str]:
-    """The services that a command had started when it was killed."""
-    found: dict[tuple[str, bool], dict[str, None]] = {}
+    """The services that a command had started when it was killed, and for which no other one waits now."""
+    found: dict[tuple[str, str], dict[str, None]] = {}
     for id, item in items.items():
-        for folder, resumes in {} if item.ended else item.services.items():
-            found.setdefault((folder.split("/")[1], resumes), {})[id] = None
+        for folder, resumes in item.on_their_own().items():
+            then = ""
+            if item.status in ("paused", "waiting"):
+                then = "goes on with that work if the call and its settings are the same, or else may pay for it again"
+                then = then if resumes else "starts that work again"
+            found.setdefault((folder.split("/")[1], then), {})[id] = None
     notes = []
-    for (name, resumes), ids in found.items():
+    for (name, then), ids in found.items():
         resume = to_paste("resume", record.path, next(iter(ids)) if len(ids) == 1 else record.path.name)
         notes.append(
-            f"The service {name} may still be working for {listed({'first': [*ids], 'count': len(ids)}, 10)}, because "
-            "the command that started it was killed. That costs money until it has ended by itself. "
-            f"`{resume}` {'uses its results' if resumes else 'starts that work again'}."
+            f"The service {name} worked for {listed({'first': [*ids], 'count': len(ids)}, 10)} when the command that "
+            "started it was killed. It may still be working, and cost money until it has ended by itself."
+            + (f" `{resume}` {then}." if then else "")
         )
     return notes
 
@@ -234,7 +239,7 @@ def describe_pause(record: Record, paused: Pause) -> tuple[list[Text], list[str]
     at_rest = {id: item for id, item in paused.items.items() if item.status == "paused"}
     unsaved = {id: item.unsaved for id, item in paused.items.items() if item.unsaved}
     died = [id for id, item in at_rest.items() if id in paused.ran and item.died]
-    not_saved = {*unsaved, *died, *(id for id, item in at_rest.items() if item.kept.machines or item.services)}
+    not_saved = {*unsaved, *died, *(id for id, item in at_rest.items() if item.kept.machines)}
     saved = [id for id in at_rest if id in paused.ran and id not in not_saved]
     others = [id for id in at_rest if id not in saved]
 
@@ -287,7 +292,10 @@ def describe_item(record: Record, state: RunState, history: Parts, *, taken: boo
     for step, names in history.put_back.items():
         facts.append(("put back", f"{listed(names)}, because {clean(step)} changed what its `writes` does not cover"))
 
-    page = item_page(item, parts, time.time(), width_here(), versions=history.versions, facts=facts)
+    width = width_here()
+    page = item_page(item, parts, time.time(), width, versions=history.versions, facts=facts)
+    if left := _still_at_work(record, {id: item}):
+        page += [Text(), *(Text(line) for note in left for line in paragraphs(note, width))]
     numbers = [part.number for part in parts if part.number]
     failed = [part.number for part in parts if part.number and part.status in ("rejected", "failed")]
     more = [Text(), _more("One attempt", record, id, str((failed or numbers)[-1]))] if numbers else []
