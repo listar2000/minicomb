@@ -9,20 +9,17 @@ SCRIPTS = ["break.sh", "check.sh", "repair.sh"]
 
 @check(sees=SCRIPTS)
 async def breaks_and_can_be_repaired(ws):
-    """On a new machine, the check has to fail after `break.sh`, and to pass after `repair.sh`."""
+    """The check runs twice before the repair, so that it cannot be the one that repairs the machine."""
+    before = []
     async with open_sandbox() as machine:
-        for script, should_pass in [
-            ("break.sh", True),
-            ("check.sh", False),
-            ("repair.sh", True),
-            ("check.sh", True),
-        ]:
-            ran = await machine.exec("bash -s", stdin=await ws.read(script), timeout_s=600)
-            passed = ran.exit_code == 0
-            if passed != should_pass:
-                need = "end with 0" if should_pass else "fail as long as nothing is repaired"
-                yield f"{script} ended with {ran.exit_code}, but has to {need}. {(ran.stdout + ran.stderr)[-1500:]}"
+        for script, wanted in [("break.sh", 0), ("check.sh", 1), ("check.sh", 1), ("repair.sh", 0), ("check.sh", 0)]:
+            run = "cat > /tmp/script && bash /tmp/script < /dev/null"
+            ran = await machine.exec(run, stdin=await ws.read(script), timeout_s=600)
+            if ran.exit_code != wanted:
+                said = (ran.stdout + ran.stderr)[-1500:]
+                yield f"after {before}, {script} has to end with {wanted}, not with {ran.exit_code}. It printed: {said}"
                 return
+            before.append(script)
 
 
 @check(sees=["thread.md", *SCRIPTS])

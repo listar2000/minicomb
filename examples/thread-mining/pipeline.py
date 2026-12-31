@@ -45,17 +45,7 @@ prompt_from = prompts(HERE / "prompts")
 @step(writes=["thread.md", *SCRIPTS])
 async def mine_thread(ws, prompt: str) -> None:
     """The prompt is a thread: a question about a server, and its answers."""
-    answers = await triage.ask(prompt, QUESTIONS)
-    weakest = min(answers, key=lambda name: answers[name].yes)
-    likelihood = answers[weakest].yes
-    if likelihood <= UNLIKELY:
-        raise Reject(f"the decider says no to {weakest}")
-    if likelihood < LIKELY:
-        criteria = "\n".join(f"- {each.question} It is no if {each.no}." for each in QUESTIONS.values())
-        verdict = await second_reader.ask(prompt_from("second-look", criteria=criteria, thread=prompt), schema=VERDICT)
-        if not verdict["worth_it"]:
-            raise Reject(verdict["why"])
-
+    await select(ws, prompt)
     await ws.write("thread.md", prompt)
     await builder.work(
         ws,
@@ -63,3 +53,18 @@ async def mine_thread(ws, prompt: str) -> None:
         writes=SCRIPTS,
         until=[breaks_and_can_be_repaired, is_the_problem_of_the_thread],
     )
+
+
+@step(writes=())
+async def select(ws, thread: str) -> None:
+    """Reject a thread that is not worth a task. A decider reads each one, and an LLM those that it is not sure of."""
+    answers = await triage.ask(thread, QUESTIONS)
+    weakest = min(answers, key=lambda name: answers[name].yes)
+    likelihood = answers[weakest].yes
+    if likelihood <= UNLIKELY:
+        raise Reject(f"the decider says no to {weakest}")
+    if likelihood < LIKELY:
+        criteria = "\n".join(f"- {each.question} It is no if {each.no}." for each in QUESTIONS.values())
+        verdict = await second_reader.ask(prompt_from("second-look", criteria=criteria, thread=thread), schema=VERDICT)
+        if not verdict["worth_it"]:
+            raise Reject(verdict["why"])

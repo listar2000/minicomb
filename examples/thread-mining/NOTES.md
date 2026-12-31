@@ -24,7 +24,7 @@ The costs are without the machines at Sail. These are the problems:
 | [748561](https://serverfault.com/questions/748561) | A web server may read a page, but not enter the home folder that it is in |
 | [867830](https://serverfault.com/questions/867830) | A web server does not come up with the others, because it starts before names can be resolved |
 
-We read all their scripts. Each problem has the cause that its thread names, in a small setting that the builder made up. For 57596, the judge sent two versions back before it accepted the third.
+We read all their scripts. Each problem has the cause that its thread names, in a small setting that the builder made up. For 57596, the judge sent two versions back before it accepted the third. In this run, `check.sh` ran only once before the repair. Now it runs twice, and the scripts of all seven pass that too.
 
 The prompt for the builder has a warning about names, routes and firewalls. In an earlier run, a builder tried its own script, which changed how its machine resolves names, and so it lost the connection to its model.
 
@@ -53,4 +53,4 @@ python ../terminal-tasks/threads.py serverfault/ threads/
 python to_inputs.py threads/ > all.json
 ```
 
-The decider reads all of them for about ten cents. But more than 300 may be rebuilt, at about $0.12 each, so begin with a part of the file.
+The decider reads all of them for about ten cents. But more than 300 may be rebuilt, at about $0.14 each, so begin with a part of the file.
