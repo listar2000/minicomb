@@ -1,0 +1,1 @@
+**A harness of your own finds in `$MEMORY` what a failed reply left there.** Minicomb no longer puts the folder back, so that the agent remembers its work. The harness's program has to cope with a session that broke off at any point.

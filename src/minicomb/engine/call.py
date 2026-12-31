@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import shutil
+import sys
 import time
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
@@ -34,7 +35,7 @@ from minicomb.engine.line import (
 from minicomb.engine.plugins import Plugins
 from minicomb.engine.record import ItemWriter, KeptSession, RecordWriter
 from minicomb.engine.trees import CommitId, Committed
-from minicomb.errors import MinicombError, Reject, SettingsError
+from minicomb.errors import MinicombError, Reject, SettingsError, TransientError
 from minicomb.folders import new_folder, scratch
 from minicomb.patterns import Patterns
 from minicomb.protocols import Message
@@ -82,6 +83,8 @@ class Life:
     """The one that the pipeline got."""
     left: Workspace | Version | None = None
     """Where the pipeline's own step works, or what it left. It has also what the step does not write."""
+    replies_found: int = 0
+    """How many replies the last save had that the record does not have as those of a loop."""
     lost: bool = False
     settled: asyncio.Event = field(default_factory=asyncio.Event)
     """Whether the machine is lost, and nothing goes on any more that can do without it."""
@@ -153,6 +156,8 @@ class Call:
     has_calls: bool = False
     """Whether it made a call that keeps it from being saved as one. A command does not."""
     ended: bool = False
+    may_go_on: bool = False
+    """Whether it ended because it was stopped, or by an error that may pass. Then its agents can go on later."""
     names: Counter[str] = field(default_factory=Counter)
     uses: set[str] = field(default_factory=set)
     """The settings tables it depends on, such as `agent.writer`."""
@@ -231,8 +236,10 @@ class Call:
     async def _make(self, ws: Any, mine: Any, arguments: Any, body: Any, sees: Any, only: Any, reuse: Any) -> Any:
         start = None
         if self.around and self.around.saves_inner:
-            self.key = await self._key(mine, arguments, sees)
-            self.saved = self.item.claim(self.key, self.place, lambda saved: saved.uses == self._versions(saved.uses))
+            alike = await self._hash_of(mine, arguments, sees)
+            self.key, self.saved = self.item.claim(
+                alike, self.place, lambda saved: saved.uses == self._versions(saved.uses)
+            )
         if self.saved and self.saved.outcome == "cut off":
             self.replies = [*self.saved.replies]
             self.uses |= self.saved.uses.keys()
@@ -278,13 +285,25 @@ class Call:
             self.emit_commit(await land(mine, ws, only=only))
         return value
 
-    async def _key(self, mine: Workspace | None, arguments: Mapping[str, Any], sees: Sequence[Patterns]) -> str:
+    async def _hash_of(self, mine: Workspace | None, arguments: Mapping[str, Any], sees: Sequence[Patterns]) -> str:
         """A hash of all that the result depends on, except for the settings."""
         given = dict(arguments)
         contents = {id(version): await digest(version, None) for version in versions_in(given)}
         seen = {patterns: await digest(mine, patterns) for patterns in dict.fromkeys(sees)} if mine else {}
         encoded = encode(given, lambda version: contents[id(version)])
         return _hash([self.name, mine and mine.folder, encoded, [seen[patterns] for patterns in sees if mine]])
+
+    def name_session(self, agent: AgentSettings, about: Any) -> str:
+        """A name for a session with an agent. When the item starts again, it gets the same one if the same agent begins
+        in the same call with the same (`about`). Those that are alike there are numbered in the order of this call."""
+        call = self
+        while call.around and not call.key:  # In a check, it is the call that is checked, after so many replies.
+            call = call.around
+        attempt = None if call is self else len(call.replies)
+        of_agent = [agent.name, agent.harness, agent.model, agent.options, agent.sandbox, agent.privileged]
+        alike = _hash([self.item.kept.redone, call.key, attempt, of_agent, about])
+        call.names[alike] += 1
+        return _hash([alike, call.names[alike]])[:32]
 
     def _load(self, saved: SavedCall) -> Any:
         """The value that it returned, or the `Reject` that it raised. Raise `LookupError` when a class or a function in
@@ -448,6 +467,8 @@ class Call:
         except SystemExit as error:  # A command-line library may raise it, and it would end the whole run.
             errors.append(MinicombError(f"sys.exit({error.code!r}) was called").with_traceback(error.__traceback__))
         finally:
+            why = errors[0] if errors else sys.exception()
+            self.may_go_on = may_pass(why)
             try:
                 errors += await to_the_end(self._end())
             finally:
@@ -567,6 +588,13 @@ def _version(plugins: Plugins, table: str) -> str | None:
         return None
     limit = used.reply_timeout_s if isinstance(used, AgentSettings) and used.service else None
     return _hash([getattr(used, "harness", None), used.model, used.options, limit])
+
+
+def may_pass(error: BaseException | None) -> bool:
+    """Whether it was a stop, or an error after which the same can work later."""
+    if isinstance(error, ExceptionGroup):
+        error = unwrapped(error)
+    return isinstance(error, asyncio.CancelledError | TransientError)
 
 
 def unwrapped(group: ExceptionGroup[Exception]) -> Exception:

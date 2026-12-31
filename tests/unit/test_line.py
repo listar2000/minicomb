@@ -272,9 +272,9 @@ async def test_a_branch_that_has_ended_takes_no_change_and_loses_none(start, tmp
 async def test_what_a_reply_did_that_nobody_ended_is_dropped(start):
     ws = await start({"a": "1"})
     view = await line.open_view(ws, writes=("a",))
-    await view.update()
+    await view.begin(1, "")
     await view.exec("echo -n lost > a")
-    await view.update()
+    await view.begin(2, "")
     assert (await view.exec("cat a")).stdout == "1"
     assert not (await view.keep()).changed.count
     await view.close()

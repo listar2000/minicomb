@@ -16,6 +16,7 @@ from dataclasses import replace
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 from minicomb.engine import trees
 from minicomb.engine.history import Reading, ViewSpec
@@ -117,7 +118,8 @@ class _View:
         self._store = copies.home.store
         self._sandbox = sandbox
         self._spec = spec
-        self._at = at
+        self._at = self.at = at
+        self.memo = None
         self._has_begun = False
         """Whether a command ran since the last commit, so that there is a reply to end."""
         self._running = 0
@@ -189,12 +191,15 @@ class _View:
             await self._cut_off()
         return ran
 
-    async def commit(self, id: CommitId) -> Committed:
+    async def commit(self, id: CommitId, memo: Any = None) -> Committed:
         return await self._home.do(self._commit(id))
 
-    async def move(self, to: CommitId) -> None:
+    async def move(self, to: CommitId, memo: Any = None) -> None:
         async with self._lock:
             await self._show(to)
+
+    async def leave(self) -> None:
+        await self.close()
 
     async def close(self) -> None:
         if not self._is_closed:

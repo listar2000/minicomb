@@ -13,9 +13,10 @@ from __future__ import annotations
 import asyncio
 import posixpath
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterator, Mapping, Sequence
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import NamedTuple
 
 from minicomb.engine import trees
 from minicomb.engine.history import Bring, Change, Copy, Reading, Remove, View, ViewSpec, Write
@@ -434,14 +435,19 @@ async def open_view(
     reading: Mapping[str, Path | Version | Workspace] | None = None,
     env: Mapping[str, str] | None = None,
     privileged: bool = False,
+    name: str | None = None,
 ) -> OpenView:
-    """A view of `ws` as it is now, for an agent or a command. Close it."""
+    """A view of `ws` as it is now, for an agent or a command. Close it. With a `name`, it may be one that came with a
+    save, and that shows what its agent had last."""
     line = _line(ws)
     at = line.now()
     line.check_asked(await line.item.history.tree(at), ws.folder, sees)
     beside = {name: _reading(files, ws) for name, files in (reading or {}).items()}
-    spec = ViewSpec(sees, writes, evidence, ws.folder, sandbox, beside, dict(env or {}), privileged)
-    return OpenView(line, at, spec, await line.item.history.open(at, spec))
+    spec = ViewSpec(sees, writes, evidence, ws.folder, sandbox, beside, dict(env or {}), privileged, name)
+    opened = OpenView(line, spec, await line.item.history.open(at, spec))
+    if opened.is_found:  # What its agent did last is in no commit yet.
+        await opened.pause()
+    return opened
 
 
 def check_own(files: Workspace | Version, ws: Workspace) -> None:
@@ -456,19 +462,39 @@ _OF_ANOTHER = (
 )
 
 
+class SavedAnswer(NamedTuple):
+    """A reply of an agent, as its view keeps it (V3)."""
+
+    number: int
+    """How many there were before it in the session."""
+    asked: str
+    """A hash of what it answers."""
+    base: CommitId
+    """The files that it began with."""
+    end: CommitId | None = None
+    """None for the last one, which is at what the view shows."""
+    text: str | None = None
+    """None as long as the agent works on it."""
+    unfinished: str = ""
+    """Why it is not a whole reply."""
+
+
 class OpenView:
     """A view of a workspace, from one reply to the next. What a reply may write lands on the workspace."""
 
-    def __init__(self, line: _Line, at: CommitId, spec: ViewSpec, view: View) -> None:
+    def __init__(self, line: _Line, spec: ViewSpec, view: View) -> None:
         self._line = line
         self._spec = spec
         self._view = view
-        self._base = at
-        """The commit from which this reply started."""
-        self._at = at
-        """The commit that the view shows, before what the reply does."""
+        self._base = self._at = view.at
+        """The commit from which this reply started, and the one that the view shows, before what the reply does."""
         self._is_used = False
         """Whether something ran since the last commit."""
+        self.is_found = view.memo is not None
+        """Whether it came with a save."""
+        self._answers = [SavedAnswer(*answer) for answer in view.memo or ()]
+        if self._answers and self._answers[-1].text is not None:
+            self._answers[-1] = self._answers[-1]._replace(end=view.at)
 
     async def exec(
         self,
@@ -484,31 +510,58 @@ class OpenView:
         self._is_used = True
         return await self._view.exec(command, cwd=cwd, env=env, stdin=stdin, timeout_s=timeout_s, on_output=on_output)
 
-    async def update(self) -> None:
-        """Begin a reply: show the workspace as it is now. What a reply did that nobody ended is dropped."""
-        now = self._line.now()
+    async def begin(self, number: int, asked: str, *, any_half: bool = False) -> tuple[SavedAnswer, Committed] | None:
+        """Begin a reply: show the workspace as it is now. What a reply did that nobody ended is dropped.
+
+        But if the view came with a save and has a reply with this number, to the same (`asked`) and with the same
+        files, that one counts. If the agent had finished it, its changes land again, and this returns it with them.
+        Otherwise the agent finds what it had done, with `any_half` also when it was asked something else (V3)."""
         if self._is_used:
             await self.pause()
-        self._base = now
-        if self._at != now:
-            await self._view.move(now)
-            self._at = now
+        now = shown = self._line.now()
+        history, folder = self._line.item.history, self._spec.folder
+        for earlier in self._answers:
+            if earlier.number != number or (earlier.asked != asked and (earlier.end or not any_half)):
+                continue
+            if not await history.shows_same(earlier.base, now, self._spec):
+                continue
+            with suppress(WorkspaceBusy):  # Then the checks have written anew what it had changed.
+                if earlier.end:
+                    return earlier, await self._line.land(earlier.base, earlier.end, None, folder)
+                shown = (await history.land(now, earlier.base, self._at, new_id(), folder=folder)).commit
+        before = [answer for answer in self._answers if answer.number < number and answer.end]
+        self._answers = [*before, SavedAnswer(number, asked, now)]
+        await self._view.move(shown, self._answers)
+        self._base, self._at = now, shown
+        return None
 
     async def pause(self) -> Committed:
         """End what the reply runs, and make a commit of what it did, which does not land yet. The reply can go on."""
-        done = await self._view.commit(new_id())
-        self._at, self._is_used = done.commit, False
-        return done
+        return await self._commit()
 
-    async def keep(self) -> Committed:
-        """End the reply, and land what changed since `update`, also before a `pause`."""
-        done = await self.pause()
+    async def keep(self, text: str = "", unfinished: str = "") -> Committed:
+        """End the reply, and land what changed since `begin`, also before a `pause`. `text` and `unfinished` are what
+        the agent answered."""
+        if self._answers:
+            self._answers[-1] = self._answers[-1]._replace(text=text, unfinished=unfinished)
+        done = await self._commit(self._answers or None)
+        if self._answers:
+            self._answers[-1] = self._answers[-1]._replace(end=done.commit)
         landed = await self._line.land(self._base, done.commit, None, self._spec.folder)
         return replace(landed, put_back=done.put_back, left_out=done.left_out)
 
     async def close(self) -> None:
         """End what still runs. Closing twice is fine."""
         await self._view.close()
+
+    async def leave(self) -> None:
+        """The same, but with a name, a later start of the item finds the view again."""
+        await self._view.leave()
+
+    async def _commit(self, memo: Sequence[SavedAnswer] | None = None) -> Committed:
+        done = await self._view.commit(new_id(), memo)
+        self._at, self._is_used = done.commit, False
+        return done
 
 
 def _reading(files: Path | Version | Workspace, ws: Workspace) -> Path | Reading:

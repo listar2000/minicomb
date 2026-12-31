@@ -70,14 +70,14 @@ When a call has finished, the record has its result. If the run stops, the same 
 | What was going on | When the run goes on |
 | --- | --- |
 | A `work`, `verify`, `solve` or [service](services.md) that had finished, or a `ws.run` that had succeeded | It is reused. |
-| A loop, after some attempts | It goes on with the files of the last one, in a new session. |
-| An agent in the middle of an attempt | That attempt is made again. |
+| A loop, after some attempts | It goes on with the files of the last one. |
+| An agent in the middle of a reply | With Modal and Sail, it [goes on in its session](record.md#sessions-that-go-on) as the last save has it. With Docker, a new session makes that reply again. |
 | A service at work | It starts anew, or [goes on](services.md#when-it-is-interrupted) if it can. A `solve` runs only the trials that are missing. |
 | Your own code in a step | It runs again. |
 
 ### Saves
 
-At Modal and Sail, the files are on the item's machine, and the machine can get lost. Therefore its provider keeps a **save**, a copy that minicomb renews in the background, usually seconds after a new version. If the machine is lost, the item starts again on a new one by itself. If you start the run again, each item goes on from its save too. A finished call is made and paid for again if files that it needs are neither in the record nor in the last save: they were newer, saving failed, or the save is older than 30 days. If three starts in a row get no further, the item fails.
+At Modal and Sail, the files are on the item's machine, and the machine can get lost. Therefore its provider keeps a **save**, a copy that minicomb renews in the background, usually seconds after a new version. While an agent works, it also asks for one about every five minutes. If the machine is lost, the item starts again on a new one by itself. If you start the run again, each item goes on from its save too. A finished call is made and paid for again if files that it needs are neither in the record nor in the last save: they were newer, saving failed, or the save is older than 30 days. If three starts in a row get no further, the item fails.
 
 We once ended a machine on purpose while 20 agents worked on it. Eight had finished and were saved. The other twelve worked again a few seconds later, and $0.90 of the item's $3.50 was paid twice.
 

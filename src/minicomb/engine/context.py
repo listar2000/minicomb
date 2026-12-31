@@ -161,6 +161,22 @@ async def saved_command(ws: Workspace, command: Command) -> Ran:
     )
 
 
+def name_of_session(agent: AgentSettings, about: Any) -> str:
+    """What `Call.name_session` gives in the current call."""
+    return current_call().name_session(agent, about)
+
+
+def found_reply() -> None:
+    """Count a reply that a save had, so that the item is known to get further."""
+    current_call().life.replies_found += 1
+
+
+def may_go_on() -> bool:
+    """Whether the agents of the current call, which has ended, may go on in their sessions later, because what ended it
+    was a stop or an error that may pass."""
+    return current_call().may_go_on
+
+
 async def save_reply(mine: Workspace, attempts: int, text: str) -> None:
     """Save where the current loop goes on if it is cut off after this: with the files of `mine`, that many attempts
     used up, and the last message of its agent."""

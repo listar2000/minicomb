@@ -302,7 +302,7 @@ async def pipe(ws):
     def writer(reply):
         if errors:
             raise errors.pop()
-        if reply.number == 2:
+        if reply.number == 3:  # The first broke off, and the second is the first attempt.
             reply.write("page.md", "Rain.")
 
     world.agent("writer", writer)

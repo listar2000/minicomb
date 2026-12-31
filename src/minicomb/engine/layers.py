@@ -17,7 +17,7 @@ import shutil
 import tempfile
 import time
 from collections.abc import AsyncIterator, Callable, Collection, Iterator, Mapping, Sequence
-from contextlib import asynccontextmanager, contextmanager, suppress
+from contextlib import asynccontextmanager, contextmanager, nullcontext, suppress
 from contextvars import copy_context
 from dataclasses import replace
 from functools import partial
@@ -89,6 +89,8 @@ SAVE_PAUSE = 9
 """And not before this many times as long as the last save took, so that saves take at most a tenth of the time."""
 MOST_UNSAVED_S = 120
 """How long a save waits for that at most. When a machine is lost, this much work may have to be done again."""
+WORKING_SAVE_S = 300
+"""While an agent works, a save is asked for this long after the last time, although there is no new commit."""
 LOST_LIMIT_S = 5
 """How long to try to stop a machine that is lost."""
 
@@ -118,9 +120,12 @@ class Layers:
         self._machine: _Machine | None = None
         self._starting, self._giving = asyncio.Lock(), asyncio.Lock()
         self._saving: asyncio.Task[None] | None = None
-        self._is_saved = True
+        self._asked = self._covered = 0
+        """How many saves were asked for so far, and how many of these the last finished one covers."""
         self._next_save = 0.0
         """When another save may begin."""
+        self._asked_at = time.monotonic()
+        """When somebody last asked for one."""
         self._ending = asyncio.Event()
         self._commits: set[CommitId] = set()
         """Those that the machine has with all contents, each with the one before it. A save is only told these."""
@@ -149,8 +154,9 @@ class Layers:
         # The rest is for the helper, and for what the provider itself runs there.
         memory_mb = self._spec("default").memory_mb * 7 // 8
         asked = {"at": at, **shown, "reading": reading, "memory_mb": memory_mb, "privileged": spec.privileged}
+        asked["name"] = spec.name
         needed = [at, *(commit for commit, _ in reading.values())]
-        await self.ask_about(needed, "open_view", view=view.id, spec=asked)
+        view.is_open(**await self.ask_about(needed, "open_view", view=view.id, spec=asked))
         return view
 
     async def close(self) -> Collection[CommitId]:
@@ -159,7 +165,7 @@ class Layers:
             settling, lost = asyncio.create_task(self._settle()), asyncio.create_task(self.home.lost.wait())
             try:
                 await asyncio.wait({settling, lost}, timeout=LAST_SAVE_LIMIT_S, return_when=asyncio.FIRST_COMPLETED)
-                is_late = self._saving and not self._commits.issubset(self._safe) and not self.home.is_over
+                is_late = self._saving and self._covered < self._asked and not self.home.is_over
             finally:
                 settling.cancel()
                 lost.cancel()
@@ -199,7 +205,7 @@ class Layers:
     def note(self, id: CommitId) -> None:
         """A reply has made a commit on the machine."""
         self._commits.add(id)
-        self._save_soon()
+        self.save_soon()
 
     def _unknown(self, commits: Collection[CommitId]) -> tuple[dict[CommitId, str], dict[str, File]]:
         """What the machine does not have of these commits and of those that they came from, and the files whose
@@ -248,8 +254,7 @@ class Layers:
     async def _settle(self) -> None:
         """Wait for the last save."""
         self._ending.set()
-        if self._machine and not self._is_saved:
-            self._save_soon()
+        self._start_saving()
         if self._saving:
             await asyncio.wait({self._saving})
 
@@ -307,15 +312,36 @@ class Layers:
                 await self.home.repeat(machine.sandbox.stop)
                 self._on_machine(machine.sandbox.id, False)
 
-    def _save_soon(self) -> None:
+    def save_soon(self) -> None:
         """Save the machine in the background, once it is quiet. If a save is under way, another one follows it (F2)."""
-        self._is_saved = not self._provider.saves
-        if not self._is_saved and not self._saving:
+        self._asked_at = time.monotonic()
+        self._asked += self._provider.saves
+        self._start_saving()
+
+    def _start_saving(self) -> None:
+        if self._covered < self._asked and not self._saving and not self.home.is_over:
             self._saving = self._context.run(asyncio.create_task, self._save())
+
+    @asynccontextmanager
+    async def saving_now_and_then(self) -> AsyncIterator[None]:
+        """Save also what is in no commit yet, while something goes on that takes long."""
+
+        async def ask() -> None:
+            while not self.home.is_over:
+                if (wait_s := self._asked_at + WORKING_SAVE_S - time.monotonic()) > 0:
+                    await asyncio.sleep(wait_s)
+                else:
+                    self.save_soon()
+
+        asking = asyncio.create_task(ask())
+        try:
+            yield
+        finally:
+            asking.cancel()
 
     async def _save(self) -> None:
         try:
-            while not self._is_saved:
+            while self._covered < self._asked:
                 machine = await self.running()
                 latest = time.monotonic() + MOST_UNSAVED_S
                 while not self._ending.is_set():
@@ -325,19 +351,20 @@ class Layers:
                         break
                     with suppress(TimeoutError):
                         await asyncio.wait_for(self._ending.wait(), wait_s)
-                self._is_saved = True
+                asked = self._asked
                 safe = (await self.ask("name_safe", commits=[*self._commits]))["commits"]
                 try:
-                    saved, seconds = await self.home.repeat(machine.save)
+                    saved, seconds = await self.home.repeat(partial(machine.save, self.home.lost))
                 except SandboxEnded:
                     raise
-                except MinicombError as error:  # The save before is still there, and the next commit tries again.
-                    self._is_saved = False
+                except MinicombError as error:  # The save before is still there, and whoever asks next tries again.
                     self.home.on_unsaved(str(error))
-                    return
+                    if self._asked == asked:
+                        return
+                    continue
                 self._next_save = time.monotonic() + SAVE_PAUSE * seconds
                 self._on_saved(saved, self._settings, seconds)
-                older, self._saved, self._safe = self._saved, (saved, self._settings), safe
+                older, self._saved, self._safe, self._covered = self._saved, (saved, self._settings), safe, asked
                 if older:
                     with suppress(MinicombError, TimeoutError):  # It ends by itself after KEPT_S.
                         async with asyncio.timeout(STOP_LIMIT_S):
@@ -372,6 +399,11 @@ class _View:
         self._lock = asyncio.Lock()
         self._is_closed = False
 
+    def is_open(self, id: str, at: CommitId, over: int, memo: Any) -> None:
+        """Note what the machine says of the view, which may be one that came with a save."""
+        self.id, self.at, self.memo = id, at, memo
+        self._leave(over)
+
     async def exec(
         self,
         command: str,
@@ -391,7 +423,9 @@ class _View:
         machine = await self._layers.running()
         box = self._box
         try:
-            result, is_over = await machine.run(stdin, on_output, view=self.id, box=box, **given)
+            # Only a view with a name is of any use to the next machine.
+            async with self._layers.saving_now_and_then() if self._spec.name else nullcontext():
+                result, is_over = await machine.run(stdin, on_output, view=self.id, box=box, **given)
         except SandboxEnded as error:
             await self._home.lose(error)
         except TransientError:
@@ -415,34 +449,47 @@ class _View:
     def _leave(self, box: int) -> None:
         self._box = max(self._box, box + 1)
 
-    async def commit(self, id: CommitId) -> Committed:
-        return await self._home.do(to_the_end(self._commit(id)))
+    async def commit(self, id: CommitId, memo: Any = None) -> Committed:
+        return await self._home.do(to_the_end(self._commit(id, memo)))
 
-    async def _commit(self, id: CommitId) -> Committed:
+    async def _commit(self, id: CommitId, memo: Any) -> Committed:
         async with self._lock:
             box = self._box
             self._leave(box)
-            said = await self._layers.ask("commit", view=self.id, id=id, box=box, keys=self._home.secrets.forms)
+            keys = self._home.secrets.forms
+            said = await self._layers.ask("commit", view=self.id, id=id, box=box, keys=keys, memo=memo)
             done = Committed(**{name: _names(some) for name, some in said["done"].items()})
             if said["made"]:
                 await in_thread(self._home.store.add, id, said["made"])
                 self._layers.note(id)
+            elif memo is not None:  # The agent has said something, which only a save keeps.
+                self._layers.save_soon()
             return done
 
-    async def move(self, to: CommitId) -> None:
-        await self._home.do(to_the_end(self._move(to)))
+    async def move(self, to: CommitId, memo: Any = None) -> None:
+        await self._home.do(to_the_end(self._move(to, memo)))
 
-    async def _move(self, to: CommitId) -> None:
+    async def _move(self, to: CommitId, memo: Any) -> None:
         async with self._lock:
             trees.check_folder(await in_thread(self._home.store.tree, to), self._spec.folder)
             box = self._box
             self._leave(box)
-            await self._layers.ask_about([to], "move", view=self.id, to=to, box=box)
+            await self._layers.ask_about([to], "move", view=self.id, to=to, box=box, memo=memo)
 
     async def close(self) -> None:
         if not self._is_closed and not self._home.is_over:
             self._is_closed = True
             await self._home.do(self._layers.ask("close", view=self.id))
+            if self._spec.name:  # Otherwise the next machine would find it again.
+                self._layers.save_soon()
+
+    async def leave(self) -> None:
+        if not self._spec.name:
+            await self.close()
+        elif not self._is_closed and not self._home.is_over:
+            self._is_closed = True
+            await self._home.do(self._stop(self._box))
+            self._layers.save_soon()
 
 
 def _names(some: Any) -> Any:
@@ -500,12 +547,15 @@ class _Machine:
         async with self._copying():
             await self.sandbox.download(f"{PLACE}/work/{name}", target)
 
-    async def save(self) -> tuple[str, float]:
+    async def save(self, lost: asyncio.Event) -> tuple[str, float]:
         """Save the history, and say how many seconds that took. No folder is on its way meanwhile, because at Sail a
-        save cuts it off."""
+        save cuts it off. After a loss, none begins: a machine with a full disk still answers, but its save must not
+        replace the last good one (F2)."""
         self._no_save.clear()
         try:
             await self._no_copy.wait()
+            if lost.is_set():
+                raise SandboxEnded("it was lost before this save began")
             started = time.monotonic()
             async with asyncio.timeout(SAVE_LIMIT_S):
                 return await self.sandbox.save(PLACE, KEPT_S), time.monotonic() - started

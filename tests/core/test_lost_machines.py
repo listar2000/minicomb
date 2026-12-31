@@ -54,18 +54,19 @@ async def test_a_loop_that_loses_its_machine_goes_on_from_the_last_reply_it_fini
         return (await Agent("writer").work(ws, "Write draft.md.", until=[three_lines], attempts=3)).attempts
 
     def writer(reply):
-        if (reply.session, reply.number) == (1, 2):
+        count = len(world.replies("writer"))
+        if count == 2:
             world.lose_machines()
-        reply.write("draft.md", (reply.read("draft.md") if reply.exists("draft.md") else "") + f"line-{reply.session} ")
+        reply.write("draft.md", (reply.read("draft.md") if reply.exists("draft.md") else "") + f"line-{count} ")
 
     world.agent("writer", writer)
     item = await world.run_one(pipeline)
 
-    assert item.files == {"draft.md": "line-1 line-2 line-2 "}, item.reason
+    assert item.files == {"draft.md": "line-1 line-3 line-4 "}, item.reason
     assert item.value == 3
     replies = world.replies("writer")
-    assert [(reply.session, reply.number) for reply in replies] == [(1, 1), (1, 2), (2, 1), (2, 2)]
-    assert "Write draft.md." in replies[2].message, "the new session knows nothing yet"
+    assert len(replies) == 4
+    assert "Write draft.md." in replies[2].message, "a new session would know nothing yet"
     assert "draft.md has 1 lines and needs 3" in replies[2].message
 
 

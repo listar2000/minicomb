@@ -148,6 +148,7 @@ class _Item:
                     raise
             await self._end(end)
         finally:
+            self._found[-1] += life.replies_found
             await self._close(life, history)
 
     def _history(self, life: Life) -> History:
