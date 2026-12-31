@@ -2,8 +2,9 @@
 
 import importlib
 import json
+import os
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -13,7 +14,20 @@ from types import ModuleType
 
 import pytest
 
+from minicomb import verify
+
 EXAMPLES = Path(__file__).parents[2] / "examples"
+
+
+@pytest.fixture(scope="session", autouse=True)
+def docker_that_answers(tmp_path_factory) -> Iterator[None]:
+    """A run asks Docker for its number of CPUs before it starts, and no unit test should need Docker for that."""
+    command = tmp_path_factory.mktemp("bin") / "docker"
+    command.write_text("#!/bin/sh\necho 64\n")
+    command.chmod(0o755)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("PATH", str(command.parent), prepend=os.pathsep)
+        yield
 
 
 @pytest.fixture
@@ -32,6 +46,22 @@ def load_example(monkeypatch) -> Iterator[Callable[[str], ModuleType]]:
     for name, module in list(sys.modules.items()):
         if (file := getattr(module, "__file__", None)) and Path(file).is_relative_to(EXAMPLES):
             del sys.modules[name]
+
+
+@pytest.fixture
+def problems(world) -> Callable[..., Awaitable[str]]:
+    """`await problems(files, *checks)` is what `verify` finds in a workspace with these files, one a line."""
+
+    async def problems(files, *checks) -> str:
+        found = []
+
+        async def use(ws):
+            found.extend((await verify(ws, checks)).problems)
+
+        await world.in_step(use, files)
+        return "\n".join(found)
+
+    return problems
 
 
 @pytest.fixture

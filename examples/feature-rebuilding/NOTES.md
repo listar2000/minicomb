@@ -1,6 +1,6 @@
 # Notes on Feature rebuilding
 
-For a reader who wants more than [the overview](README.md): each step, a comparison with the paper, the results of our runs, and what an input needs.
+For a reader who wants more than [the overview](README.md): each step, where we differ from the paper, the results of our runs, and what an input needs.
 
 ## The steps
 
@@ -13,49 +13,39 @@ Within a stage, an agent may repair its work until the checks pass. After stage 
 
 [`pipeline.py`](pipeline.py) has the stages in this order, [`checks.py`](checks.py) what code decides, and [`prompts/`](prompts) what each agent is told.
 
-## What comes from the paper, and what is ours
+## Where we differ from the paper
 
-| In the paper | Here | Why it differs |
+These are the main differences from section 3 of the [paper](https://arxiv.org/abs/2609.22068).
+
+| In the paper | Here | Why |
 | --- | --- | --- |
-| §3.1: an agent finds a feature with public entry points, removes the core, and adjusts the rest to a coherent starting point | The same, but our features are larger: about 200 to 600 lines. The middle half of the paper's tasks has 66 to 305 (§3.5) | The prompt asks for 70 to 300 lines, but also for the most demanding feature |
-| §3.1: the statement gives inputs, behaviour and interfaces, not helpers or algorithms | The same | |
-| | The image has to build, the project's other tests have to pass, and each requirement has to be a sentence of the statement | Ours, so that code notices a broken start or an invented requirement |
-| §3.2: tests from running the reference, each with the requirement it covers | The same. Where the original contradicts the statement, the tester corrects it or lists the case as open | The correction and the list are ours |
-| §3.2: a second agent reviews every assertion. One that needs a private symbol and has no substitute rejects the task | The same. The reviewer also makes tests stricter, and may add an example to the statement | Ours: most of its changes made a test stricter |
-| §3.3: a uniform base image, in which an agent installs the dependencies | One [`base/Dockerfile`](base/Dockerfile) for all tasks. The first agent writes `setup.sh` | Every check runs in the finished image, so it is needed from the start |
-| §3.3: compiled output, caches, leftovers and the feature's own tests are removed | The same. The image is built from `start/` only, and code searches it | The search is ours. It skips generated files and does not look into archives |
-| §3.3: two runs of the start fail, four of the reference pass, all in fresh containers | The same | |
-| §3.4: adversarial rollouts look for leaks, and a review confirms them | One trial | The paper gives no number |
-| §3.4: a coding agent tries four times. A reviewer looks for false passes, false failures, and tests that do not match the statement | The same, but only ordinary use of the feature counts | Ours. Otherwise the judge always finds a fault |
-| §3.4: a frontier model tries several times (eight in Figure 1), and only tasks with a pass and a fail stay | Eight trials of a small, cheap model | To save money. For tasks to train a stronger model, set one in `[agent.solver]` |
-| | The judge looks at tests that two or more of the eight failed | Ours: a mixed result can come from an unclear statement |
+| The middle half of the tasks removes 66 to 305 lines (§3.5) | About 200 to 600 lines | The prompt asks for 70 to 300, but also for the most demanding feature |
+| | Code checks that the image builds, that the other tests pass, and that each requirement is a sentence of the statement | It notices a broken start or an invented requirement |
+| A second agent reviews every assertion (§3.2) | It also makes tests stricter, and may add an example to the statement | Most of its changes made a test stricter |
+| An agent installs the dependencies later (§3.3) | The first agent writes `setup.sh` | Every check runs in the finished image |
+| A reviewer looks for false passes and false failures (§3.4) | The same, but only ordinary use of the feature counts | Otherwise the judge always finds a fault |
+| A frontier model tries eight times (§3.4) | A small, cheap model | To save money. To train a stronger model, set one in `[agent.solver]` |
+| | The judge looks at tests that two or more of the eight failed | A mixed result can come from an unclear statement |
 
-Harbor's checks of a task's format are ours too. In a trial, a test without a result has failed, and one that `coverage.json` does not list throws the task away, unless the tests crashed. The solver and the tests have no network, so nobody can fetch the published project. The tests run where the solver worked, so a cheating solver could disturb them. Nothing checks for that.
+In a trial, a test without a result has failed, and one that `coverage.json` does not list throws the task away, unless the tests crashed. The solver and the tests have no network, so nobody can fetch the published project. The tests run where the solver worked, so a cheating solver could disturb them. Nothing checks for that.
 
 Some rules in [`prompts/tests.md`](prompts/tests.md) and [`prompts/review.md`](prompts/review.md) come from the prompts of [Hugging Face's re-creation of CodeMidas](https://github.com/huggingface/Repo2RLEnv/tree/main/src/repo2rlenv/pipelines/recipes/codemidas) (Apache 2.0).
 
 ## What our runs made
 
-All runs were on 2026-12-29, with DeepSeek V4.1 Flash as the solver and the attacker. The last two had the pipeline as it is here.
+On 2026-12-29 and 2026-12-30, with DeepSeek V4.1 Flash as the solver and the attacker. The first two rows are the default models, and their costs have our estimate for the trials and the sandboxes. The others had Claude Opus 5.6 as the author and GPT-6.2 Sol as the judge, and their costs are without the trials.
 
-**With the default models,** GPT-6.2 Sol as the author and Gemini 4 Neon as the judge, we ran only `regexp-tree`. It took 40 minutes and about $4.40, of which $2.65 for the judge. The sum has our estimate of $0.59 for the trials and the sandboxes. The task, rewriting modern regular expressions for old engines, went through the audit, and 2 of the 8 last trials passed. Then the look at failures threw it away, and we agree: the statement says that `dotAll` "replaces wildcard dots", and does not say that this needs the flag `s`. Six of the eight solvers read it literally.
+| Item | Feature | How it ended | Time | Cost |
+| --- | --- | --- | --- | --- |
+| `regexp-tree` | Modern regular expressions for old engines | Thrown away at the last look: the statement does not say that `dotAll` needs the flag `s`, and six of eight solvers read it literally | 40 min | $4.40 |
+| `regexp-tree` | The flag `x`, for spaces and comments in a pattern | **A task.** 2 of the 8 last trials passed | 42 min | $5.00 |
+| `csvq` | A `REPLACE` statement | Thrown away by the audit: no test notices that a completion is missing | 49 min | $4.98 |
+| `octodns` | `PTR` records for reverse zones | Thrown away by the audit: all four trials passed and are wrong in a rare case | 39 min | $4.63 |
+| `regexp-tree` | Named capturing groups | Thrown away by the audit: five tests want one spelling where others mean the same | 53 min | $6.65 |
 
-**With Claude Opus 5.6 as the author and GPT-6.2 Sol as the judge,** we ran three items for about $18.10, with an estimate of $1.87 for the trials and the sandboxes. All three went as far as the audit, and it threw them away:
+**Only one of these five tasks was kept.** The paper also drops such tasks, but fewer: its audit kept 8,173 of 11,930, and the last gate 5,545 of these (Figure 1). Whether our judge is too strict or our tests are worse is open. If you need more tasks, start with more inputs, or let the reviewer see what the judge found.
 
-| Item | Feature | Trials passed | What the judge found | Time | Cost |
-| --- | --- | --- | --- | --- | --- |
-| `csvq` | A `REPLACE` statement | 3 of 4 | The three that passed offer no completion after `JOIN ... USING (id)`, and no test notices. A test also wants the key columns in a form that the statement does not name | 49 min | $4.98 |
-| `octodns` | `PTR` records for reverse zones, made from the other records | 4 of 4 | All four are wrong in a rare case, such as a wildcard and a name that share an address but not their time to live, and no test notices | 39 min | $4.63 |
-| `regexp-tree` | Named capturing groups | 3 of 4 | Five tests want one spelling of a regular expression where others mean the same | 53 min | $6.65 |
-
-The costs in the table are without the trials. So the pipeline runs from end to end, but **none of these four tasks was kept.** The judge is asked for any fault in ordinary use, and with a description of a page it finds one. The paper also drops such tasks, but fewer: its audit kept 8,173 of 11,930, and the last gate 5,545 of these (Figure 1). Whether our judge is too strict or our tests are worse is open. If you need more tasks, start with more inputs, or let the reviewer see what the judge found.
-
-**Before that,** we ran the same three items twice with an earlier version, for about $33.75. It had a more lenient audit and no look at failures. It kept two of the five that ran to the end, `REPLACE` for `csvq` and named groups for `regexp-tree`, and **neither should be used as it is.** In 13 of the 15 trials that failed, the only thing wrong is a point that the statement does not settle:
-
-- `csvq` asks for a help text "written like" that of `INSERT`, which says `column_name`. The test wants `key_column_name`. No trial failed on the query itself.
-- `regexp-tree` says that a name is a JavaScript identifier, and then that an escape "may stand for any character". The test wants a group named `;`, which JavaScript refuses.
-
-That is why the present version looks at the failures. In all runs, no attacker found a leak.
+An earlier version did not look at failures. It kept two tasks that were hard only because the statement left a point open. No attacker found a leak in any run.
 
 ## The inputs
 

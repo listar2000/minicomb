@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 
-from minicomb.errors import FileProblem
+from minicomb.errors import FileProblem, SandboxEnded
 from minicomb.plugins.sandboxes.docker import DockerProvider
 from minicomb.protocols import SandboxSpec
 
@@ -44,46 +44,55 @@ def images() -> set[str]:
     return ours("images", "--format", "{{.Repository}}")
 
 
-@pytest.mark.parametrize("how", ["timeout", "cancel"])
-@pytest.mark.parametrize(
-    "start",
-    [
-        "{} &",
-        "(setsid {} &)",
-        "(env -i setsid nohup {} > /dev/null 2>&1 < /dev/null &)",
-        "su nobody -s /bin/bash -c '(setsid {} &)'",
-        "cp /bin/bash $'/tmp/a\\nb'; ($'/tmp/a\\nb' /tmp/work.sh &) # {}",
-    ],
-)
-async def test_whatever_a_command_started_is_killed_with_it(sandbox, start, how):
-    await sandbox.exec("echo 'sleep 4; echo late >> /tmp/late' > /tmp/work.sh; chmod 777 /tmp")
-    command = start.format("bash /tmp/work.sh") + "\necho started; sleep 60"
-    if how == "timeout":
-        assert (await sandbox.exec(command, timeout_s=1.5)).exit_code == 124
-    else:
-        started = asyncio.Event()
-        running = asyncio.create_task(sandbox.exec(command, on_output=lambda _: started.set()))
-        await asyncio.wait_for(started.wait(), 20)
-        running.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await running
-    assert (await sandbox.exec("sleep 5; ls /tmp/late")).exit_code != 0
+async def test_a_command_that_is_cancelled_at_any_moment_leaves_nothing(sandbox):
+    # It may be on its way to Docker, or have ended just now.
+    for number in range(40):
+        command = f"(setsid bash -c 'while sleep 0.05; do echo {number} >> /tmp/late; done' > /dev/null 2>&1 &)"
+        running = asyncio.create_task(sandbox.exec(f"{command}; sleep 0.1"))
+        await asyncio.sleep(number * 0.01)
+        if running.cancel():
+            with pytest.raises(asyncio.CancelledError):
+                await running
+        else:
+            await sandbox.restart()
+        shown = "touch /tmp/late; wc -l < /tmp/late; sleep 0.2; wc -l < /tmp/late; tail -1 /tmp/late"
+        first, second, *last = (await sandbox.exec(shown)).stdout.split()
+        assert first == second, f"the command {last} goes on"
 
 
-async def test_a_process_is_killed_whose_parent_dies_while_it_is_looked_for(sandbox):
-    # The IDs are read in the order of text: the process, which is 1xx, then those that stay, then its parent, 9x or so.
-    # The parent has much memory to give back, so it takes a while to die.
-    await sandbox.exec("while sleep 300 & [ $! -lt 80 ]; do :; done &> /dev/null")
-    parent = """
-import subprocess
-held = b"x" * 200_000_000
-while subprocess.Popen(["true"]).pid < 99: pass
-print("ready", flush=True)
-subprocess.run(["sleep", "77"])
-"""
-    result = await sandbox.exec(f"python3 -c '{parent}'", timeout_s=3)
-    assert (result.exit_code, result.stdout) == (124, "ready\n")
-    assert "sleep\x0077" not in (await sandbox.exec("cat /proc/[0-9]*/cmdline")).stdout
+async def test_a_restart_ends_everything_and_keeps_the_files(sandbox):
+    other = await DockerProvider().create(SandboxSpec(image=IMAGE, network=False, lifetime_s=300))
+    late = "bash -c 'while sleep 0.05; do echo >> /tmp/late; done' > /dev/null 2>&1 < /dev/null &"
+    late_twice = "wc -l < /tmp/late; sleep 0.5; wc -l < /tmp/late"
+    try:
+        for box in (sandbox, other):
+            await box.exec(f"echo wren > /tmp/bird; touch /tmp/late; {late} (setsid nohup {late}); (env -i {late})")
+        for box, untouched in ((sandbox, other), (other, None), (sandbox, None)):
+            await box.restart()
+            before, after = (await box.exec(late_twice)).stdout.split()
+            assert before == after, "nothing writes any more"
+            assert (await box.exec("cat /tmp/bird")).stdout == "wren\n"
+            if untouched:
+                before, after = (await untouched.exec(late_twice)).stdout.split()
+                assert before != after, "another container goes on"
+    finally:
+        await other.stop()
+
+
+async def test_restarts_give_a_container_no_longer_life():
+    sandbox = await DockerProvider().create(SandboxSpec(image=IMAGE, lifetime_s=8))
+    try:
+        for _ in range(3):
+            await asyncio.sleep(1.5)
+            await sandbox.restart()
+        await asyncio.gather(sandbox.restart(), sandbox.exec("sleep 60", timeout_s=0.3))
+        assert sandbox.id in containers()
+        await asyncio.sleep(6)
+        assert sandbox.id not in containers()
+        with pytest.raises(SandboxEnded):
+            await sandbox.restart()
+    finally:
+        await sandbox.stop()
 
 
 async def test_links_that_lead_out_of_the_folder_are_copied_as_links(sandbox, tmp_path):
@@ -102,11 +111,21 @@ async def test_links_that_lead_out_of_the_folder_are_copied_as_links(sandbox, tm
     assert [path.name for path in outside.iterdir()] == ["kept.txt"]
 
 
-async def test_a_dockerfile_that_does_not_build_is_a_problem_that_shows_the_end_of_its_log(tmp_path):
-    (tmp_path / "Dockerfile").write_text(f"FROM {IMAGE}\nRUN seq 2000 && echo no such bird: dodo, timeout && exit 3\n")
-    with pytest.raises(FileProblem, match="no such bird: dodo") as caught:
+@pytest.mark.parametrize(
+    ("dockerfile", "reason"),
+    [
+        (f"FROM {IMAGE}\nRUN seq 2000 && echo no such bird: dodo, timeout && exit 3\n", "no such bird: dodo"),
+        ("FROM minicomb/dodo\n", "minicomb/dodo"),
+    ],
+)
+async def test_a_dockerfile_that_does_not_build_is_a_problem_that_shows_the_end_of_its_log(
+    dockerfile, reason, tmp_path
+):
+    (tmp_path / "Dockerfile").write_text(dockerfile)
+    with pytest.raises(FileProblem, match=reason) as caught:
         await DockerProvider().create(SandboxSpec(build=tmp_path))
     assert len(caught.value.reason) < 5000
+    assert "load build definition" not in caught.value.reason, "what Docker did before says nothing"
 
 
 async def test_the_images_that_were_built_for_a_sandbox_are_removed_with_it(tmp_path):

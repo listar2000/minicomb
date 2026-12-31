@@ -3,20 +3,14 @@
 Everything here works on the files that Harbor leaves of a trial, and only `file_trial` touches the disk.
 """
 
-import io
 import json
 import re
+import shutil
 import tarfile
 from datetime import datetime
+from pathlib import Path
 
-from minicomb import Workspace
-
-KEPT = {
-    "result.json": "result.json",
-    "exception.txt": "exception.txt",
-    "verifier/test-stdout.txt": "verifier/test-stdout.txt",
-    "verifier/test-stderr.txt": "verifier/test-stderr.txt",
-}
+KEPT = ("result.json", "exception.txt", "verifier/test-stdout.txt", "verifier/test-stderr.txt")
 APP = "artifacts/app"
 """Where Harbor puts the export `artifacts = ["/app"]` of a task."""
 
@@ -35,52 +29,42 @@ MODEL_STOPPED = "the solver's model "
 """How minicomb's error begins when it finds such a failure that Harbor did not notice."""
 
 
-def file_trial(
-    source: Workspace, target: Workspace, trial: str, model: str, task_sha256: str, error: str | None = None
-) -> dict:
-    """Keep what the steward needs of one trial, and return the row that `probe.json` has for it. `error` is what
-    minicomb says of a trial without a reward."""
-    for name, kept in KEPT.items():
-        if source.exists(name):
-            target.write(kept, source.read_bytes(name))
-    found = next(iter(source.files("agent/trajectory.json") or source.files("**/trajectory.json")), None)
+def file_trial(source: Path, target: Path, model: str, task_sha256: str, error: str | None = None) -> dict:
+    """Keep in `target`, whose name is the trial's, what the steward needs of it, and return its row in `probe.json`.
+    `error` is what minicomb says of a trial without a reward."""
+    (target / "verifier").mkdir(parents=True)
+    for name in KEPT:
+        if (source / name).is_file():
+            shutil.copyfile(source / name, target / name)
     trajectory = None
-    if found:
-        target.write("trajectory.json", source.read_bytes(found))
-        trajectory = _json(source.read_bytes(found))
-    submitted = source.exists(f"{APP}/")
+    if found := [*source.glob("agent/trajectory.json"), *sorted(source.glob("**/trajectory.json"))]:
+        shutil.copyfile(found[0], target / "trajectory.json")
+        trajectory = _json(found[0])
+    submitted = (source / APP).is_dir()
     if submitted:
-        packed = io.BytesIO()
-        with tarfile.open(fileobj=packed, mode="w:gz", compresslevel=1) as archive:
-            archive.add(source.path / APP, arcname="app")
-        target.write("submission.tar.gz", packed.getvalue())
-    result = _json(source.read_bytes("result.json")) if source.exists("result.json") else None
-    printed = (
-        source.read_bytes("verifier/test-stdout.txt").decode(errors="replace")
-        if source.exists("verifier/test-stdout.txt")
-        else ""
-    )
+        with tarfile.open(target / "submission.tar.gz", "w:gz", compresslevel=1) as archive:
+            archive.add(source / APP, arcname="app")
+    printed = source / "verifier/test-stdout.txt"
     found_facts = facts(
         trajectory,
-        result,
-        printed,
-        trial=trial,
+        _json(source / "result.json"),
+        printed.read_text(errors="replace") if printed.is_file() else "",
+        trial=target.name,
         task_sha256=task_sha256,
         model=model,
         submission=submitted,
         error=error,
     )
-    target.write("trial.md", render(trajectory))
-    target.write_json("trial.json", found_facts)
+    (target / "trial.md").write_text(render(trajectory))
+    (target / "trial.json").write_text(json.dumps(found_facts, indent=2, ensure_ascii=False) + "\n")
     kept = ("trial", "valid", "invalid_reason", "reward", "exception", "provider_failure", "submission")
-    row = {name: found_facts[name] for name in kept}
-    return row | {"failed_tests": found_facts["verifier"]["failed_tests"]}
+    return {name: found_facts[name] for name in kept} | {"failed_tests": found_facts["verifier"]["failed_tests"]}
 
 
-def _json(data: bytes) -> object:
+def _json(file: Path) -> object:
     try:
-        return json.loads(data)
-    except ValueError:
+        return json.loads(file.read_bytes())
+    except (OSError, ValueError):
         return None
 
 

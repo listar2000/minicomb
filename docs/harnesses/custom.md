@@ -1,6 +1,6 @@
 # Write your own harness
 
-For anyone who wants agents to work with another program. A harness only describes that program: how to install it, how to run it for one turn, and how to read what it prints. Minicomb does everything else. The docstrings of `Harness` and `TurnEvent` in [`protocols.py`](../../src/minicomb/protocols.py) are the specification.
+For anyone who wants agents to work with another program. A harness only describes that program: how to install it, how to run it for one reply, and how to read what it prints. Minicomb does everything else. The docstrings of `Harness` and `ReplyEvent` in [`protocols.py`](../../src/minicomb/protocols.py) are the specification.
 
 This file is a whole harness. It runs [mini-swe-agent](https://mini-swe-agent.com):
 
@@ -8,7 +8,7 @@ This file is a whole harness. It runs [mini-swe-agent](https://mini-swe-agent.co
 # my_plugins.py
 import json
 
-from minicomb.protocols import TurnEvent, Usage
+from minicomb.protocols import ReplyEvent, Usage
 
 
 class MiniSweAgent:
@@ -16,7 +16,7 @@ class MiniSweAgent:
 
     run = """
         export OPENAI_BASE_URL=$MODEL_URL OPENAI_API_KEY=$MODEL_KEY MSWEA_CONFIGURED=1 MSWEA_COST_TRACKING=ignore_errors
-        { cat; echo; } >> "$MEMORY/messages"  # It cannot go on with a chat, so it gets all messages again.
+        { cat; echo; } >> "$MEMORY/messages"  # It cannot go on with a session, so it gets all messages again.
         echo "{model: {context_window: 200000, model_kwargs: {extra_body: $MODEL_OPTIONS}}}" > "$MEMORY/options.yaml"
         mini --yolo --exit-immediately --cost-limit 0 --model "openai/$MODEL" --config mini.yaml \
             --config "$MEMORY/options.yaml" --task "$(cat "$MEMORY/messages")" --output "$MEMORY/run.json" >&2
@@ -36,13 +36,13 @@ class MiniSweAgent:
                     usage = Usage(
                         spent["prompt_tokens"], spent["completion_tokens"], spent.get("cost"), cache_read_tokens=cached
                     )
-                    yield TurnEvent("usage", usage=usage)
+                    yield ReplyEvent("usage", usage=usage)
                     said = message["content"] or ""
-                    yield TurnEvent("text", said)
+                    yield ReplyEvent("text", said)
             if end["extra"]["exit_status"] == "Submitted":
-                yield TurnEvent("reply", said)
+                yield ReplyEvent("done", said)
             else:
-                yield TurnEvent("failed", end["content"])
+                yield ReplyEvent("failed", end["content"])
 ```
 
 ```toml
@@ -53,13 +53,14 @@ model = "vercel:your/model"
 
 [Plug-ins](../plugins.md#use-your-own) says where minicomb looks for the file. The image of the sandbox needs what your scripts use besides `bash` and `curl`, which is Python here.
 
-It leaves out what a harness needs in the long run. It assumes that the model can take 200,000 tokens. A failure never counts as one that may pass, so an overloaded service fails the item. The chat remembers only the messages, not what the agent did after them. And mini-swe-agent does not save what it did when it is interrupted.
+It leaves out what a harness needs in the long run. It assumes that the model can take 200,000 tokens. A failure never counts as one that may pass, so an overloaded service fails the item. The session remembers only the messages, not what the agent did after them. And mini-swe-agent does not save what it did when it is interrupted.
 
 ## What minicomb does for you
 
-- **The program.** It runs `install` once for each image and keeps the result, starts `run` for each turn, and stops it when the turn takes too long.
-- **The chat.** It puts `$MEMORY` back when a turn fails, so that the chat forgets that turn.
-- **The files.** It puts the workspace in `/workspace` before each turn, and copies it back afterwards. It runs the checks, and sends the problems as the next message. A very long list of them is in the folder `/problems`, and what the pipeline passes as `reading` is in `/reading`, so let the agent read files outside its working folder.
+- **The program.** It runs `install` once for each image and keeps the result, starts `run` for each reply, and stops it when the reply takes too long. When a reply ends, no process of it stays.
+- **The session.** It puts `$MEMORY` back when a reply fails, so that the session forgets that reply.
+- **The files.** What the agent `sees` is in `/workspace`, and minicomb keeps what it `writes` after each reply. It runs the checks, and sends the problems as the next message. What the pipeline passes as `reading` is in `/reading`, and so is a very long list of problems, so let the agent read files outside its working folder.
+- **Other agents.** Several may work in one sandbox at once, but none finds anything of another. So your scripts may use any port or folder.
 - **The settings.** It hands `run` the agent's model and `options`, and the address and key of its provider. For a program that knows some services by itself, `$MODEL_PROVIDER` is `vercel` or `bedrock`, and `$MODEL_REGION` the region of `bedrock`.
 - **The keys.** The variables that [`pass_env`](../settings.md#keys-for-an-agent) names are in the sandbox already. Keys are replaced in what `read` gives, in errors and in the session.
 - **The network.** The host of `$MODEL_URL` can be reached even when the sandbox has [no other network](README.md#a-sandbox-without-a-network).
@@ -82,15 +83,15 @@ PYTHONPATH=/folder/of/your/file MINICOMB_LIVE_HARNESS=my_plugins:MyHarness \
 
 They check that:
 
-- a turn reports each step and its tokens, and no cost that is wrong
+- a reply reports each step and its tokens, and no cost that is wrong
 - instructions in the workspace, such as `AGENTS.md`, do not reach the model; add the files that only your program reads to `CONFIGURING` in that test file
-- the chat forgets a turn that failed, but not one that was stopped
+- the session forgets a reply that failed, but not one that was stopped
 - a service that is down counts as a failure that may pass, after at most nine tries
 
 To your harness, the model is behind a [proxy](../providers/proxy.md). The script speaks the chat completions API and Anthropic's Messages API, always as a stream. It expects:
 
 - a tool called `bash` or `shell` that takes a `command`
-- a program that ends its turn at a reply without a tool call, and asks the model for nothing else, such as a title for the chat
+- a program that ends its reply at a message without a tool call, and asks the model for nothing else, such as a title for the session
 - a session that has the messages too
 
-mini-swe-agent ends its turn with a command instead, so these tests do not fit the harness above.
+mini-swe-agent ends its reply with a command instead, so these tests do not fit the harness above.

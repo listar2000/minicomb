@@ -1,10 +1,8 @@
 """Checks of the preparation: does the plan make sense, does the program build, and does it work in the venue?"""
 
 import hashlib
-import json
 import re
 import subprocess
-import tempfile
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
@@ -16,8 +14,8 @@ from minicomb.harbor import solve
 PROFILE = "native-elf-floci"
 BUILD_LIMIT_S = 3600
 PROBE_LIMIT_S = 180
-TOOLS = Path(__file__).parent / "runtime/tools"
 RECIPES = ["dependencies.sh", "build.sh", "runtime.sh", "probe.sh"]
+BUILT_FROM = ["seed.json", "provenance.json", "tools/", "preparation/dependencies.sh", "preparation/build.sh"]
 
 _BASE = """\
 FROM python:3.12-bookworm
@@ -27,11 +25,11 @@ WORKDIR /work
 """
 
 _BUILD_IMAGE = f"""{_BASE}\
-COPY upstream/ /upstream/
+COPY seed.json provenance.json tools/ /upstream/
 RUN python /upstream/source_workspace.py /upstream /scratch && mv /scratch/source /source && mkdir -p /scratch/release && mv /scratch/release /release && rm -rf /scratch
-COPY recipes/dependencies.sh /recipes/
+COPY preparation/dependencies.sh /recipes/
 RUN mkdir -p /preparation-status && (bash /recipes/dependencies.sh > /preparation-status/dependencies.log 2>&1; echo $? > /preparation-status/dependencies.status)
-COPY recipes/build.sh /recipes/
+COPY preparation/build.sh /recipes/
 """
 """A recipe that fails still gives an image, so its log can be shown to the agent."""
 
@@ -92,7 +90,7 @@ timeout_sec = 2400
 
 
 @check
-def plan_is_sound(ws: Workspace) -> Iterator[str]:
+def plan_is_sound(ws) -> Iterator[str]:
     plan = ws.json("preparation.json")
     if not isinstance(plan, dict):
         yield "preparation.json has to be an object"
@@ -113,7 +111,7 @@ def plan_is_sound(ws: Workspace) -> Iterator[str]:
 
 
 @check
-def recipes_parse(ws: Workspace) -> Iterator[str]:
+def recipes_parse(ws) -> Iterator[str]:
     if ws.json("preparation.json")["decision"] == "unsupported":
         return
     for name in RECIPES:
@@ -123,61 +121,53 @@ def recipes_parse(ws: Workspace) -> Iterator[str]:
             yield f"preparation/{name}: {parsed.stderr.decode(errors='replace').strip()}"
 
 
-@check(keeps=["preparation-runs/", "preparation-evidence.json", "reference/"])
+@check(writes=["preparation-runs/", "preparation-evidence.json", "reference/", "built-from.json"])
 async def reference_runs(ws: Workspace) -> list[str]:
     """Build the program from its recipes, then probe it in the venue without its source.
 
     What this keeps is the evidence for the agent and the judge, and the program itself in `reference/`.
     """
-    plan = ws.json("preparation.json")
+    plan = await ws.json("preparation.json")
     evidence = {"decision": plan["decision"], "evidence_root": None}
     problems = []
     if plan["decision"] == "ready":
-        run = f"preparation-runs/{len({name.split('/')[1] for name in ws.files('preparation-runs/')}) + 1}"
+        run = f"preparation-runs/{len({name.split('/')[1] for name in await ws.files('preparation-runs/')}) + 1}"
         evidence["evidence_root"] = run
         engines = plan.get("engines") or []
         problems = await _build(ws, plan, f"{run}/build") or await _probe(ws, engines, f"{run}/probe")
-    ws.write_json("preparation-evidence.json", evidence)
+    await ws.write_json("preparation-evidence.json", evidence)
     return problems
 
 
-_programs: dict[str, Path] = {}
-"""The programs built so far, by what they were built from. A build can take an hour, and a repair of the probe does not
-change it."""
-
-
 async def _build(ws: Workspace, plan: dict, logs: str) -> list[str]:
-    built_from = {
-        "upstream/seed.json": "seed.json",
-        "upstream/provenance.json": "provenance.json",
-        "recipes/dependencies.sh": "preparation/dependencies.sh",
-        "recipes/build.sh": "preparation/build.sh",
-    }
-    key = hashlib.sha256(json.dumps(ws.hashes(*built_from.values())).encode()).hexdigest()
-    if key not in _programs:
-        for name, source in built_from.items():
-            ws.copy(source, f"build/{name}")
-        for name in ("acquisition.py", "source_workspace.py"):
-            ws.copy(TOOLS / name, f"build/upstream/{name}")
-        ws.write("build/Dockerfile", _BUILD_IMAGE)
-        program = Path(tempfile.mkdtemp(prefix="reference-"))
-        machine = venue.machine(plan.get("engines") or [])
-        async with open_sandbox("build", build=ws.at("build"), network=False, **machine) as box:
-            result = await box.exec(_RUN_BUILD)
-            await box.download("/preparation-status", ws.path / logs)
-            if result.exit_code == 0:
-                await box.download("/payload", program)
-        if result.exit_code:
-            what = (
-                f"Reference build exceeded its {BUILD_LIMIT_S} s budget (exit 124); lighten the build or fix the hang "
-                "using these native diagnostics."
-                if result.exit_code == 124
-                else "Reference build recipe failed; repair the recipe using these native diagnostics."
-            )
-            return [explained(ws, what, logs, ["command-status.txt", "build.log", "dependencies.log"])]
-        _programs[key] = program
-    ws.copy(_programs[key], "reference")
-    return list(program_problems(ws.at("reference"), plan, ws.json("seed.json")))
+    """Make `reference/`, and note in `built-from.json` what it was built from. A build can take an hour, so it is done
+    again only when one of these files has changed."""
+    built_from, seed = await ws.hashes(*BUILT_FROM), await ws.json("seed.json")
+    if await ws.exists("built-from.json") and await ws.json("built-from.json") == built_from:
+        return list(program_problems(await ws.fetch("reference/") / "reference", plan, seed))
+
+    here = await ws.fetch(*BUILT_FROM)
+    (here / "Dockerfile").write_text(_BUILD_IMAGE)
+    size = venue.machine(plan.get("engines") or [])
+    async with open_sandbox("build", build=here, network=False, cpus=size["cpus"], memory_mb=size["memory_mb"]) as box:
+        result = await box.exec(_RUN_BUILD)
+        await box.download("/preparation-status", here / "logs")
+        if result.exit_code == 0:
+            await box.download("/payload", here / "reference")
+    await ws.copy(here / "logs", logs)
+    if result.exit_code:
+        what = (
+            f"Reference build exceeded its {BUILD_LIMIT_S} s budget (exit 124); lighten the build or fix the hang "
+            "using these native diagnostics."
+            if result.exit_code == 124
+            else "Reference build recipe failed; repair the recipe using these native diagnostics."
+        )
+        return [explained(what, here / "logs", logs, ["command-status.txt", "build.log", "dependencies.log"])]
+    problems = list(program_problems(here / "reference", plan, seed))
+    if not problems:
+        await ws.copy(here / "reference")
+        await ws.write_json("built-from.json", built_from)
+    return problems
 
 
 _RUN_BUILD = f"""\
@@ -194,14 +184,15 @@ exit "$status"
 """
 
 
-def program_problems(program: Workspace, plan: dict, seed: dict) -> Iterator[str]:
+def program_problems(folder: Path, plan: dict, seed: dict) -> Iterator[str]:
     """What is wrong with what `build.sh` made. The solver may run one file but not read it, so there is only that one
     executable."""
-    for path in sorted(program.path.rglob("*")):
-        name = path.relative_to(program.path).as_posix()
+    program = folder / "program"
+    for path in sorted(folder.rglob("*")):
+        name = path.relative_to(folder).as_posix()
         if path.is_symlink():
             yield f"{name}: payload must materialize links and special files"
-        elif path.is_file() and name != "program":
+        elif path.is_file() and path != program:
             with path.open("rb") as file:
                 start = file.read(4)
             if path.stat().st_mode & 0o111 or start.startswith((b"\x7fELF", b"#!")) or ".so" in path.suffixes:
@@ -209,10 +200,14 @@ def program_problems(program: Workspace, plan: dict, seed: dict) -> Iterator[str
                     f"{name}: this profile admits one protected ELF plus data assets; executable helpers/private "
                     "libraries need another profile"
                 )
-    if not program.exists("program") or not program.read_bytes("program").startswith(b"\x7fELF"):
+    if not program.is_file() or not program.read_bytes().startswith(b"\x7fELF"):
         yield f"{PROFILE} requires an ELF program"
-    elif plan["build_mode"] == "release" and program.hashes("program")["program"] != seed.get("binary_sha256"):
+    elif plan["build_mode"] == "release" and _sha256(program) != seed.get("binary_sha256"):
         yield "Release recipe changed the verified upstream executable."
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 async def _probe(ws: Workspace, engines: list[str], logs: str) -> list[str]:
@@ -226,16 +221,17 @@ async def _probe(ws: Workspace, engines: list[str], logs: str) -> list[str]:
         **{f"environment/{name}": content for name, content in venue.files(engines).items()},
     }
     for name, content in task.items():
-        ws.write(f"probe/{name}", content)
-    ws.copy("reference", "probe/environment/reference")
-    ws.copy("preparation", "probe/environment/recipes")
+        await ws.write(f"probe/{name}", content)
+    await ws.copy("reference", "probe/environment/reference")
+    await ws.copy("preparation", "probe/environment/recipes")
 
     trials = await solve(ws.at("probe"), None, times=1, replacements=2)
-    ws.copy(trials.trials[-1].folder, logs)
+    folder = trials.trials[-1].folder
+    await ws.copy(folder, logs)
     if trials.passes:
         return []
-    status = f"{logs}/verifier/command-status.txt"
-    if ws.exists(status) and ws.read(status).strip() == "124":
+    status = folder / "verifier/command-status.txt"
+    if status.exists() and status.read_text().strip() == "124":
         what = (
             f"Reference probe exceeded its {PROBE_LIMIT_S} s budget (exit 124); shorten the probe or fix the hang "
             "using these native diagnostics."
@@ -246,11 +242,12 @@ async def _probe(ws: Workspace, engines: list[str], logs: str) -> list[str]:
             "native diagnostics."
         )
     names = ["command-status.txt", "probe.log", "runtime.log", "venue.log"]
-    return [explained(ws, what, logs, [f"verifier/{name}" for name in names])]
+    return [explained(what, folder / "verifier", f"{logs}/verifier", names)]
 
 
-def explained(ws: Workspace, what: str, logs: str, names: Sequence[str], limit: int = 6000) -> str:
-    """A failed build or probe for the agent that has to repair it, with excerpts of the logs."""
+def explained(what: str, folder: Path, logs: str, names: Sequence[str], limit: int = 6000) -> str:
+    """A failed build or probe for the agent that has to repair it, with excerpts of the logs in `folder`, which it finds
+    at `logs`."""
     text = (
         f"{what}\nRetained artifact path: {logs}\n"
         "Read the full failing log before editing. Diagnose the first causal error, make the smallest recipe/check "
@@ -258,12 +255,11 @@ def explained(ws: Workspace, what: str, logs: str, names: Sequence[str], limit: 
         "behavioral equivalence or payload checks to obtain a pass.\n"
     )
     for name in names:
-        log = f"{logs}/{name}"
-        content = ws.read_bytes(log).decode(errors="replace") if ws.exists(log) else ""
+        content = (folder / name).read_text(errors="replace") if (folder / name).exists() else ""
         if not content.strip():
             continue
-        long = name.endswith(("build.log", "probe.log"))
-        section = f"\n--- {log} ---\n{excerpt(content, 4000 if long else 1000)}\n"
+        long = name in ("build.log", "probe.log")
+        section = f"\n--- {logs}/{name} ---\n{excerpt(content, 4000 if long else 1000)}\n"
         if len(section) > limit - len(text):
             return text + section[: max(0, limit - len(text) - 32)] + "\n[feedback excerpt limit reached]"
         text += section

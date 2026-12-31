@@ -25,7 +25,7 @@ if [ -n "$id" ]; then
 fi
 
 # No `bypass_actors`: the rules hold for everyone.
-# Integration 15368 is GitHub Actions, so nobody can set the first three statuses by hand. The reviewer sets `review`.
+# Integration 15368 is GitHub Actions, so nobody can set a status by hand.
 # The branch need not be up to date with main: with many pull requests open, each merge would send all the others back
 # for an update and a new review.
 gh api --silent --method "$method" "$path" --input - <<'JSON'
@@ -56,7 +56,7 @@ gh api --silent --method "$method" "$path" --input - <<'JSON'
           { "context": "checks", "integration_id": 15368 },
           { "context": "core", "integration_id": 15368 },
           { "context": "core-suite", "integration_id": 15368 },
-          { "context": "review" }
+          { "context": "review", "integration_id": 15368 }
         ]
       }
     }

@@ -2,38 +2,62 @@
 
 The trial runner `harbor` runs and grades Harbor tasks with [Harbor](https://www.harborframework.com). This page is for anyone who measures tasks with [`solve`](pipelines.md#harbor-tasks) or the checks beside it.
 
-Minicomb gives Harbor a task and a solver, and gets back rewards and the files that Harbor wrote. All between the two is Harbor's work. So you can use any agent and any sandbox service that Harbor has, also those that minicomb itself does not support.
+Minicomb gives Harbor a task and a solver, and gets back rewards and the files that Harbor wrote. So you can use any agent and any sandbox service that Harbor has, also those that minicomb itself does not support.
+
+## Your first task
+
+This runs [the first pipeline in the README](../README.md#what-a-pipeline-looks-like) on your machine, with Docker. If you have not used minicomb before, do the [first run](../README.md#a-first-run) first. Then install minicomb again with the extra `harbor`: write `minicomb[harbor]` in the install command. Harbor also needs Docker Compose. On Linux, that can be a package of its own: `docker-compose-v2` of Ubuntu, or `docker-compose` of Debian 13.
+
+Save the pipeline as `tasks.py` in an empty folder, and beside it these settings as `minicomb.toml`:
 
 ```toml
-[sandbox.default]
-use = "modal"
-
 [agent.default]
 model = "vercel:your/model"
 
 [agent.solver]
 harness = "terminus-2"
 model = "vercel:your/model"
+```
 
-[trials]
-use = "harbor"
+The author and the judge use `[agent.default]`. An item is a folder with an `idea.md`:
+
+```sh
+mkdir -p items/invoices
+echo "An invoice program whose totals are a few cents off." > items/invoices/idea.md
+minicomb run tasks.py:environment items/ --out runs/first
+minicomb show runs/first invoices
+```
+
+The finished task is in `runs/first/results/invoices/task/`. If the judge turned it down, as in four of our six runs with Claude Haiku 5.5, add `--again rejected` to the `run` command to try once more.
+
+To run many at once, let the agents and the trials work at Modal instead. Add this:
+
+```toml
+[sandbox.default]
+use = "modal"
 
 [trials.options]
 environment = { type = "modal", kwargs = { sandbox_idle_timeout_secs = 1800 } }
 retry = { max_retries = 2, min_wait_sec = 10 }
 ```
 
-These are all the settings that [the first example in the README](../README.md#what-a-pipeline-looks-like) needs. Its author and judge use `[agent.default]`.
+The extra `harbor` includes what Modal needs. Also save your token once with `uvx modal token set`, because Harbor looks for it in your home folder, or name its two variables in [`pass_env`](#keys). [Other services](#keys) need a key.
 
-It needs the extra `harbor`. To install it, write `minicomb[harbor]` in the [install command](../README.md#a-first-run). That includes what Modal needs. For Modal, also save your token once with `uvx modal token set`, because Harbor looks for it in your home folder. [Other services](#keys) need a key.
+## A task and its trials
+
+A task is a folder with `task.toml`, `instruction.md`, `environment/Dockerfile`, `solution/solve.sh` and `tests/test.sh`. When the solver has ended, the tests run and write the reward to `/logs/verifier/reward.txt`, usually 1 or 0. [Harbor's own pages](https://docs.harborframework.com/tasks/overview) describe each file.
+
+The check `valid` wants these five files, no link that leads out of the task, and a `task.toml` that Harbor accepts and in which it knows every key. It runs nothing.
+
+`trials.trials`, from [`solve`](pipelines.md#harbor-tasks), has the trials. Each has its `reward`, and is `valid` if there is one and `passed` if that is at least 1. If there is none, `error` says why. `folder` is where its files are, and `usage` has the tokens and the cost of the solver.
 
 ## Options
 
 `[trials.options]` is Harbor's own [job configuration](https://docs.harborframework.com/jobs/configs), and minicomb passes it on as it is. Only the tasks, the agents, the number of trials and the folder for the results are not yours to set, because `solve` decides them. A key that Harbor does not know is an error. Write paths in full, because Harbor does not run in the folder of your settings.
 
-`environment.type` says where the trials run. Without it, that is `docker` on your machine. Harbor lists [the others](https://docs.harborframework.com/sandboxes/pre-integrated-sandboxes). When Modal cannot build a task's image, minicomb adds the end of the build log to the trial's `error`, so that an agent can repair the Dockerfile.
+`environment.type` says where the trials run, and `[sandbox]` does not count for them. Without it, that is `docker` on your machine, with [Docker Compose](#your-first-task). It has room for about 30 trials at once, because each has a network of its own. Harbor lists [the others](https://docs.harborframework.com/sandboxes/pre-integrated-sandboxes). When Modal cannot build a task's image, minicomb adds the end of the build log to the trial's `error`, so that an agent can repair the Dockerfile.
 
-`retry` has Harbor repeat a trial after a fault that is not the solver's, such as one of the sandbox service, and after any error that Harbor does not know. When no retry is left, the trial has no reward, and its `error` names the fault. If an error that Harbor does not know is the solver's own, `override_error_policy = { NameOfTheError = { should_retry = false } }` keeps the reward. With the solver `pi`, a trial has no reward either if the model's service stopped answering, which Harbor itself does not notice. A refusal or a full context counts as the solver's own failure. Minicomb itself runs all the trials again only when Harbor was killed or lost a result.
+`retry` has Harbor repeat a trial after a fault that is not the solver's, such as one of the sandbox service, and after any error that Harbor does not know. When no retry is left, the trial has no reward, and its `error` names the fault. If an error that Harbor does not know is the solver's own, `override_error_policy = { NameOfTheError = { should_retry = false } }` keeps the reward. A refusal or a full context counts as the solver's own failure.
 
 `artifacts` names files or folders in the solver's sandbox that Harbor keeps for each trial, in the trial's `artifacts/`. With `artifacts = ["/app"]`, for a task whose solver works in `/app`, you and your agents can see what each solver left there. Leave out what is large with `{ source = "/app", exclude = ["node_modules"] }`.
 
@@ -120,19 +144,17 @@ async def solution_is_good(ws):
 
 ## Looking into trials
 
-While a `solve` with several trials runs, the [page of the run](cli.md#the-page-of-a-run) says how many of them have ended.
-
-Harbor writes in the record while it works. So you can look into every trial at once, also one that a check such as `oracle_passes` ran, and one of a run that failed or that you stopped. Harbor's own web page shows them:
+Harbor writes in the record while it works. Its own web page shows every trial, also one that a check such as `oracle_passes` ran, and one of a run that you stopped:
 
 ```sh
 uvx harbor view runs/june/harbor
 ```
 
-It lists each time that Harbor ran, under the name of the item and of the solver or the check, such as `lisbon-solver-1`. There you see how many trials have ended, what the solver did step by step, what the tests printed, the task's artifacts, and Harbor's own log.
+There you see what the solver did step by step, what the tests printed, the task's artifacts, and Harbor's own log. [The page of the row](cli.md#the-page-of-an-attempt) names the folder of a `solve`.
 
 The steps of a solver appear when its trial has ended. To follow them earlier, add `stream = true` to `environment`. Harbor can do that only with some agents and services, such as `claude-code` on Modal.
 
-Keys in these files are replaced when Harbor has ended. If minicomb may not change one of them, such as a file that Docker left to root, the item fails and the error names the folder. After you stopped a run, after `item_timeout_s` or an error in another part of the item, and after minicomb itself was killed, a key may be left and nothing tells you. So look for keys then before you pass the record on.
+Keys in these files are replaced when Harbor has ended. If Harbor was cut off, because you stopped the run or the item failed or ran out of time, a key may be left and nothing tells you. So look for keys then before you pass the record on.
 
 ## Cost
 

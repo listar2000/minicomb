@@ -3,26 +3,22 @@
 It needs the `modal` extra, and a token: from `modal token new`, or in `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`. Modal
 allows a lifetime of up to 24 hours. Commands run as root, whatever user the image names.
 
-A command that takes too long is killed with everything it started. A process escapes only if its environment was
-replaced, as `sudo` does, and no running process above it has the command's environment. It may then live until the
-sandbox stops, but no call waits for it. A container that the command started goes on too, because it belongs to the
-Docker daemon.
+A command that takes too long is killed with everything it started. Only a container that it started goes on, because
+that belongs to the Docker daemon.
 """
 
 from __future__ import annotations
 
 import asyncio
-import codecs
-import io
 import math
 import re
 import tempfile
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager, suppress
 from pathlib import Path
-from typing import BinaryIO, get_args
+from typing import BinaryIO
 
 import modal
 from grpclib.exceptions import StreamTerminatedError
@@ -37,11 +33,12 @@ from modal.exception import (
     ServiceError,
 )
 from modal.io_streams import StreamReader
-from modal.types import SandboxRuntime, SandboxState
+from modal.types import SandboxState
 
-from minicomb.archive import pack, unpack
-from minicomb.errors import FileProblem, MinicombError, SettingsError, TransientError
-from minicomb.protocols import ExecResult, Sandbox, SandboxSpec
+from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SaveGone, SettingsError, TransientError
+from minicomb.protocols import Sandbox, SandboxSpec
+from minicomb.shell import PACK, ShellSandbox
+from minicomb.waiting import to_the_end
 
 TRANSIENT = (
     ServiceError,
@@ -55,43 +52,39 @@ TRANSIENT = (
     TimeoutError,
 )
 
-MARK = "MINICOMB_COMMAND"
-"""The environment variable that tells which command a process in the sandbox belongs to."""
+GROUPS = "/sys/fs/cgroup/minicomb"
+"""Where each command gets a control group of its own. What a command starts is in its group too, also with a session or
+an environment of its own."""
 
-RUN = 'ulimit -n 1048576 2> /dev/null; IFS= read -rd "" command; eval "$command"'
-"""Runs the command that it reads up to a NUL. What follows is the command's own input. Modal does not take a command
-of more than 64 KiB as an argument. In a virtual machine, a command could otherwise open only 1,024 files, and a
-container that it starts could not go beyond 4,096."""
+START = """
+mkdir -p "$3" || exit
+exec 3>&2 2> /dev/null
+ulimit -n 1048576
+(echo $BASHPID > "$3/cgroup.procs" && exec bash -c "$1" bash "$2" 2>&3 3>&-)
+code=$?
+rmdir "$3"
+exit $code
+"""
+"""Runs the script $1 with the argument $2 in the new control group $3. The group goes when the script ends, unless
+something that it started goes on, such as a server. An empty group takes only 10 KB.
+
+In a virtual machine, the script could otherwise open only 1,024 files, and a container that it starts could not go
+beyond 4,096."""
 
 KILL = """
-exec 2> /dev/null
-find_processes() {
-    found=($(grep -l "$1" /proc/[0-9]*/environ | tr -dc '0-9\\n'))
-    children=()
-    while read -r process parent; do
-        children[parent]+=" $process"
-    done < <(grep ^PPid: /proc/[0-9]*/status | tr -cs '0-9\\n' ' ')
-    for ((i = 0; i < ${#found[@]}; i++)); do found+=(${children[found[i]]}); done
-}
-for pass in {1..20}; do
-    find_processes "$1"
-    [[ ${found[*]} == "$stopped" ]] && break
-    kill -STOP "${found[@]}"
-    stopped=${found[*]}
-done
-kill -KILL "${found[@]}"
+while [[ -d $1 ]]; do
+    echo 1 > "$1/cgroup.kill"
+    rmdir "$1" || sleep 0.02
+done 2> /dev/null
 """
-"""Kills every process that has the mark in its environment, which a process normally passes on to all that it starts,
-and every descendant of one. They are stopped first, so that none can start another one meanwhile. Modal's own timeout
-kills only the first process."""
-
-UNPACK = 'set -e; mkdir -p "$1"; cd "$1"; find . -mindepth 1 -delete; tar -xpf -'
-NO_FOLDER = 3
-PACK = f'cd "$1" || exit {NO_FOLDER}; tar -cf - .'
+"""Kills everything in the control group $1, and waits until nothing is left of it. Modal's own timeout kills only the
+first process of a command."""
 
 PIECE = 8 * 1024 * 1024
 LIMIT_S = 30
 """How long to wait for something that takes Modal a few seconds at most."""
+SAVE_LIMIT_S = 900
+"""How long a save may take. The first one of 100,000 files takes two minutes, and later ones a second."""
 LOG_END = "Terminating task due to error"
 """How the last line of the log of a failed build begins."""
 LATE_S = 12
@@ -99,11 +92,8 @@ LATE_S = 12
 
 
 class ModalProvider:
-    def __init__(self, runtime: SandboxRuntime = "vm") -> None:
-        """`runtime` "vm" gives each sandbox its own Linux kernel. "gvisor" imitates one, and Docker fails there."""
-        if runtime not in get_args(SandboxRuntime):
-            raise SettingsError(f'no such runtime "{runtime}"; use {" or ".join(get_args(SandboxRuntime))}')
-        self._runtime: SandboxRuntime = runtime
+    mounts = True
+    saves = True
 
     def check(self, spec: SandboxSpec) -> None:
         _policy(spec)
@@ -126,16 +116,34 @@ class ModalProvider:
                     outbound_policy=policy,
                     env=dict(spec.env),
                     timeout=math.ceil(spec.lifetime_s),
-                    runtime=self._runtime,
+                    runtime="vm",  # The other one imitates Linux, and cannot mount what the views of an item need.
                 )
             )
             try:
                 sandbox = await asyncio.shield(creating)
                 await sandbox.wait_until_ready.aio()
+                if spec.saved:
+                    await _bring_back(sandbox, spec.saved)
             except BaseException:
-                await _to_the_end(_discard(creating))
+                await to_the_end(_discard(creating))
                 raise
         return ModalSandbox(sandbox, ends_at=time.monotonic() + spec.lifetime_s)
+
+    async def stop(self, id: str) -> None:
+        with _modal_errors(), suppress(modal.exception.NotFoundError):
+            await modal.Sandbox.from_id(id).terminate.aio()
+
+    async def forget(self, saved: str) -> None:
+        with _modal_errors(), suppress(modal.exception.NotFoundError):
+            await modal.Image.objects.delete.aio(saved.partition(":")[0])
+
+
+async def _bring_back(sandbox: modal.Sandbox, saved: str) -> None:
+    id, _, folder = saved.partition(":")
+    try:
+        await sandbox.mount_image.aio(folder, modal.Image.from_id(id))
+    except modal.exception.NotFoundError as error:
+        raise SaveGone(f"Modal: {error}") from error
 
 
 async def _discard(creating: asyncio.Future[modal.Sandbox]) -> None:
@@ -147,17 +155,17 @@ async def _discard(creating: asyncio.Future[modal.Sandbox]) -> None:
 
 
 def _policy(spec: SandboxSpec) -> modal.OutboundPolicy | None:
-    """For a closed network that lets nothing through but TLS connections to one host."""
-    host = spec.reachable
-    if spec.network or not host:
+    """For a closed network that lets nothing through but TLS connections to a few hosts."""
+    if spec.network or not spec.reachable:
         return None
-    # Modal knows a connection by the name that the client asks for, so an IP address would never match.
-    if not re.search(r"\.[a-z][^.]*$", host.lower()):
-        raise SettingsError(
-            f'Modal can open a closed network only for a domain name, and "{host}" is not one; set `network = true`'
-        )
+    for host in spec.reachable:
+        # Modal knows a connection by the name that the client asks for, so an IP address would never match.
+        if not re.search(r"\.[a-z][^.]*$", host.lower()):
+            raise SettingsError(
+                f'Modal can open a closed network only for a domain name, and "{host}" is not one; set `network = true`'
+            )
     route = modal.OutboundRoute
-    return modal.OutboundPolicy(routes=[route.tls(domains=[host]), route.any().block()])
+    return modal.OutboundPolicy(routes=[route.tls(domains=list(spec.reachable)), route.any().block()])
 
 
 async def _build(spec: SandboxSpec, app: modal.App) -> modal.Image:
@@ -220,64 +228,26 @@ async def _build_log(image: modal.Image) -> str:
         await asyncio.sleep(LATE_S if ended else 0.5)
 
 
-class ModalSandbox:
+class ModalSandbox(ShellSandbox):
     def __init__(self, sandbox: modal.Sandbox, ends_at: float) -> None:
+        self.id = sandbox.object_id
         self._sandbox = sandbox
         self._ends_at = ends_at
 
-    async def exec(
-        self,
-        command: str,
-        *,
-        cwd: str | None = None,
-        env: Mapping[str, str] | None = None,
-        stdin: str | None = None,
-        timeout_s: float | None = None,
-        on_output: Callable[[str], None] | None = None,
-    ) -> ExecResult:
-        if "\0" in command:
-            raise ValueError("A command cannot contain a NUL character.")
-        pieces: list[str] = []
-        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    async def save(self, folder: str, keep_s: float) -> str:
+        """Modal keeps this folder as an image, which can be mounted in another sandbox."""
+        async with self._errors():
+            image = await self._sandbox.snapshot_directory.aio(folder, timeout=SAVE_LIMIT_S, ttl=math.ceil(keep_s))
+        return f"{image.object_id}:{folder}"
 
-        def receive(piece: bytes, final: bool = False) -> None:
-            if text := decoder.decode(piece, final):
-                pieces.append(text)
-                if on_output:
-                    on_output(text)
-
-        given = io.BytesIO(f"{command}\0{stdin or ''}".encode())
-        exit_code, stderr = await self._run(RUN, given, receive, cwd=cwd, env=env, timeout_s=timeout_s)
-        receive(b"", final=True)
-        if exit_code:
-            await self._check_running()
-        return ExecResult(exit_code, "".join(pieces), stderr.decode(errors="replace"))
-
-    async def upload(self, source: Path, target: str) -> None:
-        with tempfile.TemporaryFile() as archive:
-            await _to_the_end(asyncio.to_thread(pack, source, archive))
-            exit_code, stderr = await self._run(UNPACK, archive, lambda _: None, argument=target)
-        if exit_code:
-            await self._check_running()
-            raise MinicombError(f"Could not upload to {target}: {stderr.decode(errors='replace')}")
-
-    async def download(self, source: str, target: Path) -> None:
-        with tempfile.TemporaryFile() as archive:
-            exit_code, stderr = await self._run(PACK, io.BytesIO(), archive.write, argument=source)
-            # Whatever the exit code is, the end of a sandbox may have cut the archive off.
-            await self._check_running()
-            if exit_code == NO_FOLDER:
-                raise FileProblem(f"The sandbox has no folder {source}.")
-            # GNU tar exits with 1 when a file changed while it was read, such as the log of a server.
-            if exit_code > 1:
-                raise MinicombError(f"Could not download {source}: {stderr.decode(errors='replace')}")
-            await _to_the_end(asyncio.to_thread(unpack, archive, target))
+    async def restart(self) -> None:
+        raise MinicombError("A Modal sandbox cannot be started again.")
 
     async def stop(self) -> None:
         with _modal_errors():
             await self._sandbox.terminate.aio()
 
-    async def _run(
+    async def run(
         self,
         script: str,
         given: BinaryIO,
@@ -288,19 +258,15 @@ class ModalSandbox:
         env: Mapping[str, str] | None = None,
         timeout_s: float | None = None,
     ) -> tuple[int, bytes]:
-        """Run `script` in bash with the input `given`, and return its exit code and standard error.
-
-        The end of the sandbox also ends the script, with an exit code or an error that need not say why.
-        """
-        mark = uuid.uuid4().hex
+        group = f"{GROUPS}/{uuid.uuid4().hex}"
         errors = bytearray()
 
         async def follow() -> int:
             process = await starting
             try:
-                async with asyncio.TaskGroup() as group:
-                    feeding = group.create_task(_feed(process, given))
-                    group.create_task(_read(process.stderr, errors.extend))
+                async with asyncio.TaskGroup() as tasks:
+                    feeding = tasks.create_task(_feed(process, given))
+                    tasks.create_task(_read(process.stderr, errors.extend))
                     await _read(process.stdout, receive)
                     exit_code = await process.wait.aio()
                     feeding.cancel()
@@ -312,7 +278,7 @@ class ModalSandbox:
         async with self._errors():
             starting = asyncio.ensure_future(
                 self._sandbox.exec.aio(
-                    "bash", "-c", script, "bash", argument, workdir=cwd, env={**(env or {}), MARK: mark}, text=False
+                    "bash", "-c", START, "bash", script, argument, group, workdir=cwd, env=dict(env or {}), text=False
                 )
             )
             command = asyncio.create_task(follow())
@@ -321,29 +287,32 @@ class ModalSandbox:
                 exit_code = await command if done else 124
             except BaseException:
                 with suppress(Exception):
-                    await _to_the_end(self._kill(mark, starting, command))
+                    await to_the_end(self._kill(group, starting, command))
                 raise
             else:
                 if not done:
-                    await _to_the_end(self._kill(mark, starting, command))
+                    await to_the_end(self._kill(group, starting, command))
+                # The end of the sandbox may look like an exit, and cut off an archive with any exit code.
+                if exit_code or script == PACK:
+                    await self._check_running()
                 return exit_code, bytes(errors)
             finally:
                 command.cancel()
                 await asyncio.wait({asyncio.gather(command, return_exceptions=True)}, timeout=1)
 
     async def _kill(
-        self, mark: str, starting: asyncio.Future[ContainerProcess[bytes]], command: asyncio.Task[int]
+        self, group: str, starting: asyncio.Future[ContainerProcess[bytes]], command: asyncio.Task[int]
     ) -> None:
         """Kill a command and everything it started, and wait a little for the end of its output.
 
-        A process that escapes may keep the output open, so it need not end.
+        A process of another group may hold the output open, such as one in a container, so it need not end.
         """
         async with asyncio.timeout(LIMIT_S):
             await asyncio.wait({starting})
             for _ in range(3):
                 # Modal may still be starting it, so only a look after its end is sure to find everything.
                 ended = command.done()
-                killing = await self._sandbox.exec.aio("bash", "-c", KILL, "bash", mark, timeout=5)
+                killing = await self._sandbox.exec.aio("bash", "-c", KILL, "bash", group, timeout=5)
                 await killing.wait.aio()
                 if ended:
                     return
@@ -355,8 +324,10 @@ class ModalSandbox:
         try:
             with _modal_errors():
                 yield
-        except modal.exception.Error:
+        except modal.exception.Error as error:
             await self._check_running()
+            if isinstance(error, ConflictError):  # It is shutting down, and its status does not say so yet.
+                raise SandboxEnded(f"Modal: {error}") from error
             raise
 
     async def _check_running(self) -> None:
@@ -365,7 +336,7 @@ class ModalSandbox:
             async with asyncio.timeout(LIMIT_S):
                 status = await self._sandbox.status.aio()
         if status.state in (SandboxState.TERMINATING, SandboxState.TERMINATED):
-            raise TransientError(f"The Modal sandbox has ended: {status.message or status.termination_reason_name}")
+            raise SandboxEnded(f"The Modal sandbox has ended: {status.message or status.termination_reason_name}")
 
 
 @contextmanager
@@ -391,17 +362,3 @@ async def _feed(process: ContainerProcess[bytes], given: BinaryIO) -> None:
 async def _read(stream: StreamReader[bytes], receive: Callable[[bytes], object]) -> None:
     async for piece in stream:
         receive(piece)
-
-
-async def _to_the_end(work: Coroutine[None, None, None]) -> None:
-    """Wait for `work`, however often the call is cancelled meanwhile, so that nothing goes on after it."""
-    working = asyncio.ensure_future(work)
-    cancelled = None
-    while not working.done():
-        try:
-            await asyncio.wait({working})
-        except asyncio.CancelledError as error:
-            cancelled = error
-    if cancelled:
-        raise cancelled from working.exception()
-    await working

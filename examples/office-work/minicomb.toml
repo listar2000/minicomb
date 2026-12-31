@@ -4,7 +4,7 @@ at_once = 2
 [sandbox.default]
 use = "sail"
 build = "image"  # what the author works in is also what the finished task runs in
-cpus = 2
+cpus = 2  # of the machine that all agents of an item share: up to three judges, or two attackers with LibreOffice
 memory_mb = 4096
 
 # Whoever creates: the author, and the writer of the description. To try another author, change both models.
@@ -38,7 +38,7 @@ key_env = "AI_GATEWAY_API_KEY"
 [agent.solver]
 harness = "pi"  # Harbor's, not minicomb's
 model = "vercel:deepseek/deepseek-v4.1-flash-1214"
-turn_timeout_s = 3600
+reply_timeout_s = 3600
 options = { version = "1.11.0", model_api = "openai-completions", reasoning_effort = "high", context_window = 1048576, max_output_tokens = 131072 }
 
 [trials]

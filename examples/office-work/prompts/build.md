@@ -1,6 +1,6 @@
 Build a piece of office work that will be used to train and test professionals. description.md is the plan, item.json names the occupation, and text/references/ has the text of the seed, the real document that the work is about. You may improve the plan where it does not hold.
 
-task/ is a task folder for Harbor. The seed is already in `task/environment/files/`. Leave it as it is, and also `task/task.toml`, both Dockerfiles, `solve.sh` and the grader in `task/tests/`. Write these four parts:
+task/ is a task folder for Harbor. The seed is already in `task/environment/files/`. `task/task.toml`, both Dockerfiles, `solve.sh` and the grader in `task/tests/` are finished too. Write these four parts:
 
 1. **The other documents**, one to four, in `task/environment/files/`. Real office files in the format that they would have (.xlsx, .docx, .csv, .pdf, .md), with the names that they would have.
 2. **The request**, `task/instruction.md`. A message from the manager to a colleague.
@@ -86,4 +86,4 @@ python3 task/tests/office.py text task/solution/deliverables /tmp/seen
 python3 task/tests/office.py facts task/tests/rubric.json task/solution/deliverables
 ```
 
-When you stop, code and then a judge look at the task, and you hear what they found. text/ is written by them, so do not edit it.
+When you stop, code and then a judge look at the task, and you hear what they found. They write text/.

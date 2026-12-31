@@ -4,7 +4,6 @@ Most of these tests use a scripted model, so on Docker they need no key and cost
 own, set `MINICOMB_LIVE_HARNESS=my_package.module:Harness`.
 """
 
-import asyncio
 import json
 import os
 from collections.abc import AsyncIterator
@@ -14,17 +13,18 @@ from typing import Any
 import pytest
 
 from minicomb import Agent, step
-from minicomb.engine.record import open_record
+from minicomb.engine.plugins import setup_of
 from minicomb.engine.runner import run_pipeline
+from minicomb.engine.secrets import Secrets
 from minicomb.errors import MinicombError, TransientError
-from minicomb.pipeline.harness import HarnessChat, setup_of
+from minicomb.pipeline.harness import HarnessSession, TimeIsUp
 from minicomb.plugins.endpoint import OpenAIEndpoint
-from minicomb.protocols import MEMORY, WORKSPACE, Sandbox, SandboxProvider, SandboxSpec, TurnEvent, Usage
+from minicomb.protocols import MEMORY, WORKSPACE, ReplyEvent, Sandbox, SandboxProvider, SandboxSpec, Usage
 from minicomb.providers import ProviderSettings
 from minicomb.settings import AgentSettings, SandboxSettings, Settings, load_plugin
 from tests.live import scripted_model
 from tests.live.needs import BEDROCK, CLOUDS, SERVICES, Service, needs
-from tests.live.scripted_model import Answer, refuses, runs, says
+from tests.live.scripted_model import Answer, breaks_off, refuses, runs, says
 from tests.support.world import write_files
 
 pytestmark = [pytest.mark.live, pytest.mark.timeout(180)]  # Less than the CI job has, so that a hang is reported.
@@ -36,8 +36,8 @@ URL = f"http://127.0.0.1:{scripted_model.PORT}/v1"
 PAID = Usage(scripted_model.INPUT_TOKENS, scripted_model.OUTPUT_TOKENS, scripted_model.COST_USD)
 THINKS_HARD = {"pi": {"defaultThinkingLevel": "high"}, "claude-code": {"effortLevel": "high"}}
 """A setting of each program that changes its requests."""
-CHAT = {"pi": "x-session-id", "claude-code": "x-claude-code-session-id"}
-"""The header in which each program says to which chat a request belongs. CLIProxyAPI knows both."""
+SESSION = {"pi": "x-session-id", "claude-code": "x-claude-code-session-id"}
+"""The header in which each program says to which session a request belongs. CLIProxyAPI knows both."""
 CONFIGURING = {
     "CLAUDE.md": "Mention the heron.",
     "AGENTS.md": "Mention the heron.",
@@ -63,17 +63,18 @@ class Scripted:
 
     def __init__(self, name: str, sandbox: Sandbox, *, use: str = "proxy", model: str = "some/model") -> None:
         self.sandbox = sandbox
-        self.events: list[TurnEvent] = []
+        self.events: list[ReplyEvent] = []
         self.name = name
         options = THINKS_HARD.get(name, {})
         agent = AgentSettings("writer", harness=name, model=model, options=options)
         provider = ProviderSettings("scripted", use=use, url=URL)
-        self.chat = HarnessChat(load_plugin("harness", name, {}), sandbox, agent, provider, OpenAIEndpoint(URL, KEY))
+        harness, endpoint = load_plugin("harness", name, {}), OpenAIEndpoint(URL, KEY)
+        self.session = HarnessSession(harness, sandbox, agent, provider, endpoint, Secrets([KEY]))
 
-    async def turn(self, message: str, *answers: Answer) -> str:
+    async def reply(self, message: str, *answers: Answer, limit_s: float = 120) -> str:
         await self.sandbox.exec("cat > /model/answers.json", stdin=json.dumps(answers))
         self.events.clear()
-        return await self.chat.turn(message, on_event=self.events.append)
+        return await self.session.reply(message, limit_s=limit_s, on_event=self.events.append)
 
     async def requests(self, part: str = "requests") -> list[dict[str, Any]]:
         printed = (await self.sandbox.exec(f"cat /model/{part}.jsonl")).stdout
@@ -82,7 +83,7 @@ class Scripted:
 
 @pytest.fixture
 async def agent(name: str, provider: SandboxProvider, tmp_path: Path) -> AsyncIterator[Scripted]:
-    setup = setup_of(load_plugin("harness", name, {}))
+    setup = setup_of([load_plugin("harness", name, {})])
     sandbox = await provider.create(SandboxSpec(image=IMAGE, setup=setup, network=False, lifetime_s=600))
     try:
         (tmp_path / "scripted_model.py").write_text(Path(scripted_model.__file__).read_text())
@@ -95,9 +96,9 @@ async def agent(name: str, provider: SandboxProvider, tmp_path: Path) -> AsyncIt
         await sandbox.stop()
 
 
-async def test_a_turn_uses_the_tools_and_shows_each_step(agent):
+async def test_a_reply_uses_the_tools_and_shows_each_step(agent):
     message = "/clear @note.md\n\n\"Größe\"\t\\\\n $HOME `ls` 'it'"
-    reply = await agent.turn(message, runs("echo The heron waits. | tee note.txt; env"), says("It is written."))
+    reply = await agent.reply(message, runs("echo The heron waits. | tee note.txt; env"), says("It is written."))
 
     assert reply == "It is written."
     assert (await agent.sandbox.exec(f"cat {WORKSPACE}/note.txt")).stdout == "The heron waits.\n"
@@ -125,47 +126,42 @@ async def test_nothing_in_the_workspace_configures_the_program(agent):
     for path, text in CONFIGURING.items():
         await agent.sandbox.exec(f"mkdir -p $(dirname {path}); cat > {path}", cwd=WORKSPACE, stdin=text)
 
-    await agent.turn("Look around.", says("Done."))
+    await agent.reply("Look around.", says("Done."))
 
     [request] = await agent.requests()
     assert "heron" not in json.dumps(request)
     assert (await agent.sandbox.exec("ls /tmp/heron")).exit_code
 
 
-async def test_a_turn_that_failed_is_forgotten_and_one_that_was_stopped_is_not(agent):
-    await agent.turn("Remember the robin.", says("I do."))
+async def test_a_reply_that_failed_is_forgotten_and_one_that_was_stopped_is_not(agent):
+    await agent.reply("Remember the robin.", says("I do."))
     with pytest.raises(MinicombError, match="400") as refused:
-        await agent.turn("Remember the wren.", runs("echo begun"), *[refuses(400)] * 5)
+        await agent.reply("Remember the wren.", runs("echo begun"), *[refuses(400)] * 5)
     assert not isinstance(refused.value, TransientError)
 
-    turn = asyncio.create_task(agent.turn("Remember the finch.", runs("touch /tmp/begun; sleep 1000"), says("No.")))
-    while (await agent.sandbox.exec("ls /tmp/begun")).exit_code:
-        await asyncio.sleep(0.2)
-    turn.cancel()
-    await asyncio.wait([turn])
-    running = (await agent.sandbox.exec("cat /proc/[0-9]*/cmdline | tr '\\0' ' '")).stdout
-    assert "sleep 1000" not in running
+    with pytest.raises(TimeIsUp):
+        await agent.reply("Remember the finch.", runs("sleep 1000"), says("No."), limit_s=20)
 
-    await agent.turn("Which birds?", says("Two."))
+    await agent.reply("Which birds?", says("Two."))
     last = json.dumps((await agent.requests())[-1])
     assert [bird for bird in ("robin", "wren", "finch") if bird in last] == ["robin", "finch"]
-    session = json.dumps(await agent.chat.session())
+    session = json.dumps(await agent.session.entries())
     assert [word for word in ("robin", "wren", "sleep 1000", "Two.", KEY) if word in session] == [
         *("robin", "sleep 1000", "Two.")
     ]
 
 
-async def test_a_proxy_can_tell_chats_apart_that_begin_in_the_same_way(agent):
-    if agent.name not in CHAT:
+async def test_a_proxy_can_tell_sessions_apart_that_begin_in_the_same_way(agent):
+    if agent.name not in SESSION:
         pytest.skip("nobody knows its header")
-    for chat in (agent, Scripted(agent.name, agent.sandbox)):
-        await chat.turn("Hello.", says("Hello."))
-        await chat.turn("How are you?", says("Fine."))
+    for session in (agent, Scripted(agent.name, agent.sandbox)):
+        await session.reply("Hello.", says("Hello."))
+        await session.reply("How are you?", says("Fine."))
         await agent.sandbox.exec(f"rm -rf {MEMORY}*")  # Each agent has a sandbox of its own, which costs time here.
 
     requests = await agent.requests("headers")
     assert not [name for headers in requests for name in headers if "_" in name], "some services refuse such a name"
-    one, still_one, two, still_two = [headers[CHAT[agent.name]] for headers in requests]
+    one, still_one, two, still_two = [headers[SESSION[agent.name]] for headers in requests]
     assert one == still_one
     assert two == still_two
     assert one != two
@@ -176,13 +172,14 @@ async def test_pi_does_not_take_another_model_than_the_one_in_the_settings(agent
         pytest.skip("only Pi looks for a model whose ID is similar")
     similar = Scripted("pi", agent.sandbox, use="vercel", model="anthropic/claude-haiku-5")
     with pytest.raises(MinicombError, match=r"no model anthropic/claude-haiku-5 .*claude-haiku-5\.") as error:
-        await similar.turn("Hello.")
+        await similar.reply("Hello.")
     assert not isinstance(error.value, TransientError)
 
 
-async def test_a_service_that_is_down_may_come_back(agent):
-    with pytest.raises(TransientError, match="503"):
-        await agent.turn("Hello.", *[refuses(503)] * 9)
+@pytest.mark.parametrize("answer", [refuses(503), breaks_off()], ids=["refuses", "breaks off"])
+async def test_a_service_that_is_down_may_come_back(agent, answer):
+    with pytest.raises(TransientError):
+        await agent.reply("Hello.", *[answer] * 9)
 
 
 @pytest.mark.timeout(600)
@@ -194,9 +191,13 @@ async def test_an_agent_reaches_a_real_model_and_nothing_else(name, service: Ser
 
     @step
     async def pipeline(ws):
-        chat = Agent("writer").chat(ws)
-        await chat.say("In note.txt, change the colour to blue. Remember the word heron, but do not write it anywhere.")
-        await chat.say("Now write the word to word.txt. Then run `curl -sS -m 9 https://example.com > page.txt 2>&1`.")
+        session = Agent("writer").session(ws)
+        await session.say(
+            "In note.txt, change the colour to blue. Remember the word heron, but do not write it anywhere."
+        )
+        await session.say(
+            "Now write the word to word.txt. Then run `curl -sS -m 9 https://example.com > page.txt 2>&1`."
+        )
 
     write_files(tmp_path / "items/door", {"note.txt": "The door is red.\n"})
     settings = Settings(
@@ -206,9 +207,9 @@ async def test_an_agent_reaches_a_real_model_and_nothing_else(name, service: Ser
     )
     state = await run_pipeline(pipeline, tmp_path / "items", tmp_path / "record", settings)
 
-    item = open_record(tmp_path / "record").item("door")
-    assert item.workspace.read("note.txt").strip() == "The door is blue."
-    assert item.workspace.read("word.txt").strip().lower() == "heron"
-    assert "curl: (" in item.workspace.read("page.txt"), "the sandbox has no other network"
+    made = tmp_path / "record/results/door"
+    assert (made / "note.txt").read_text().strip() == "The door is blue."
+    assert (made / "word.txt").read_text().strip().lower() == "heron"
+    assert "curl: (" in (made / "page.txt").read_text(), "the sandbox has no other network"
     assert state.tokens > 0
     assert state.cost_usd > 0 or name == OWN

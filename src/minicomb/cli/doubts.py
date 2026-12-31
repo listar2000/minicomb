@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import ast
 import inspect
-from collections.abc import Iterable, Mapping
+import time
+from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from minicomb.engine.history import KEPT_S
 from minicomb.engine.plugins import Plugins
+from minicomb.engine.record import Record
 from minicomb.engine.step import Step
 from minicomb.errors import SettingsError, misspelling_of
 from minicomb.settings import DEFAULT, Settings, misspelt
@@ -67,6 +70,24 @@ async def doubts_about_models(settings: Settings) -> list[str]:
         except SettingsError as error:
             doubts = [str(error)]
         found += [f"provider.{alias}: {doubt}" for doubt in dict.fromkeys(doubts)]
+    return found
+
+
+def doubts_about_saves(settings: Settings, out: Path | None, items: Collection[str]) -> list[str]:
+    """What an item loses when its machine ends, if the sandbox provider cannot save it, and what is lost already,
+    because a save in the record `out` has expired. `items` are those that are about to run."""
+    found = []
+    use, provider = settings.sandbox(DEFAULT).use, Plugins(settings).get("sandbox", DEFAULT)
+    if provider.mounts and not provider.saves:
+        found.append(f"{use} cannot save a sandbox, so when that of an item is lost, all its work is made again")
+    known = Record(out).state().items if out else {}
+    expired = {id: known[id].kept.expired(time.time()) for id in items if id in known}
+    if gone := [id for id, calls in expired.items() if calls]:
+        whose = f"{', '.join(gone[:5])}{f' and {len(gone) - 5} more' if gone[5:] else ''}"
+        found.append(
+            f"{use} kept the files of {whose} for {KEPT_S // 86400} days, and that is over; so up to "
+            f"{sum(expired.values())} finished calls and replies are made again, and paid for again"
+        )
     return found
 
 

@@ -2,7 +2,7 @@
 
 How to run agents, LLMs and solvers on a plan such as ChatGPT or Claude, also when they work in the cloud.
 
-Minicomb does not sign in to a plan. [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) does. It holds all your accounts, spreads the chats over them, and answers at one address. For minicomb, that address is a [provider](README.md) like any other. You set it up once, and after that a run only names the model:
+Minicomb does not sign in to a plan. [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) does. It holds all your accounts, spreads the sessions over them, and answers at one address. For minicomb, that address is a [provider](README.md) like any other. You set it up once, and after that a run only names the model:
 
 ```toml
 [agent.writer]
@@ -59,7 +59,7 @@ nohup ./cli-proxy-api -config config.yaml > log.txt 2>&1 &
 ```
 
 - **`api-keys`** has a new random key. Minicomb shows it to the proxy, and it has nothing to do with your plans. Whoever has it can use them up.
-- **`session-affinity`** keeps each chat on one account. Otherwise its next request may go to another one, which does not have the chat in its cache.
+- **`session-affinity`** keeps each session on one account. Otherwise its next request may go to another one, which does not have the session in its cache.
 - **`requests`** makes the proxy send signs of life while a model thinks, whether the answer comes bit by bit or all at once. Sail's address closes a connection that is silent for about six minutes.
 
 ## 3. Sign in to your plans

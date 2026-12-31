@@ -58,6 +58,5 @@ revision. {last}
    repeating a strategy that already failed.
 
 `workbench/` is yours across sittings for scripts, repro harnesses and scratch notes; it is kept and
-never shipped. It is copied with the item every round, so keep installs, virtualenvs, caches and
-unpacked submissions under `/tmp`, not here. Change only `verdict.json`, `task/`, `notes/` and `workbench/`; the pipeline owns
-`history/`.
+never shipped. Keep installs, virtualenvs, caches and unpacked submissions under `/tmp`, which ends
+with this sitting.

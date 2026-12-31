@@ -9,7 +9,7 @@ import ast
 import asyncio
 import json
 import tempfile
-from collections.abc import Iterator
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 from qualification import qualified
@@ -17,122 +17,105 @@ from reference import plan_is_sound, ready, recipes_parse, reference_runs
 from runtime.tools.acquisition import publish
 from task import PIPELINE, RUNTIME, scaffold, task_name
 
-from minicomb import Agent, Reject, Rubric, Workspace, check, step, unchanged, verify
+from minicomb import Agent, Reject, Rubric, Workspace, check, step, verify
 from minicomb.harbor import valid
 
 HERE = Path(__file__).parent
-SEED = ["seed.json", "seed.md"]
-RECIPES = [
-    "preparation.json",
-    "preparation/dependencies.sh",
-    "preparation/runtime.sh",
-    "preparation/build.sh",
-    "preparation/probe.sh",
-    "public-docs/interface.md",
-]
-AUTHORED = ["task/instruction.md", "task/tests/", "public-docs/interface.md", "curation.md"]
-PREPARED = [
-    *SEED,
-    "provenance.json",
-    "reference/",
-    "runtime-dependencies.sh",
-    "preparation/",
-    "preparation.json",
-    "preparation-evidence.json",
-]
 
 preparer, curator = Agent("preparer"), Agent("curator")
 
 
-@step(needs=SEED, makes="export/")
+@step(writes="export/")
 async def program_construction(ws: Workspace) -> dict:
     await acquire(ws)
     await preparer.work(
         ws,
         _prompt("prepare"),
-        makes=RECIPES,
-        until=[
-            unchanged(ws, *SEED, "provenance.json"),
-            plan_is_sound,
-            recipes_parse,
-            reference_runs,
-            ready,
+        writes=[
+            "preparation.json",
+            "preparation/dependencies.sh",
+            "preparation/build.sh",
+            "preparation/runtime.sh",
+            "preparation/probe.sh",
+            "public-docs/",
+            "public-docs/interface.md",  # This guide has to be there. There may be others.
+            "legal/**",
         ],
+        until=[plan_is_sound, recipes_parse, reference_runs, ready],
     )
-    plan = ws.json("preparation.json")
+    plan = await ws.json("preparation.json")
     if plan["decision"] == "unsupported":
-        ws.write_json("export/record.json", {"status": "unsupported_reference", "preparation": plan})
+        await ws.write_json("export/record.json", {"status": "unsupported_reference", "preparation": plan})
         return {"status": "unsupported_reference", "reason": plan["reason"]}
 
     await start_task(ws)
-    return await curate(ws)
-
-
-async def curate(ws: Workspace, more: str = "") -> dict:
-    plan = ws.json("preparation.json")
     handoff = plan.get("handoff") or json.dumps(plan, indent=2)
     work = await curator.work(
         ws,
-        f"{_prompt('author')}\nPreparation handoff:\n{handoff}{more}",
-        makes=AUTHORED,
-        until=[
-            tests_parse.at("task/tests"),
-            unchanged(ws, *PREPARED),
-            runtime_restored,
-            valid.at("task"),
-            reviewed,
-            qualified,
+        f"{_prompt('author')}\nPreparation handoff:\n{handoff}",
+        writes=[
+            "task/instruction.md",
+            "task/tests/",
+            "public-docs/",
+            "public-docs/interface.md",
+            "curation.md",
+            "legal/**",
+            "experiments/**",
+            "previews/**",
         ],
+        until=[tests_parse.at("task/tests"), task_completed, valid.at("task"), reviewed, qualified],
     )
-    await export(ws, attempts=work.attempts)
-    return {"status": "valid", "attempts": work.attempts, "tests": len(ws.json("evidence.json")["rows"][0]["tests"])}
+    await export(ws, work.attempts)
+    tests = (await ws.json("evidence.json"))["rows"][0]["tests"]
+    return {"status": "valid", "attempts": work.attempts, "tests": len(tests)}
 
 
 def _prompt(name: str) -> str:
     return (HERE / "prompts" / f"{name}.md").read_text()
 
 
-@step(needs=SEED, makes=["provenance.json", "tools/", "guidance/"])
+@step
 async def acquire(ws: Workspace) -> None:
     """Check the pinned archives, and keep where they came from, their manuals and licences. The source stays out: the
     build and the agents fetch it again with `tools/source_workspace.py`."""
-    seed = ws.json("seed.json")
+    seed = await ws.json("seed.json")
     if not (isinstance(seed, dict) and seed.get("repository") and seed.get("commit")):
         raise Reject("seed.json needs a repository and a commit")
     with tempfile.TemporaryDirectory() as folder:
         await asyncio.to_thread(publish, seed, Path(folder), user_agent=f"{PIPELINE}/1")
         for name in ("provenance.json", "upstream-docs", "legal"):
-            ws.copy(Path(folder, name), name)
+            await ws.copy(Path(folder, name))
     for name in ("acquisition.py", "source_workspace.py"):
-        ws.copy(RUNTIME / "tools" / name, f"tools/{name}")
-    ws.copy(HERE / "prompts/fixtures.md", "guidance/fixtures.md")
+        await ws.copy(RUNTIME / "tools" / name, f"tools/{name}")
+    await ws.copy(HERE / "prompts/fixtures.md", "guidance/fixtures.md")
 
 
 # The task
 
 
-@step(needs=RECIPES, makes=["runtime-dependencies.sh", "task/task.toml", "tools/preview.py"])
+@step
 async def start_task(ws: Workspace) -> None:
-    ws.copy("preparation/runtime.sh", "runtime-dependencies.sh")
-    scaffold(ws)
+    for name in ("tools/preview.py", "tools/preview_report.py", "task/runtime_adapter.py"):
+        await ws.copy(RUNTIME / name, f"tools/{Path(name).name}")
+    await scaffold(ws)
 
 
 @check
-def tests_parse(ws: Workspace) -> Iterator[str]:
+async def tests_parse(ws: Workspace) -> AsyncIterator[str]:
     """Works on `task/tests`."""
-    if not ws.exists("**/test_*.py"):
+    if not await ws.exists("**/test_*.py"):
         yield "Write test_*.py modules for the admitted behavior"
-    for name in ws.files("**/*.py"):
+    for name in await ws.files("**/*.py"):
         try:
-            ast.parse(ws.read(name))
+            ast.parse(await ws.read(name))
         except (SyntaxError, ValueError) as error:
             yield f"{name}: the verifier cannot run: {error}"
 
 
-@check(keeps=["task/", "tools/", "legal/"])
-def runtime_restored(ws: Workspace) -> None:
-    """Finds nothing. It puts back what the curator may not decide, so that one task is reviewed, tried and exported."""
-    scaffold(ws)
+@check(writes=["task/", "legal/**"])
+async def task_completed(ws: Workspace) -> None:
+    """Finds nothing. It adds what the curator may not decide, so that one task is reviewed, tried and exported."""
+    await scaffold(ws)
 
 
 # Without these two rules, a strict judge refused tasks for files that the author cannot change, and found new gaps in each
@@ -141,7 +124,7 @@ REVIEW_LIMITS = """
 ## What the author cannot change
 
 The author writes `task/instruction.md`, `public-docs/` (copied to `task/environment/docs/`), `curation.md`, `experiments/`
-and its own tests and helpers in `task/tests/`. The pipeline writes everything else and puts it back after each turn:
+and its own tests and helpers in `task/tests/`. The pipeline writes everything else and puts it back after each reply:
 `task/task.toml`, `task/ATTRIBUTION.md`, `task/solution/`, all of `task/environment/` but `docs/`, and in `task/tests/` the
 files `Dockerfile`, `docker-compose.yaml`, `runtime-dependencies.sh`, `floci_venue.py`, `engines/`, `harness.py`, `verify.py`,
 `build.py`, `runtime_adapter.py`, `fixture_io.py`, `toolchains.py` and `test.sh`. So no criterion may fail because of these
@@ -185,25 +168,25 @@ review = Rubric(
 )
 
 
-@check(keeps="review.json")
+@check(writes="review.json")
 async def reviewed(ws: Workspace) -> tuple[str, ...]:
     """Keeps the verdict, because the next review starts from the last one."""
-    earlier = ws.json("review.json")["number"] if ws.exists("review.json") else 0
+    earlier = (await ws.json("review.json"))["number"] if await ws.exists("review.json") else 0
     report = await verify(ws, [review])
-    ws.write_json("review.json", {"number": earlier + 1, **report.as_json()})
+    await ws.write_json("review.json", {"number": earlier + 1, **report.as_json()})
     return report.problems
 
 
-@step(needs=[*AUTHORED, "evidence.json"], makes="export/")
+@step
 async def export(ws: Workspace, attempts: int) -> None:
-    seed = ws.json("seed.json")
-    ws.copy("task", "export/task")
+    seed = await ws.json("seed.json")
+    await ws.copy("task", "export/task")
     record = {
         "status": "valid",
         "task_name": f"{PIPELINE}/{task_name(seed)}",
         "difficulty": "unmeasured",
         "upstream": f"{seed['repository']}@{seed['commit']}",
         "attempts": attempts,
-        "input_digest": ws.json("evidence.json")["input_digest"],
+        "input_digest": (await ws.json("evidence.json"))["input_digest"],
     }
-    ws.write_json("export/record.json", record)
+    await ws.write_json("export/record.json", record)

@@ -112,11 +112,12 @@ async def test_text_arrives_while_the_model_is_still_writing(service):
         pieces.append(text)
         heard.set()
 
-    stream = [": OPENROUTER PROCESSING", chunk(role="assistant", content=""), chunk(content="Größe"), heard]
+    # U+2028 separates lines for Python, and not in a stream.
+    stream = [": OPENROUTER PROCESSING", chunk(role="assistant", content=""), chunk(content="Größe\u2028"), heard]
     completion = await complete(service, Answer([*stream, chunk(content=" → 3"), chunk("stop"), DONE]), on_text=on_text)
 
-    assert completion.text == "Größe → 3"
-    assert "".join(pieces) == "Größe → 3"
+    assert completion.text == "Größe\u2028 → 3"
+    assert "".join(pieces) == completion.text
 
 
 async def test_an_answer_that_was_cut_off_says_so_and_keeps_what_there_is(service):
@@ -128,16 +129,16 @@ async def test_an_answer_that_was_cut_off_says_so_and_keeps_what_there_is(servic
 
 
 async def test_usage_is_reported_and_has_a_cost_only_when_the_service_gives_one(service):
-    priced = await complete(
-        service, Answer([*REPLY[:2], usage_chunk(prompt_tokens=100, completion_tokens=20, cost=0.0125), DONE])
-    )
+    cached = {"cached_tokens": 90, "cache_write_tokens": 5}
+    counts = {"prompt_tokens": 100, "completion_tokens": 20, "prompt_tokens_details": cached}
+    priced = await complete(service, Answer([*REPLY[:2], usage_chunk(**counts, cost=0.0125), DONE]))
     unpriced = await complete(service, Answer([*REPLY[:2], usage_chunk(prompt_tokens=100, completion_tokens=20), DONE]))
 
-    assert priced.usage == Usage(100, 20, 0.0125)
+    assert priced.usage == Usage(100, 20, 0.0125, cache_read_tokens=90, cache_write_tokens=5)
     assert unpriced.usage == Usage(100, 20, None)
 
 
-async def test_the_chat_is_sent_in_the_services_format(service):
+async def test_the_session_is_sent_in_the_services_format(service):
     await complete(
         service,
         Answer(REPLY),

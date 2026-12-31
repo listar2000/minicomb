@@ -1,0 +1,58 @@
+"""What the checks of the example `cloud-task-program-construction` refuse."""
+
+import sys
+from pathlib import Path
+
+import pytest
+
+from tests.support.world import write_files
+
+PLAN = {"profile": "native-elf-floci", "build_mode": "source", "engines": []}
+
+
+@pytest.fixture
+def example(load_example):
+    return load_example("cloud-task-program-construction")
+
+
+def test_a_program_in_several_parts_is_refused(example, tmp_path):
+    program_problems = sys.modules["reference"].program_problems
+    parts = {"program": "\x7fELF the program", "helper": "#!/bin/sh", "data.json": "{}", "link": Path("program")}
+    write_files(tmp_path / "built", parts)
+    problems = [*program_problems(tmp_path / "built", PLAN, {})]
+    assert len(problems) == 2 and "helper: " in problems[0] and "link: " in problems[1]
+    assert [*program_problems(tmp_path / "nothing", PLAN, {})] == ["native-elf-floci requires an ELF program"]
+
+
+@pytest.mark.parametrize(
+    ("files", "told"),
+    [
+        ({"harness.py": ""}, "Write test_*.py modules"),
+        ({"test_cli.py": "def broken(:"}, "test_cli.py: the verifier cannot run"),
+        ({"test_cli.py": "def test_it(): pass"}, ""),
+    ],
+)
+async def test_tests_have_to_be_there_and_to_parse(example, problems, files, told):
+    found = await problems(files, example.tests_parse)
+    assert told in found and bool(told) == bool(found)
+
+
+REPORT = '<testsuite><testcase classname="test_cli" name="test_it">{}</testcase></testsuite>'
+
+
+@pytest.mark.parametrize(
+    ("case", "reward", "result", "told"),
+    [
+        ("reference-1", 1.0, "", None),
+        ("reference-1", 0.0, "<failure/>", "expected reward 1, got 0.0"),
+        ("reference-1", 1.0, "<skipped/>", "no failures, errors or skipped cases"),
+        ("empty-error", 0.0, "<failure/>", None),
+        ("empty-error", 1.0, "", "expected a reward in [0, 1), got 1.0"),
+        ("delegate", None, "", "expected a reward in [0, 1), got None"),
+    ],
+)
+def test_only_the_real_program_may_pass_the_tests(example, case, reward, result, told):
+    qualification = sys.modules["qualification"]
+    tests = qualification.case_results(REPORT.format(result).encode())
+    found = qualification.misjudged(case, reward, tests)
+    assert found is None if told is None else told in found

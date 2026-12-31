@@ -66,7 +66,7 @@ def test_steps_are_all_those_running_now_in_the_order_they_started():
     ]
 
 
-def test_an_item_shows_its_last_loop_and_what_the_agent_wrote_in_this_turn():
+def test_an_item_shows_its_last_loop_and_what_the_agent_wrote_in_this_reply():
     written = [f"{n:05}\n" * 200 for n in range(3)]
     state = fold(
         [
@@ -76,7 +76,7 @@ def test_an_item_shows_its_last_loop_and_what_the_agent_wrote_in_this_turn():
             event("step_started", item="a", step="pipe/draft"),
             event("call_reused", item="a", step="pipe/draft", name="writer.work"),
             event("attempt_started", item="a", step="pipe/draft", attempt=1, attempts=3, agent="writer"),
-            event("turn_started", item="a", step="pipe/draft", agent="writer"),
+            event("reply_started", item="a", step="pipe/draft", agent="writer"),
             *(event("text", item="a", step="pipe/draft", text=text) for text in written),
         ]
     )
@@ -86,7 +86,7 @@ def test_an_item_shows_its_last_loop_and_what_the_agent_wrote_in_this_turn():
 
     state.apply(event("checks_ended", item="a", step="pipe/draft", passed=False, problems=["plan.md is missing"]))
     state.apply(event("attempt_started", item="a", step="pipe/draft", attempt=2, attempts=3, agent="writer"))
-    state.apply(event("turn_started", item="a", step="pipe/draft", agent="writer"))
+    state.apply(event("reply_started", item="a", step="pipe/draft", agent="writer"))
     state.apply(event("text", item="a", step="pipe/draft", text="Again."))
     assert (item.attempt, item.attempts, item.text) == (2, 3, "Again.")
     assert item.problems == ("plan.md is missing",), "the agent is working on them"

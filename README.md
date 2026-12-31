@@ -20,7 +20,8 @@ author, judge, solver = Agent("author"), Agent("judge"), Agent("solver")
 
 WRITE = """
 Write a Harbor task for the idea below, and make up the program and the data that it needs.
-Put task.toml at the top of your folder. Leave the task's network on.
+Your working folder is the task: task.toml goes straight into it, not into a folder of its own.
+Leave the task's network on.
 """
 HARDEN = "All four solvers passed. See how, and add a fair difficulty that they would miss."
 
@@ -34,10 +35,10 @@ fair = Rubric(
 checks = [valid, oracle_passes, noop_fails, fair]
 
 
-@step(needs="idea.md", makes="task/")
+@step(writes="task/")
 async def environment(ws):
     task = ws.at("task")
-    await author.work(task, WRITE + ws.read("idea.md"), until=checks)
+    await author.work(task, WRITE + await ws.read("idea.md"), until=checks)
 
     trials = await solve(task, solver, times=4)
     if trials.passes == 4:
@@ -84,8 +85,8 @@ You could write one. For hundreds of inputs, you would then also have to build w
 - **Your checks have the last word.** They are code, a judge that has to quote the files, or real trials. An input that does not pass in the end is given up, with the reason.
 - **Finished work is kept.** After a crash or Ctrl-C, [the same command goes on from there](docs/record.md#resuming).
 - **It runs at scale.** Agents work in sandboxes, in [Docker](docs/sandboxes/docker.md) on your machine or at [Modal](docs/sandboxes/modal.md) or [Sail](docs/sandboxes/sail.md). In a test at Sail, 100 agents worked at once.
-- **Nothing is hidden.** The [record](docs/record.md) of a run keeps what each agent thought, each command it ran, and the files it left.
-- **Any model.** You choose the model, its provider and the [harness](docs/harnesses/README.md) in a settings file, without touching the pipeline. A role can also run on your own [subscription plan](docs/providers/plans.md), such as ChatGPT.
+- **Nothing is hidden.** The [record](docs/record.md) of a run has the versions of the files and what the checks found. For `agent.work`, it can also have the thoughts and commands of the latest session, as the [harness](docs/harnesses/README.md) reports them.
+- **Any model.** You choose the model, its provider and the harness in a settings file, without touching the pipeline. A role can also run on your own [subscription plan](docs/providers/plans.md), such as ChatGPT.
 - **It is still plain Python.** A pipeline is an async function over a folder. Loops, branches and working in parallel are Python's own.
 
 ## A first run
@@ -95,13 +96,13 @@ Start with something small: an agent plans a trip, code checks that no stop is m
 **1. Install the `minicomb` command.** It is on GitHub only.
 
 ```sh
-uv tool install "minicomb @ git+https://github.com/listar2000/minicomb@v0.1.2"
+uv tool install "minicomb @ git+https://github.com/listar2000/minicomb@v0.2.0"
 ```
 
 **2. Write the pipeline.** Save this as `trips.py` in an empty folder:
 
 ```python
-from minicomb import LLM, Agent, Rubric, check, step, unchanged
+from minicomb import LLM, Agent, Rubric, check, step
 
 writer = Agent("writer")
 
@@ -123,12 +124,13 @@ pleasant = Rubric(
 )
 
 
-@step(needs="trip.json", makes="plan.md")
+@step(writes="plan.md")
 async def day_plan(ws):
     await writer.work(
         ws,
         "Plan the trip in trip.json day by day, in plan.md.",
-        until=[unchanged(ws, "trip.json"), visits_every_stop, pleasant],
+        writes="plan.md",
+        until=[visits_every_stop, pleasant],
     )
 ```
 
@@ -165,24 +167,37 @@ cat runs/june/results/lisbon/plan.md
 minicomb show runs/june lisbon
 ```
 
-If there was a second attempt, a check did its job: this model likes to edit `trip.json` too, and is told to put it back. When you add more folders and run again, minicomb does only what is new.
+If there was a second attempt, a check did its job. This model likes to edit `trip.json` too, but it may write only `plan.md`, so minicomb puts the other file back. When you add more folders and run again, minicomb does only what is new.
 
-To run the pipeline at the top, see [Harbor](docs/harbor.md). It says what to install, and shows all the settings.
+To run the pipeline at the top, follow [Your first task](docs/harbor.md#your-first-task). It has an item, the settings and the command.
 
 ## Documentation
 
+**Write a pipeline.** After your first run, read [Under the hood](docs/under-the-hood.md). It takes less than ten minutes.
+
 | Guide | What it covers |
 | --- | --- |
-| [Pipelines](docs/pipelines.md) | Writing steps, loops, checks and rubrics. |
-| [Settings](docs/settings.md) | `minicomb.toml`, and what overrides what. |
-| [Command line](docs/cli.md) | `run`, `watch`, `show` and `providers`, what their pages say, and JSON. |
-| [Record](docs/record.md) | What a run saves, and how resuming works. |
-| [Harbor](docs/harbor.md) | Running solvers at Harbor tasks. |
-| [Harnesses](docs/harnesses/README.md) | Pi, Claude Code, or your own. |
-| [Providers](docs/providers/README.md) | Vercel AI Gateway, Amazon Bedrock, your [subscription plans](docs/providers/plans.md), or another proxy: the services that have the models. |
-| [Sandboxes](docs/sandboxes/README.md) | Docker, Modal, Sail, or your own. |
-| [Plug-ins](docs/plugins.md) | What all of these have in common, and how minicomb finds yours. |
+| [Under the hood](docs/under-the-hood.md) | What happens while a pipeline runs: where the files are, what an agent remembers, what survives a crash. And what that means for how you write one. |
+| [Pipelines](docs/pipelines.md) | Steps, loops, checks and rubrics, and the rules of each call. |
 | [Examples](examples/README.md) | A catalog of whole pipelines, and where each process comes from. |
 | [Glossary](docs/glossary.md) | The one name we use for each concept. |
+
+**Run it, and look at what came out.**
+
+| Guide | What it covers |
+| --- | --- |
+| [Settings](docs/settings.md) | `minicomb.toml`, and what overrides what. |
+| [Command line](docs/cli.md) | `run`, `watch`, `show`, `fetch` and `providers`, and how to read their pages. |
+| [Record](docs/record.md) | What a run saves, and the exact rules of resuming. |
+| [Harbor](docs/harbor.md) | Running solvers at Harbor tasks. |
+
+**Choose what it runs on, or write your own.**
+
+| Guide | What it covers |
+| --- | --- |
+| [Providers](docs/providers/README.md) | The services that have the models: Vercel AI Gateway, Amazon Bedrock, your [subscription plans](docs/providers/plans.md), or another proxy. |
+| [Harnesses](docs/harnesses/README.md) | The programs that agents work with: Pi or Claude Code. |
+| [Sandboxes](docs/sandboxes/README.md) | Where agents work: Docker, Modal or Sail. |
+| [Plug-ins](docs/plugins.md) | How minicomb finds one of your own. |
 
 To work on minicomb, start with [AGENTS.md](AGENTS.md). It is for people as well as agents. Minicomb is open source, under the [Apache License 2.0](LICENSE).

@@ -44,6 +44,12 @@ _CLEANUP_S = 120
 _LOOK_AGAIN_S = 2
 """How often to look how many trials have ended."""
 
+_NO_COMPOSE = "unknown flag: --project-name"
+"""What `docker compose` says without Compose."""
+_COMPOSE = "Harbor runs these trials with Docker Compose"
+_ANSWER_S = 30
+"""How long Compose may take to answer before a run starts, when nothing else would end the wait."""
+
 _UNBUILT = re.compile(r"ImageBuildError: Image build for (im-\w+) failed")
 """How Modal's error names an image that it could not build."""
 _LOG_END = "Terminating task due to error"
@@ -79,7 +85,7 @@ class HarborRunner:
             wrong = (f"{'.'.join(map(str, each['loc']))}: {each['msg']}" for each in error.errors())
             raise SettingsError(f"Harbor does not accept these options: {'; '.join(wrong)}") from None
 
-    def check(self, solver: AgentSettings, provider: ProviderSettings) -> None:
+    async def check(self, solver: AgentSettings, provider: ProviderSettings) -> None:
         """Harbor itself checks the options of its agents."""
         if solver.harness not in (names := AgentFactory.registered_names()):
             raise SettingsError(f'Harbor has no agent "{solver.harness}"; {instead(solver.harness, names)}')
@@ -92,6 +98,8 @@ class HarborRunner:
         except ValueError as error:
             raise SettingsError(f"Harbor says: {error}") from error
         where = self._environment
+        if where.type == "docker":
+            await _check_compose()
         # Singularity shares the network of this machine, and what somebody's own files or code do is not known.
         may_be_here = where.type == "singularity" or where.import_path or where.extra_docker_compose
         if provider.is_here and not runs_here and not may_be_here:
@@ -152,11 +160,36 @@ class HarborRunner:
         if len(results) != times:
             raise TransientError(f"Harbor wrote {len(results)} results for {times} trials: {printed}")
         trials = [_read_trial(result.parent, has_solver=solver is not None) for result in results]
+        if any(_NO_COMPOSE in (trial.error or "") for trial in trials):  # Nobody who repairs the task could change it.
+            raise SettingsError(f"{_COMPOSE}, and this machine does not have it")
         trials = await _with_build_logs(trials, variables)
         if solver and _read_result(out)["stats"]["n_retries"]:
             # Harbor deletes a trial that it repeats, so nobody knows what that one spent.
             return [replace(trial, usage=None) for trial in trials]
         return trials
+
+
+async def _check_compose() -> None:
+    """Raise `SettingsError` when Docker or its Compose is missing or does not answer."""
+    pipe = asyncio.subprocess.PIPE
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *("docker", "compose", "ls"), stdout=pipe, stderr=pipe, start_new_session=True
+        )
+    except FileNotFoundError:
+        raise SettingsError(f"{_COMPOSE}, and there is no `docker` command") from None
+    try:
+        async with asyncio.timeout(_ANSWER_S):
+            _, errors = await process.communicate()
+    except TimeoutError:
+        raise SettingsError(f"{_COMPOSE}, which does not answer within {_ANSWER_S} seconds") from None
+    finally:
+        if process.returncode is None:
+            os.killpg(process.pid, signal.SIGKILL)  # The group, because `docker` starts Compose as another program.
+            await process.wait()
+    if process.returncode:
+        said = errors.decode(errors="replace").strip().partition("\n")[0].rstrip(".")
+        raise SettingsError(f"{_COMPOSE}, which does not work here: {said}")
 
 
 def _links_out(task: Path) -> list[str]:
@@ -193,8 +226,8 @@ def _agent(
         "kwargs": dict(solver.options),
         # The task's own limit holds if it is shorter. Harbor applies the maximum only where there is a limit, and the
         # override to every step, so a step loses its own limit if another step has none.
-        "max_timeout_sec": solver.turn_timeout_s,
-        "override_timeout_sec": None if limited else solver.turn_timeout_s,
+        "max_timeout_sec": solver.reply_timeout_s,
+        "override_timeout_sec": None if limited else solver.reply_timeout_s,
     }
 
 

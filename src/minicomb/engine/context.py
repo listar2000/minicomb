@@ -12,22 +12,24 @@ from __future__ import annotations
 
 import asyncio
 import sys
-import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
-from contextlib import asynccontextmanager, contextmanager
-from dataclasses import replace
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any, Literal, overload
 from weakref import WeakSet
 
-from minicomb.engine.call import Call, Reuse, Start, current_call
-from minicomb.engine.call import in_thread as in_thread
-from minicomb.engine.call import to_the_end as to_the_end
+from minicomb.engine.call import Call, Reuse, current_call, running_call
 from minicomb.engine.events import EventKind
+from minicomb.engine.kept import SavedReply
+from minicomb.engine.line import Command, run_command
 from minicomb.engine.plugins import spec_of as spec_of
 from minicomb.engine.preflight import check_agent
 from minicomb.engine.prices import price_of
-from minicomb.errors import MinicombError, Reject, TransientError, WorkspaceBusy
+from minicomb.engine.secrets import Secrets
+from minicomb.engine.trees import Committed
+from minicomb.errors import MinicombError, Reject, TransientError, told_by
+from minicomb.patterns import Patterns
 from minicomb.protocols import (
     Completion,
     CompletionRequest,
@@ -39,7 +41,8 @@ from minicomb.protocols import (
     Usage,
 )
 from minicomb.settings import AgentSettings, LLMSettings, Settings
-from minicomb.workspace import Workspace
+from minicomb.waiting import Repeat, in_thread
+from minicomb.workspace import Ran, Workspace
 
 
 def settings() -> Settings:
@@ -60,10 +63,15 @@ def variables_for(agent: AgentSettings) -> dict[str, str]:
     return {**agent.env, **{name: passed[name] for name in agent.pass_env}}
 
 
-def check_works(agent: AgentSettings, url: str) -> None:
+def secrets() -> Secrets:
+    """All keys of the run."""
+    return current_call().run.record.secrets
+
+
+async def check_works(agent: AgentSettings, url: str) -> None:
     """Raise `SettingsError` when the agent cannot work in its sandbox, with its model at `url`."""
     run = current_call().run
-    check_agent(agent, replace(run.settings.provider(agent.provider), url=url), run.plugins)
+    await check_agent(agent, replace(run.settings.provider(agent.provider), url=url), run.plugins)
 
 
 def llm_settings(name: str) -> LLMSettings:
@@ -95,33 +103,39 @@ def plugin(kind, name="default"):
 
 async def saved_call[T](
     name: str,
-    ws: Workspace,
+    ws: Workspace | None,
     arguments: Mapping[str, Any],
-    body: Callable[[Start | None], Awaitable[T]],
+    body: Callable[[Any, SavedReply | None], Awaitable[T]],
     *,
+    sees: Sequence[Patterns] = (None,),
+    writes: Sequence[Patterns] = (),
     reuse: Callable[[T], Reuse] | None = None,
 ) -> T:
     """Make a call and save it, or reuse the saved one. docs/record.md says when a saved call is reused.
 
-    `name` is its name in the record, such as `writer.work`. `arguments` holds everything else that the result depends
-    on. Leave out the settings that `agent_settings` and `llm_settings` take care of, but not the `turn_timeout_s` of a
-    solver. Both `arguments` and the value must be something that `codec.encode` takes.
+    `name` is its name in the record, such as `writer.work`. `arguments` holds everything that the result depends on
+    besides the files. Leave out the settings that `agent_settings` and `llm_settings` take care of, but not the
+    `reply_timeout_s` of a solver. Both `arguments` and the value must be something that `codec.encode` takes. `sees`
+    and `writes` say which files the call sees and may write, each list judged by itself. Raise `WorkspaceBusy` when a
+    call that runs may write the same ones.
 
-    `body` does the work and returns the value. It changes `ws` last, when nothing can fail any more. A `Reject` is
-    saved as well, with its workspace. Any other error is not.
+    `body(mine, start)` does the work and returns the value. `mine` is a workspace of its own, a copy of `ws` as it was
+    when this was called, so await nothing before that. What `body` changed there lands on `ws` when it has returned. If
+    it raises, `ws` stays as it was. A `Reject` is saved as well, and any other error is not. Without files of its own,
+    a call has None for `ws`, and gets None for `mine`.
 
-    Reusing a call gives `ws` the files it had after that call, and returns the value or raises the `Reject`.
-    `reuse` says how long to do so, given the value: "until_again" for a `verify` that found problems, for example.
-    Without `reuse` it is always.
+    `start` is None, except for a loop that goes on because it was cut off after a `save_reply`, or was rejected and its
+    item now starts again. Then it is its last reply, and `mine` has the files of that.
 
-    `body` gets a `Start` when the call was cut off after a `save_start`, or was rejected and its item now starts
-    again. Otherwise it gets None.
+    Reusing a call lands again what it changed, and returns the value or raises the `Reject`. `reuse` says how long to
+    do so, given the value: "until_again" for a `verify` that found problems, for example. Without it, that is always.
 
     Inside a check or another saved call, `body` runs and nothing is saved.
     """
     call = current_call().open(name)
+    call.given = arguments
     try:
-        return await call.make(ws, arguments, body, reuse or (lambda _: "always"))
+        return await call.make(ws, arguments, body, sees=sees, writes=writes, reuse=reuse or (lambda _: "always"))
     except BaseException as error:
         if not is_in_check():
             outcome, told = ended_by(error)
@@ -129,29 +143,44 @@ async def saved_call[T](
         raise
 
 
-async def save_start(start: Start) -> None:
-    """Save where the current call goes on if it is cut off after this. A loop does so after each turn.
+async def saved_command(ws: Workspace, command: Command) -> Ran:
+    """What `Workspace.run` does: a saved call, but the step around it is still saved as one. A command that did not end
+    with exit code 0 runs again with its step."""
+    call = current_call().open("run", is_command=True)
+    return await call.make(
+        ws,
+        {"command": command.command, "env": command.env, "sees": command.sees, "writes": command.writes},
+        lambda mine, _: run_command(mine, command),
+        sees=[command.sees, command.writes],
+        writes=[command.writes],
+        reuse=lambda ran: "never" if ran.exit_code else "always",
+    )
 
-    It copies `start.files`, and finishes that even when it is cancelled.
-    """
+
+async def save_reply(mine: Workspace, attempts: int, text: str) -> None:
+    """Save where the current loop goes on if it is cut off after this: with the files of `mine`, that many attempts
+    used up, and the last message of its agent."""
+    await current_call().save_reply(mine, attempts, text)
+
+
+def emit_commit(made: Committed) -> None:
+    """Say in an event what became of the files in the current reply, or in a check. If nothing did, there is none."""
+    current_call().emit_commit(made)
+
+
+def on_made() -> Callable[[Committed], None]:
+    """For a commit of the pipeline's own code, which is made only when somebody needs it: what writes the event then,
+    in the name of the call that is running now. In a check there is none, because only what lands of it counts."""
+    call, is_private = current_call(), is_in_check()
+    return lambda made: None if is_private else call.publish("committed", **asdict(made))
+
+
+def outlives_machine() -> None:
+    """The current call needs nothing any more that is on the machine of its item, such as when it only waits for trials
+    elsewhere. If the machine is lost from now on, the call can finish, and is saved, before the item starts again."""
     call = current_call()
     if call.key:
-        await call.save("cut off", start.files, attempts=start.attempts)
-
-
-@contextmanager
-def changing(ws: Workspace) -> Iterator[None]:
-    """Mark `ws` as being changed in this block. Raise `WorkspaceBusy` when it already is, or when a folder in it or
-    around it is."""
-    busy = current_call().run.changing
-    path = ws.path
-    if any(path.is_relative_to(other) or other.is_relative_to(path) for other in busy):
-        raise WorkspaceBusy("another call is changing this workspace, or a folder in it or around it; use a fork")
-    busy.add(path)
-    try:
-        yield
-    finally:
-        busy.remove(path)
+        call.life.let_finish(call)
 
 
 @asynccontextmanager
@@ -163,7 +192,7 @@ async def kept_folder(group: str, name: str) -> AsyncIterator[Path]:
     allowed, as for files of root, which Docker leaves when the program was killed.
     """
     call = current_call()
-    folder = await in_thread(call.item.new_folder, group, name)
+    folder = await in_thread(call.item.new_shared_folder, group, name)
     try:
         yield folder
     finally:
@@ -199,13 +228,14 @@ def at_end(close: Callable[[], Awaitable[None]]) -> None:
 
 
 def remember(*messages: Message) -> None:
-    """Add to the chat that is saved with the current call, or for a check, with the `verify` around it."""
+    """Add to the session that is saved with the current call, or for a check, with the `verify` around it."""
     current_call().messages.extend(messages)
 
 
-def keep_session(chat: object, agent: str, entries: Sequence[Mapping[str, Any]]) -> None:
-    """Save all of an agent's chat so far, in the same place as `remember`. It replaces what was kept of `chat`."""
-    current_call().sessions[chat] = agent, entries
+def keep_session(session: object, agent: str, entries: Sequence[Mapping[str, Any]]) -> None:
+    """Save all of an agent's session so far, in the same place as `remember`. It replaces what was kept of
+    `session`."""
+    current_call().sessions[session] = agent, entries
 
 
 def emit(kind: EventKind, **data: Any) -> None:
@@ -236,17 +266,11 @@ def emit_usage(agent: AgentSettings | LLMSettings, usage: Usage) -> None:
     )
 
 
-def answered(of: AgentSettings | LLMSettings) -> None:
-    """Remember in `Run.answered` that the model of an agent, LLM or solver answers."""
-    current_call().run.answered[of.provider, of.model] = time.monotonic()
-
-
 def ended_by(error: BaseException) -> tuple[str, str | None]:
     """The outcome and the error for the event about what `error` ended."""
     if isinstance(error, asyncio.CancelledError):
         return "stopped", None
-    told = str(error) if isinstance(error, MinicombError) else f"{type(error).__name__}: {error}"
-    return "rejected" if isinstance(error, Reject) else "failed", told
+    return "rejected" if isinstance(error, Reject) else "failed", told_by(error)
 
 
 async def retrying[T](operation: Callable[[], Awaitable[T]]) -> T:
@@ -257,6 +281,26 @@ async def retrying[T](operation: Callable[[], Awaitable[T]]) -> T:
     """
     call = current_call()
     call.join()
+
+    async def once() -> T:
+        await call.life.goes_on(call)
+        return await operation()
+
+    return await _retry(call, once)
+
+
+def repeating(item: Call) -> Repeat:
+    """The same for the history of an item, for work in any task. `item` is the call around all others. The waits are
+    events of the current call, if there is one that still runs, or else of the item."""
+
+    async def repeat[T](operation: Callable[[], Awaitable[T]]) -> T:
+        call = running_call()
+        return await _retry(call if call and call.life is item.life else item, operation)
+
+    return repeat
+
+
+async def _retry[T](call: Call, operation: Callable[[], Awaitable[T]]) -> T:
     handled = sys.exception()  # What the pipeline is dealing with, perhaps by asking someone else.
     limits = call.run.settings.run
     retry = 0
@@ -268,7 +312,7 @@ async def retrying[T](operation: Callable[[], Awaitable[T]]) -> T:
                 if retry == limits.retries or _was_given_up(error, handled):
                     _given_up.add(error)
                     raise
-                told = str(error)
+                told = told_by(error)
             retry += 1
             wait_s = limits.retry_wait_s * 2 ** (retry - 1)
             call.emit("retry_started", {"retry": retry, "retries": limits.retries, "wait_s": wait_s, "error": told})
@@ -276,33 +320,6 @@ async def retrying[T](operation: Callable[[], Awaitable[T]]) -> T:
     finally:
         if retry:
             call.emit("retry_ended", {})
-
-
-@contextmanager
-def at_work(of: AgentSettings | LLMSettings | None) -> Iterator[None]:
-    """Around what a model does, so that `model_behind` can say which one it was when that fails."""
-    try:
-        yield
-    except MinicombError as error:
-        if of and not isinstance(error, Reject):
-            vars(error).setdefault(_AT_WORK, of)  # An error of someone's own may have no hash, or be frozen.
-        raise
-
-
-_AT_WORK = "_minicomb_at_work"
-
-
-def model_behind(error: BaseException) -> AgentSettings | LLMSettings | None:
-    """Whose model was at work when `error` was raised, or an error that led to it."""
-    left, seen = [error], {id(error)}
-    for error in left:
-        if _AT_WORK in vars(error):
-            return vars(error)[_AT_WORK]
-        for other in (error.__cause__, error.__context__):
-            if other and id(other) not in seen:
-                seen.add(id(other))
-                left.append(other)
-    return None
 
 
 _given_up: WeakSet[BaseException] = WeakSet()

@@ -60,45 +60,45 @@ RUNTIME_INSTRUCTION = (
 )
 
 
-def scaffold(ws: Workspace) -> None:
-    seed = ws.json("seed.json")
-    engines = ws.json("preparation.json").get("engines") or []
+async def scaffold(ws: Workspace) -> None:
+    seed = await ws.json("seed.json")
+    engines = (await ws.json("preparation.json")).get("engines") or []
 
-    ws.remove("task/ATTRIBUTION.md")  # Written anew below.
-    for name in ws.files("task/"):
-        if is_attribution(name.removeprefix("task/")):
-            ws.copy(name, f"legal/{name}")
-            ws.remove(name)
+    await ws.remove("task/ATTRIBUTION.md")  # Written anew below.
+    for name in await notices_in(ws, "task"):
+        await ws.copy(f"task/{name}", f"legal/task/{name}")
+        await ws.remove(f"task/{name}")
 
-    ws.write("task/task.toml", settings(task_name(seed), engines))
-    ws.write("task/solution/solve.sh", SOLUTION)
+    await ws.write("task/task.toml", settings(task_name(seed), engines))
+    await ws.write("task/solution/solve.sh", SOLUTION)
     for name, source in FILES.items():
-        ws.copy(RUNTIME / "task" / source, f"task/{name}")
+        await ws.copy(RUNTIME / "task" / source, f"task/{name}")
     for folder in ("task/environment", "task/tests"):
-        ws.copy("runtime-dependencies.sh", f"{folder}/runtime-dependencies.sh")
+        await ws.copy("preparation/runtime.sh", f"{folder}/runtime-dependencies.sh")
         for name, content in venue.files(engines).items():
-            ws.write(f"{folder}/{name}", content)
-    for name in ("preview.py", "preview_report.py"):
-        ws.copy(RUNTIME / "tools" / name, f"tools/{name}")
-    ws.copy(RUNTIME / "task/runtime_adapter.py", "tools/runtime_adapter.py")
+            await ws.write(f"{folder}/{name}", content)
 
-    notices = {name: ws.read_bytes(name) for name in ws.files("legal/")}
+    notices = {name: await ws.read_bytes(name) for name in await ws.files("legal/")}
     for source, targets in {
         "reference": ["task/environment/reference", "task/solution/reference"],
         "public-docs": ["task/environment/docs"],
     }.items():
-        found = [name for name in ws.files(f"{source}/") if is_attribution(name.removeprefix(f"{source}/"))]
-        notices |= {name: ws.read_bytes(name) for name in found}
+        found = await notices_in(ws, source)
+        notices |= {f"{source}/{name}": await ws.read_bytes(f"{source}/{name}") for name in found}
         for target in targets:
-            ws.copy(source, target)
+            await ws.copy(source, target)
             for name in found:
-                ws.remove(target + name.removeprefix(source))
-    ws.write("task/ATTRIBUTION.md", _attribution(seed, notices))
+                await ws.remove(f"{target}/{name}")
+    await ws.write("task/ATTRIBUTION.md", _attribution(seed, notices))
 
-    if ws.exists("task/instruction.md"):
-        text = ws.read("task/instruction.md")
+    if await ws.exists("task/instruction.md"):
+        text = await ws.read("task/instruction.md")
         if RUNTIME_INSTRUCTION not in text:
-            ws.write("task/instruction.md", f"{text.rstrip()}\n\n{RUNTIME_INSTRUCTION}\n")
+            await ws.write("task/instruction.md", f"{text.rstrip()}\n\n{RUNTIME_INSTRUCTION}\n")
+
+
+async def notices_in(ws: Workspace, folder: str) -> list[str]:
+    return [name for name in await ws.at(folder).files() if is_attribution(name)]
 
 
 def task_name(seed: dict) -> str:

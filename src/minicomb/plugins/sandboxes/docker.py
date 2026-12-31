@@ -11,28 +11,29 @@ import codecs
 import math
 import os
 import re
-import shutil
 import signal
 import tarfile
 import tempfile
-from collections.abc import Callable, Coroutine, Mapping
+import time
+from collections.abc import Callable, Mapping
 from contextlib import suppress
-from dataclasses import replace
-from pathlib import Path, PurePosixPath
-from typing import IO, Any
+from pathlib import Path
+from typing import IO
 from uuid import uuid4
 
-from minicomb.errors import FileProblem, MinicombError, SettingsError, TransientError
+from minicomb.archive import add, unpack
+from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SettingsError, TransientError
 from minicomb.protocols import ExecResult, Sandbox, SandboxSpec
+from minicomb.waiting import in_thread, to_the_end
 
 LIMIT_S = 120
 """How long Docker may take over something that is usually quick. The rest may take as long as the sandbox lives."""
 
-KILL_LIMIT_S = 30
-"""How long killing a command may take. After that, its whole sandbox is removed."""
-
 PROCESSES = 4096
 """How many processes a container may have, so that one that starts them without end does not stop this machine."""
+
+ANSWER_S = 30
+"""How long Docker may take to answer before a run starts, when nothing else would end the wait."""
 
 LOG_END = 4000
 """How many characters of a build log to show."""
@@ -66,15 +67,21 @@ PASSING = (
 )
 """What Docker says, in lowercase, when the same call may work later or in a new sandbox."""
 
+NO_DOCKER = "there is no `docker` command; install Docker, or set `use` to another sandbox provider"
+
 STEP_FAILED = ("did not complete successfully", "returned a non-zero code")
 """What Docker's two builders say when a command in the Dockerfile fails."""
 
-# The first process of a container. When it ends, so does everything else, and Docker removes the container. That needs
-# no minicomb. It ignores SIGTERM, so an agent that runs `pkill sleep` keeps its sandbox.
-LIVE = "trap '' TERM; exec sleep \"$0\""
+NOT_FOUND = re.compile(r'(exit|non-zero) code: 127\b|exec: "/bin/sh"')
+"""What Docker's two builders say when the image lacks a program, such as bash, or cannot run it. That stays so."""
 
-SHELL = ("/sbin/docker-init", "-s", "--", "bash", "-c")
-"""Runs a script in a container. `docker run --init` puts `docker-init` there, and KILL says what it is for."""
+FAILED = re.compile(r"^#(\d+) ERROR: ", re.MULTILINE)
+"""How BuildKit says in its log which step failed."""
+
+# The first process of a container. When it ends, so does everything else, and Docker removes the container. That needs
+# no minicomb. It ignores SIGTERM, so an agent that runs `pkill sleep` keeps its sandbox. $0 is when it ends, in seconds
+# since 1970, because a restart runs this again.
+LIVE = "trap '' TERM; exec sleep $(($0 - $(date +%s)))"
 
 VARIABLE = "MINICOMB_ENV_"
 """What the names of a command's variables begin with on their way to RUN. The `docker` command gets them too, and HOME
@@ -82,7 +89,7 @@ or DOCKER_HOST would change what that does."""
 
 # Reads a command up to a NUL and runs it. What follows is the command's own input. As an argument, a command could not
 # be longer than ARGUMENT, and one with `pkill -f` would find its own text in the list of processes and kill itself.
-# This is one line, so that bash counts the lines of the command from 1 in its messages. Its $1 is a mark for KILL.
+# This is one line, so that bash counts the lines of the command from 1 in its messages.
 RUN = (
     'IFS= read -rd ""; set -- "$REPLY" "${!MINICOMB_ENV_@}"; unset REPLY; '
     'while [[ $2 ]]; do export "${2#MINICOMB_ENV_}=${!2}"; unset "$2"; set -- "$1" "${@:3}"; done; '
@@ -98,36 +105,6 @@ OF_BASH = re.compile(
 )
 """The variables that bash sets itself, so a command would not see the value it was given."""
 
-# Kills the command whose RUN got the mark $0, and all that it started. Ending `docker exec` would leave them running.
-# A process that loses its parent becomes a child of the command's `docker-init -s`, even in a session of its own. So
-# killing the children of that one until it has none reaches everything. It is stopped meanwhile, because it would end
-# with the command and lose the others. The script starts no process, because PROCESSES may be used up.
-KILL = """
-exec 2> /dev/null
-find_children() {
-    children=()
-    for stat in /proc/[0-9]*/stat; do
-        line=
-        read -rd '' line < "$stat"  # to the end, because a name may hold a newline
-        [[ $line ]] || continue
-        after_name=(${line##*) })
-        [[ ${after_name[0]} == Z || ${after_name[1]} != "$1" ]] || children+=("${line%% *}")
-    done
-}
-find_children 0
-for init in "${children[@]}"; do
-    mapfile -d '' words < "/proc/$init/cmdline"
-    [[ $init != $$ && ${words[*]} == *"$0"* ]] || continue
-    kill -STOP "$init"
-    # A process can be read just before its parent dies, and is then missed once. So nothing has to be found twice.
-    for ((empty = 0; empty < 2; empty++)); do
-        find_children "$init"
-        [[ ! ${children[*]} ]] || { kill -KILL "${children[@]}"; empty=-1; }
-    done
-    kill -KILL "$init"
-done
-"""
-
 # Makes $0 an empty folder. A folder that exists stays, because it may be the working folder of a running process.
 EMPTY = """
 shopt -s dotglob nullglob
@@ -140,15 +117,27 @@ for ((i = 0; i < ${#entries[@]}; i += 1000)); do rm -rf -- "${entries[@]:i:1000}
 
 
 class DockerProvider:
-    def check(self, spec: SandboxSpec) -> None:
-        if spec.reachable and not spec.network:
-            raise SettingsError(
-                f"docker cannot open a closed network for {spec.reachable} alone; set `network = true`, or use another "
-                "sandbox provider, such as `modal`"
-            )
+    mounts = False
+    saves = False
+
+    def __init__(self) -> None:
+        self._cpus: int | SettingsError | None = None
+        """How many CPUs Docker has, or why it does not say. It is asked only once, because a run must not stand still
+        for this, and later Docker may just be restarting."""
+        self._asking = asyncio.Lock()
+
+    async def check(self, spec: SandboxSpec) -> None:
+        _check_network(spec)
+        async with self._asking:
+            if self._cpus is None:
+                self._cpus = await _count_cpus()
+        if isinstance(self._cpus, SettingsError):
+            raise self._cpus
+        if spec.cpus > self._cpus:
+            raise SettingsError(f"docker has {self._cpus} CPUs, and `cpus` asks for {spec.cpus:g}")
 
     async def create(self, spec: SandboxSpec) -> Sandbox:
-        self.check(spec)
+        _check_network(spec)
         name = f"minicomb-{uuid4().hex}"
         image = name if spec.build else spec.image
         if not image:
@@ -163,8 +152,8 @@ class DockerProvider:
                 await _set_up(image, spec.setup, name + SET_UP, limit_s=spec.lifetime_s)
                 image = name + SET_UP
             # This ends even when it is cancelled, so that `stop` finds the container.
-            await _to_the_end(_start(image, name, spec))
-            shell = await _docker("exec", name, *SHELL, ":")
+            await to_the_end(_start(image, name, spec))
+            shell = await _docker("exec", name, "bash", "-c", ":")
             if shell.exit_code:
                 kind = FileProblem if spec.build else MinicombError
                 raise kind(f"the image cannot be a sandbox, because bash does not run in it: {_said(shell)}")
@@ -174,14 +163,23 @@ class DockerProvider:
             raise
         return sandbox
 
+    async def stop(self, id: str) -> None:
+        await to_the_end(_remove(id))
+
+    async def forget(self, saved: str) -> None:
+        """Docker has no saves."""
+
 
 class DockerSandbox:
     """One container. The images that were built for it have the same name, and that name with SET_UP."""
 
     def __init__(self, name: str, spec: SandboxSpec) -> None:
+        self.id = name
         self._name = name
         self._spec = spec
         self._variables = _variables(spec.env)
+        self._restarting = asyncio.Lock()
+        """Held during a restart, because a container looks as if it had ended in the middle of one."""
 
     async def exec(
         self,
@@ -200,21 +198,34 @@ class DockerSandbox:
         options = [word for name in variables for word in ("--env", name)]
         if cwd is not None:
             options += ["--workdir", cwd]
-        mark = uuid4().hex
-        arguments = ["exec", "--interactive", *options, self._name, *SHELL, RUN, "bash", mark]
-        given = f"{command}\0{stdin or ''}"
-        running = asyncio.create_task(
-            _docker(*arguments, env=variables, stdin=given, on_output=on_output, limit_s=None)
-        )
+        output: list[str] = []
+        errors: list[str] = []
+
+        def receive(text: str) -> None:
+            output.append(text)
+            if on_output:
+                on_output(text)
+
+        async with self._restarting:
+            pass
+        # When `docker exec` is killed, what it started goes on. Docker can end that only with the whole container, and
+        # also drops what it had not started yet.
         try:
             async with asyncio.timeout(timeout_s):
-                result = await asyncio.shield(running)
+                result = await _docker(
+                    *("exec", "--interactive", *options, self._name, "bash", "-c", RUN),
+                    env=variables,
+                    stdin=f"{command}\0{stdin or ''}",
+                    on_output=receive,
+                    on_error=errors.append,
+                    limit_s=None,
+                )
         except TimeoutError:
-            await _to_the_end(self._kill(mark, running))
-            return replace(running.result(), exit_code=124)
+            await self.restart()
+            return ExecResult(124, "".join(output), "".join(errors))
         except BaseException:
             with suppress(MinicombError):
-                await _to_the_end(self._kill(mark, running))
+                await self.restart()
             raise
         if result.exit_code:
             await self._check_running()
@@ -223,8 +234,9 @@ class DockerSandbox:
     async def upload(self, source: Path, target: str) -> None:
         _check_absolute(target)
         with tempfile.TemporaryFile() as archive:
-            await _to_the_end(asyncio.to_thread(_pack, source, target, archive))
-            await self._check(await _docker("exec", self._name, "bash", "-c", EMPTY, target))
+            await in_thread(_pack, source, target, archive)
+            # To the end, because it would go on after a cancellation and delete what the next upload brings.
+            await self._check(await to_the_end(_docker("exec", self._name, "bash", "-c", EMPTY, target)))
             limit_s = self._spec.lifetime_s
             await self._check(await _docker("cp", "-", f"{self._name}:/", stdin=archive, limit_s=limit_s))
 
@@ -236,35 +248,24 @@ class DockerSandbox:
                 await self._check_running()
                 raise FileProblem(f"the sandbox has no folder {source}")
             await self._check(copied)
-            await _to_the_end(asyncio.to_thread(_unpack, archive, target))
+            try:
+                await in_thread(unpack, archive, target)
+            except tarfile.TarError as error:
+                raise TransientError(f"docker cp gave a broken archive: {error}") from error
+
+    async def save(self, folder: str, keep_s: float) -> str:
+        raise MinicombError("docker cannot save a sandbox")
+
+    async def restart(self) -> None:
+        # To the end, because a container that is stopped and not started again would look like one that has ended.
+        await self._check(await to_the_end(self._restart()))
+
+    async def _restart(self) -> ExecResult:
+        async with self._restarting:
+            return await _docker("restart", "-t", "0", self._name)
 
     async def stop(self) -> None:
-        await _to_the_end(self._remove())
-
-    async def _remove(self) -> None:
-        removed = await _docker("rm", "--force", "--volumes", self._name)
-        said = removed.stderr.lower()
-        if removed.exit_code and "no such container" not in said and "already in progress" not in said:
-            raise _error(_said(removed))
-        # Only the names go while another sandbox has the same image, because that has a name of its own for it.
-        built = [self._name] if self._spec.build else []
-        if self._spec.setup:
-            built.append(self._name + SET_UP)
-        if built:
-            await _docker("image", "rm", *built)
-
-    async def _kill(self, mark: str, running: asyncio.Task[ExecResult]) -> None:
-        """Kill a command and everything it started, and wait for `running`, which is its `docker exec`."""
-        try:
-            async with asyncio.timeout(KILL_LIMIT_S):
-                ended = False
-                while not ended:  # More than once, because the command may not have begun yet.
-                    await _docker("exec", self._name, "bash", "-c", KILL, mark)
-                    ended, _ = await asyncio.wait([running], timeout=0.2)
-        except TimeoutError:
-            running.cancel()
-            await self.stop()
-            raise TransientError("a command could not be killed, so its sandbox was removed") from None
+        await to_the_end(_remove(self._name))
 
     async def _check(self, result: ExecResult) -> None:
         """Raise when a part of a copy failed."""
@@ -274,10 +275,21 @@ class DockerSandbox:
 
     async def _check_running(self) -> None:
         """Tell a call that failed from a sandbox that ended, because Docker may give only an exit code for both."""
-        state = await _docker("container", "inspect", "--format", "{{.State.Running}}", self._name)
+        async with self._restarting:
+            state = await _docker("container", "inspect", "--format", "{{.State.Running}}", self._name)
         if state.stdout.strip() != "true":
             reason = state.stderr.strip() or "its lifetime_s may be too short"
-            raise TransientError(f"the sandbox has ended: {reason}")
+            raise SandboxEnded(f"the sandbox has ended: {reason}")
+
+
+async def _remove(name: str) -> None:
+    """Remove a container, and the images that were built for it."""
+    removed = await _docker("rm", "--force", "--volumes", name)
+    said = removed.stderr.lower()
+    if removed.exit_code and "no such container" not in said and "already in progress" not in said:
+        raise _error(_said(removed))
+    # Fails for those that were never built. While another sandbox has the same image, only these names of it go.
+    await _docker("image", "rm", name, name + SET_UP)
 
 
 def _variables(env: Mapping[str, str]) -> dict[str, str]:
@@ -290,17 +302,35 @@ def _variables(env: Mapping[str, str]) -> dict[str, str]:
     return {f"{VARIABLE}{name}": value for name, value in env.items()}
 
 
+def _check_network(spec: SandboxSpec) -> None:
+    if spec.reachable and not spec.network:
+        raise SettingsError(
+            f"docker cannot open a closed network for {', '.join(spec.reachable)} alone; set `network = true`, or "
+            "use another sandbox provider, such as `modal`"
+        )
+
+
+async def _count_cpus() -> int | SettingsError:
+    try:
+        asked = await _docker("info", "--format", "{{.NCPU}}", limit_s=ANSWER_S)
+    except MinicombError as error:
+        return SettingsError(str(error))
+    # Docker 26 says 0 when nothing answers it.
+    return int(asked.stdout.strip() or 0) or SettingsError(f"docker: {asked.stderr.strip()}")
+
+
 def _check_absolute(folder: str) -> None:
     if not folder.startswith("/"):
         raise ValueError(f'the path of a folder in a sandbox has to be absolute, and "{folder}" is not')
 
 
 async def _start(image: str, name: str, spec: SandboxSpec) -> None:
+    ends_at = math.ceil(time.time() + spec.lifetime_s)
     await _checked(
         *("run", "--detach", "--rm", "--init", "--pull", "never", "--name", name, "--user", "0"),
         *("--cpus", f"{spec.cpus:g}", "--memory", f"{spec.memory_mb}m", "--pids-limit", str(PROCESSES)),
         *(() if spec.network else ("--network", "none")),
-        *("--entrypoint", "sh", image, "-c", LIVE, str(math.ceil(spec.lifetime_s))),
+        *("--entrypoint", "sh", image, "-c", LIVE, str(ends_at)),
     )
 
 
@@ -332,7 +362,8 @@ async def _set_up(image: str, script: str, name: str, *, limit_s: float) -> None
         )
         built = await _docker("build", "--tag", name, folder, limit_s=limit_s)
     if built.exit_code:
-        raise TransientError(f"the setup of the sandbox failed:\n{_end_of_log(built)}")
+        kind = MinicombError if NOT_FOUND.search(_said(built)) else TransientError
+        raise kind(f"the setup of the sandbox failed:\n{_end_of_log(built)}")
 
 
 def _pack(source: Path, target: str, archive: IO[bytes]) -> None:
@@ -340,61 +371,9 @@ def _pack(source: Path, target: str, archive: IO[bytes]) -> None:
 
     Unpacked in `target` itself, Docker would refuse links that lead out of it.
     """
-
-    def owned_by_root(member: tarfile.TarInfo) -> tarfile.TarInfo:
-        member.uid = member.gid = 0
-        member.uname = member.gname = ""
-        return member
-
     with tarfile.open(fileobj=archive, mode="w") as tar:
-        tar.add(source.resolve(), target.strip("/"), filter=owned_by_root)
+        add(tar, source.resolve(), target.strip("/"))
     archive.seek(0)
-
-
-def _unpack(archive: IO[bytes], target: Path) -> None:
-    """Replace `target` with the folder in `archive`.
-
-    An agent chose what is in it, and still nothing is written outside `target`: everything has to be new, and in a
-    folder that was made here, so never behind a link.
-    """
-    if target.is_symlink():
-        target.unlink()
-    elif target.exists():
-        shutil.rmtree(target)
-    target.mkdir(parents=True)
-    folders = {PurePosixPath()}
-
-    def place(name: str) -> Path:
-        path = PurePosixPath(name)
-        if path.parent not in folders:
-            raise MinicombError(f"the files of the sandbox have {name}, but not its folder")
-        return target / path
-
-    archive.seek(0)
-    try:
-        with tarfile.open(fileobj=archive, mode="r:") as tar:
-            for member in tar:
-                path = place(member.name)
-                if path == target:
-                    continue
-                if member.isdir():
-                    path.mkdir()
-                    # We must be able to fill the folder now, and to remove it later.
-                    path.chmod(member.mode & 0o777 | 0o700)
-                    folders.add(PurePosixPath(member.name))
-                elif member.issym():
-                    path.symlink_to(member.linkname)
-                elif member.islnk():
-                    os.link(place(member.linkname), path, follow_symlinks=False)
-                elif content := tar.extractfile(member):
-                    with path.open("xb") as file:
-                        shutil.copyfileobj(content, file)
-                    path.chmod(member.mode & 0o777)
-                    # `make` compares times.
-                    os.utime(path, (member.mtime, member.mtime))
-                # The rest are pipes and devices, which are not files to keep.
-    except tarfile.TarError as error:
-        raise TransientError(f"docker cp gave a broken archive: {error}") from error
 
 
 async def _docker(
@@ -403,6 +382,7 @@ async def _docker(
     stdin: str | IO[bytes] | None = None,
     stdout: IO[bytes] | None = None,
     on_output: Callable[[str], None] | None = None,
+    on_error: Callable[[str], None] | None = None,
     limit_s: float | None = LIMIT_S,
 ) -> ExecResult:
     """Run the `docker` command, and kill it when the call is cancelled."""
@@ -418,15 +398,13 @@ async def _docker(
             start_new_session=True,
         )
     except FileNotFoundError:
-        raise SettingsError(
-            "there is no `docker` command; install Docker, or set `use` to another sandbox provider"
-        ) from None
+        raise SettingsError(NO_DOCKER) from None
     try:
         async with asyncio.timeout(limit_s):
             _, output, errors = await asyncio.gather(
                 _write(process.stdin, stdin if isinstance(stdin, str) else ""),
                 _read(process.stdout, on_output),
-                _read(process.stderr),
+                _read(process.stderr, on_error),
             )
             return ExecResult(await process.wait(), output, errors)
     except TimeoutError:
@@ -468,7 +446,11 @@ async def _checked(*arguments: str, limit_s: float = LIMIT_S) -> None:
 
 
 def _end_of_log(built: ExecResult) -> str:
+    """What the step that failed printed, and Docker's reason. A terminal has room only for the beginning, so what the
+    log has before that may not be there."""
     log = _said(built)
+    if failed := FAILED.search(log):
+        log = "\n".join(re.findall(rf"^#{failed[1]} (?:\d+\.\d+ |(?=\[|resolve |ERROR: ))(.*)$", log, re.MULTILINE))
     return log if len(log) <= LOG_END else "...\n" + log[-LOG_END:].partition("\n")[2]
 
 
@@ -479,18 +461,3 @@ def _said(result: ExecResult) -> str:
 def _error(said: str) -> MinicombError:
     passing = any(sign in said.lower() for sign in PASSING)
     return (TransientError if passing else MinicombError)(f"docker: {said.strip().removeprefix('docker: ')}")
-
-
-async def _to_the_end[T](work: Coroutine[Any, Any, T]) -> T:
-    """Wait for `work` to end, however often this is cancelled, and pass the cancellation on afterwards."""
-    task = asyncio.create_task(work)
-    cancelled = False
-    while not task.done():
-        try:
-            await asyncio.wait([task])
-        except asyncio.CancelledError:
-            cancelled = True
-    if cancelled:
-        task.exception()  # Python logs an exception that nobody looked at.
-        raise asyncio.CancelledError
-    return task.result()

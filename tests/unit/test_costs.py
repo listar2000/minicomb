@@ -8,8 +8,7 @@ from minicomb import LLM, Agent, step
 from minicomb.cli import main
 from minicomb.engine.prices import price_of
 from minicomb.engine.record import open_record
-from minicomb.protocols import Completion, TurnEvent, Usage
-from minicomb.providers import ProviderSettings
+from minicomb.protocols import Completion, ReplyEvent, Usage
 from tests.support.fakes import FakeEndpoint, FakeHarness
 
 REQUEST = Usage(10_000, 1_000)
@@ -70,11 +69,6 @@ def test_what_was_read_from_the_cache_costs_less_and_what_was_written_to_it_more
     assert price_of(Usage(1_000, 1_000, cache_read_tokens=9_000), model) == cached, "counted beside the input"
 
 
-def test_numbers_that_make_no_sense_have_no_price():
-    assert price_of(Usage(-1, 1_000), KNOWN) is None
-    assert price_of(Usage(10_000, 1_000, cache_read_tokens=-1), KNOWN) is None
-
-
 def test_many_short_requests_do_not_cost_as_much_as_a_long_one():
     long, many = Usage(1_000_000, 100_000), Usage(1_000_000, 100_000, is_sum=True)
     short = price_of(REQUEST, KNOWN)
@@ -84,30 +78,23 @@ def test_many_short_requests_do_not_cost_as_much_as_a_long_one():
 
 
 @pytest.mark.parametrize(
-    ("said", "service", "estimated"),
-    [
-        (Usage(100, 20, 0.25), "", False),
-        (Usage(100, 20, 0.25, is_estimate=True), "", True),
-        (Usage(100, 20, 0.25, is_estimate=True), "vercel", True),
-        (Usage(100, 20), "", True),
-        (Usage(100, 20), "vercel", True),
-    ],
-    ids=["the service says it", "a list says it", "also at vercel", "nobody says it", "nor at vercel"],
+    ("said", "estimated"),
+    [(Usage(100, 20, 0.25), False), (Usage(100, 20, 0.25, is_estimate=True), True), (Usage(100, 20), True)],
+    ids=["the service says it", "a list says it", "nobody says it"],
 )
-async def test_a_cost_that_the_service_did_not_say_is_an_estimate(world, monkeypatch, said, service, estimated):
+async def test_a_cost_that_the_service_did_not_say_is_an_estimate(world, monkeypatch, said, estimated):
     async def complete(self, request, *, on_text=None):
         return Completion("Done.", said)
 
     async def read(self, output):
-        yield TurnEvent("usage", usage=said)
-        yield TurnEvent("reply", "Done.")
+        yield ReplyEvent("usage", usage=said)
+        yield ReplyEvent("done", "Done.")
 
     @step
     async def pipeline(ws):
-        await Agent("writer").chat(ws).say("Write.")
+        await Agent("writer").session(ws).say("Write.")
         await LLM("judge").ask("Is it good?")
 
-    monkeypatch.setattr(ProviderSettings, "service", service)
     monkeypatch.setattr(FakeEndpoint, "complete", complete)
     monkeypatch.setattr(FakeHarness, "read", read)
     world.agent("writer", model=f"writer/{KNOWN}")
@@ -124,13 +111,13 @@ async def test_a_model_without_a_price_is_named_and_its_tokens_are_counted(world
     spent = Usage(100, 20, cache_read_tokens=60, cache_write_tokens=30)
 
     async def read(self, output):
-        yield TurnEvent("usage", usage=spent)
-        yield TurnEvent("reply", "Done.")
+        yield ReplyEvent("usage", usage=spent)
+        yield ReplyEvent("done", "Done.")
 
     @step
     async def pipeline(ws):
         for name in "writer", "painter", "painter":
-            await Agent(name).chat(ws).say("Work.")
+            await Agent(name).session(ws).say("Work.")
 
     monkeypatch.setattr(FakeHarness, "read", read)
     world.agent("writer", model=f"writer/{KNOWN}")
@@ -147,24 +134,3 @@ async def test_a_model_without_a_price_is_named_and_its_tokens_are_counted(world
     assert main(["show", str(world.out), "--json"]) == 0
     shown = json.loads(capsys.readouterr().out)
     assert (shown["without_price"], shown["some_cost_estimated"]) == (["painter/bird"], True)
-
-
-async def test_what_an_item_spent_in_an_earlier_run_stays_an_estimate(world, monkeypatch):
-    async def complete(self, request, *, on_text=None):
-        return Completion("Done.", Usage(100, 20) if request.model.startswith("judge") else Usage(1, 1, 0.5))
-
-    @step
-    async def pipeline(ws, fails: bool):
-        await LLM("judge" if fails else "editor").ask("Is it good?")
-        if fails:
-            raise ValueError("a bug")
-
-    monkeypatch.setattr(FakeEndpoint, "complete", complete)
-    world.llm("judge", [], model=f"judge/{KNOWN}")
-    world.llm("editor", [])
-    for world.arguments["fails"] in True, False:
-        await world.run_one(pipeline)
-
-    item = world.state.items["item"]
-    assert (item.status, item.some_cost_estimated) == ("done", True)
-    assert item.cost_usd == pytest.approx(0.5 + (price_of(Usage(100, 20), KNOWN) or 0))

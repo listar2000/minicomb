@@ -22,12 +22,12 @@ READING = "/reading"
 """Where an agent's sandbox holds the folders passed as `reading`, one folder for each name."""
 
 MEMORY = "/memory"
-"""Where an agent's sandbox holds what the harness has to know in the next turn of the chat."""
+"""Where an agent's sandbox holds what the harness has to know in the next reply of the session."""
 
 
 @dataclass(frozen=True)
 class Usage:
-    """What a turn, a completion or a trial spent."""
+    """What a reply, a completion or a trial spent."""
 
     input_tokens: int = 0
     output_tokens: int = 0
@@ -56,15 +56,19 @@ class SandboxSpec:
     cpus: float = 2
     memory_mb: int = 4096
     network: bool = True
-    reachable: str | None = None
-    """The one host that can be reached even when `network` is False, over HTTPS. An agent's sandbox needs its model's
-    service. A provider that cannot do this raises `SettingsError`, rather than open or close the whole network."""
+    reachable: tuple[str, ...] = ()
+    """The only hosts that can be reached when `network` is False, over HTTPS. Agents need the services of their models.
+    A provider that cannot do this raises `SettingsError`, rather than open or close the whole network."""
     env: Mapping[str, str] = field(default_factory=dict)
     setup: str = ""
     """A bash script to run on top of the image, as root and with a network. The provider keeps what comes of it for the
     next sandbox with the same image and script, because hundreds may start at once. The script does not get `env`."""
     lifetime_s: float = 6 * 3600
     """The provider stops the sandbox after this long, even if minicomb has died."""
+    saved: str | None = None
+    """What `Sandbox.save` returned, to start with the folder that it saved. Only for a provider that has `saves`. The
+    provider may then keep the image, size and network of the sandbox that was saved. Raise `SaveGone` when there is no
+    such save."""
 
 
 @dataclass(frozen=True)
@@ -79,10 +83,13 @@ class Sandbox(Protocol):
     """One running sandbox. Commands in it run as root, whatever user the image names. Its folders are given as absolute
     paths.
 
-    `exec`, `upload` and `download` raise `TransientError` when the sandbox has ended, for example after its
-    `lifetime_s`, also when it ends during the call. A platform may then report an ordinary exit code, such as 137, so a
-    plug-in has to look.
+    Every method but `stop` raises `SandboxEnded` when the sandbox has ended, for example after its `lifetime_s`, also
+    when it ends during the call. A platform may then report an ordinary exit code, such as 137, so a plug-in has to
+    look.
     """
+
+    id: str
+    """The name that the platform has for it."""
 
     async def exec(
         self,
@@ -97,8 +104,9 @@ class Sandbox(Protocol):
         """Run `command` in bash and wait for it.
 
         A nonzero exit is a result, not an error. On timeout the command is killed and the exit code is 124. When the
-        call is cancelled, the command is killed too. `on_output` receives standard output as it arrives. Secrets
-        belong in `env` or `stdin`, never in `command`.
+        call is cancelled, the command is killed too. In both cases, everything else that runs in the sandbox may end
+        with it. `on_output` receives standard output as it arrives. Secrets belong in `env` or `stdin`, never in
+        `command`.
 
         The call returns soon after the command itself has ended, even if a process that it left in the background
         holds the output open. That process goes on running, but what it still prints may be lost, and printing may end
@@ -119,6 +127,17 @@ class Sandbox(Protocol):
         """
         ...
 
+    async def save(self, folder: str, keep_s: float) -> str:
+        """Keep a copy of a folder at the provider for this long, and return what `SandboxSpec.saved` takes. Commands go
+        on running meanwhile. A file that did not change since `sync` is whole in the copy. Only called when the
+        provider has `saves`."""
+        ...
+
+    async def restart(self) -> None:
+        """End everything that runs in the sandbox, and keep its files. Its `lifetime_s` may start again. Only called
+        when the provider has no `mounts`."""
+        ...
+
     async def stop(self) -> None:
         """Remove the sandbox. Stopping twice is fine."""
         ...
@@ -127,6 +146,12 @@ class Sandbox(Protocol):
 @runtime_checkable
 class SandboxProvider(Protocol):
     """A platform that creates sandboxes, such as Docker or Modal."""
+
+    mounts: bool
+    """Whether root in its sandboxes may do all that root may do on a Linux machine, such as mount file systems and make
+    networks and control groups. Then one sandbox can hold all views of an item."""
+    saves: bool
+    """Whether it has `Sandbox.save`. Otherwise an item starts again from nothing when its sandbox is lost."""
 
     async def create(self, spec: SandboxSpec) -> Sandbox:
         """Start a sandbox.
@@ -137,13 +162,21 @@ class SandboxProvider(Protocol):
         """
         ...
 
+    async def stop(self, id: str) -> None:
+        """Remove the sandbox with this ID, which an earlier run may have left. It is fine if it is gone."""
+        ...
+
+    async def forget(self, saved: str) -> None:
+        """Delete a save. It is fine if it is gone. Newer saves stay whole."""
+        ...
+
 
 # Models
 
 
 @dataclass(frozen=True)
 class Message:
-    """One message of a chat."""
+    """One message of a session."""
 
     role: Literal["system", "user", "assistant"]
     text: str
@@ -188,21 +221,21 @@ class Endpoint(Protocol):
 
 
 @dataclass(frozen=True)
-class TurnEvent:
-    """What happened in an agent's turn.
+class ReplyEvent:
+    """What happened in an agent's reply.
 
     - `text`: the agent wrote `text`. A whole message at a time is enough. Word by word, the output of a few hundred
       agents keeps a processor busy.
     - `tool`: the agent uses a tool, and `text` describes it.
-    - `usage`: what was spent since the last such event. A turn without any counts as one whose cost is unknown.
-    - `reply`: the turn is over, and `text` is the agent's last message.
-    - `failed`: the turn is over without a reply, and `text` says why. `may_pass` says whether the same turn may work if
-      it is sent again.
+    - `usage`: what was spent since the last such event. A reply without any counts as one whose cost is unknown.
+    - `done`: the reply is over, and `text` is the agent's last message.
+    - `failed`: the reply broke off, and `text` says why. `may_pass` says whether it may work
+      if the message is sent again.
 
-    If a program goes on after a `reply` or a `failed`, the last one counts.
+    If a program goes on after a `done` or a `failed`, the last one counts.
     """
 
-    kind: Literal["text", "tool", "usage", "reply", "failed"]
+    kind: Literal["text", "tool", "usage", "done", "failed"]
     text: str = ""
     usage: Usage = Usage()
     may_pass: bool = False
@@ -212,12 +245,13 @@ class TurnEvent:
 class Harness(Protocol):
     """A program that lets a model work inside a sandbox, such as Claude Code.
 
-    A harness only describes its program: how to install it, how to run it for one turn, and how to read what it prints.
-    Minicomb does everything else around the turn, and in the same way for each: it starts and stops the program, copies
-    the workspace, sends a turn again, keeps the session and replaces keys. The program itself makes the calls to the
-    model. It knows the providers and their models, signs in, writes the requests, and says what they cost.
+    A harness only describes its program: how to install it, how to run it for one reply, and how to read what it
+    prints. Minicomb does everything else around the reply, and in the same way for each: it starts and stops the
+    program, copies the workspace, sends a message again, keeps the session and replaces keys. The program itself makes
+    the calls to the model. It knows the providers and their models, signs in, writes the requests, and
+    says what they cost.
 
-    All chats of a run use the same object, so it must not remember anything about one of them.
+    All sessions of a run use the same object, so it must not remember anything about one of them.
     """
 
     install: str
@@ -225,7 +259,7 @@ class Harness(Protocol):
     first command that fails. It has to install a fixed version, because its result is kept."""
 
     run: str
-    """A bash script for one turn. It gets the message as its standard input, and starts in `WORKSPACE`. It has these
+    """A bash script for one reply. It gets the message as its standard input, and starts in `WORKSPACE`. It has these
     variables:
 
     - `MODEL`, the ID of the model
@@ -235,28 +269,28 @@ class Harness(Protocol):
     - `MODEL_URL`, the address of the service
     - `MODEL_KEY`, its key, or nothing when it has none
     - `MODEL_OPTIONS`, a JSON object with the agent's `options`, which are the program's own settings
-    - `MEMORY`, a folder that is empty before the first turn and stays until the end of the chat
+    - `MEMORY`, a folder that is empty before the first reply and stays until the end of the session
 
     They are not exported, so the program and the agent's commands see only what the script passes on.
 
-    The chat has to go on where the last turn ended, so whatever that takes belongs in `$MEMORY`. A turn that fails is
-    forgotten: minicomb puts the folder back as it was before. To stop a turn, minicomb interrupts the program as Ctrl-C
-    does. The program has ten seconds to save what it did, because the chat remembers such a turn. Then everything that
-    the turn started is killed.
+    The session has to go on where the last reply ended, so whatever that takes belongs in `$MEMORY`. A reply that fails
+    is forgotten: minicomb puts the folder back as it was before. To stop a reply, minicomb interrupts the program as
+    Ctrl-C does. The program has ten seconds to save what it did, because the session remembers such a reply. Then
+    everything that the reply started is killed.
     """
 
     session: str | None
     """Which file in `$MEMORY` tells how the agent worked: what it thought, each tool call and what came back. The path
     may contain `*`. Each line of the file is a JSON object, in the program's own form. None when there is no such file.
 
-    Minicomb saves it after each turn, also after one that was stopped, and replaces the keys in it. It finds only a
+    Minicomb saves it after each reply, also after one that was stopped, and replaces the keys in it. It finds only a
     whole key, so the file should not repeat a text in another form."""
 
-    def read(self, output: AsyncIterator[str]) -> AsyncIterator[TurnEvent]:
+    def read(self, output: AsyncIterator[str]) -> AsyncIterator[ReplyEvent]:
         """Turn what `run` prints into events, usually as an async generator. `output` gives each line as it arrives,
         without its end.
 
-        When neither a `reply` nor a `failed` comes of it, the turn has failed, and the error shows the end of what the
+        When neither a `done` nor a `failed` comes of it, the reply has failed, and the error shows the end of what the
         program printed as standard error.
         """
         ...

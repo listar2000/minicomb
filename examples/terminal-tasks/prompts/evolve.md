@@ -11,4 +11,4 @@ Then read `task/tests/test_outputs.py` again, once for each variant, as someone 
 
 Each variant, with what the machine shows, has to settle each thing that a test looks at. Search for sentences with two readings. "One row per station" is one: does a station without readings get a row? Either the request says it, or the tests take both. You may repair such a sentence in `variants/1.md` too, and leave the rest of it as it is. This message may end with what a judge found in the task. Settle each point in the same way.
 
-You may change only the files in `variants/` and `task/tests/test_outputs.py`. Afterwards the tests run again with the task's own solution and with one that does nothing.
+Afterwards the tests run again with the task's own solution and with one that does nothing.

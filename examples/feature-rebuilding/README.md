@@ -37,15 +37,15 @@ minicomb run pipeline.py:rebuild_feature items/ --out runs/first
 minicomb show runs/first
 ```
 
-A finished task is in `runs/first/results/<item>/task/`. With the default models, one input took 40 minutes and about $4.40.
+A finished task is in `runs/first/results/<item>/task/`. With the default models, one input took 42 minutes and about $5.00.
 
 ## Source
 
-[CodeMidas](https://arxiv.org/abs/2609.22068) by Xiaomi's LLM Core team and three universities, who made some of the coding tasks for the MiMo models in this way. We follow section 3 of the paper. It has neither code nor prompts, so both are ours, except for some rules in the prompts. [The notes](NOTES.md) compare them step by step.
+[CodeMidas](https://arxiv.org/abs/2609.22068) by Xiaomi's LLM Core team and three universities, who made some of the coding tasks for the MiMo models in this way. We follow section 3 of the paper. It has neither code nor prompts, so both are ours, except for some rules in the prompts. [The notes](NOTES.md) say where they differ.
 
 ## Good to know
 
-- **It keeps few tasks.** In our last two runs, it made four and kept none, because the judge found a fault in each. [The notes](NOTES.md#what-our-runs-made) have the details.
+- **It keeps few tasks.** In our last three runs, it made five and kept one, because the judge found a fault in each of the others. [The notes](NOTES.md#what-our-runs-made) have the details.
 - **Read the failures before you use a task.** Two that an earlier version kept were hard only because the description left a point open.
 - **The tests run where the solver worked,** so a solver that cheats could disturb them. Nothing checks for that.
 - **A finished task contains the project's code,** so the project's licence holds for it.

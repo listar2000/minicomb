@@ -1,16 +1,19 @@
 """How minicomb runs the program that a harness describes."""
 
 import json
-from dataclasses import replace
+import os
 
 import pytest
 
 from minicomb import Agent, MinicombError, open_sandbox, step
-from minicomb.engine.record import open_record
-from minicomb.engine.runner import run_pipeline
-from minicomb.protocols import TurnEvent
+from minicomb.engine.secrets import Secrets
+from minicomb.pipeline.harness import HarnessSession
+from minicomb.plugins.endpoint import OpenAIEndpoint
+from minicomb.protocols import ReplyEvent, SandboxSpec
 from minicomb.providers import ProviderSettings
-from tests.support.world import KEY, KEY_ENV
+from minicomb.settings import AgentSettings, load_plugin
+from tests.support.fakes import FakeSandbox
+from tests.support.world import write_files
 
 
 class Program:
@@ -22,7 +25,7 @@ class Program:
 
     async def read(self, output):
         async for line in output:
-            yield TurnEvent(**json.loads(line))
+            yield ReplyEvent(**json.loads(line))
 
 
 class Repeats(Program):
@@ -31,53 +34,29 @@ class Repeats(Program):
     run = """
         given=$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' \\
             "$MODEL" "$MODEL_URL" "$MODEL_KEY" "$MODEL_OPTIONS" "$(ls -A "$MEMORY")" "$(cat)" "$(pwd)" "$(env)")
-        python3 -c 'import json, sys; print(json.dumps({"kind": "reply", "text": sys.argv[1]}))' "$given"
+        python3 -c 'import json, sys; print(json.dumps({"kind": "done", "text": sys.argv[1]}))' "$given"
     """
 
 
 async def test_a_program_gets_all_it_needs_and_exports_none_of_it(world):
     @step
     async def pipeline(ws):
-        return json.loads(await Agent("helper").chat(ws).say("Look\naround."))
+        return json.loads(await Agent("helper").session(ws).say("Look\naround."))
 
-    world.agent("helper", harness=f"{__name__}:Repeats", options={"effort": "low"})
+    world.agent("helper", harness=f"{__name__}:Repeats", options={"effort": "low"}, env={"BIRDS_REGION": "north"})
     item = await world.run_one(pipeline)
 
     *given, folder, exported = item.value
     assert given == ["helper/1", "http://fake.invalid", "[secret]", '{"effort": "low"}', "", "Look\naround."]
     assert folder.endswith("/workspace")
-    assert "PATH=" in exported
+    assert "BIRDS_REGION=north" in exported
     assert not {"MODEL", "MEMORY"} & {line.split("=")[0].split("_")[0] for line in exported.splitlines()}
-
-
-class Tells(Program):
-    """It replies with what it learns about the service that has the model."""
-
-    run = """
-        printf '{"kind": "reply", "text": "%s"}\\n' "$MODEL_PROVIDER, $MODEL_REGION, $BIRDS_REGION"
-    """
-
-
-async def test_a_program_learns_which_service_has_the_model_if_minicomb_knows_it(world):
-    @step
-    async def pipeline(ws):
-        async with open_sandbox() as sandbox:
-            elsewhere = (await sandbox.exec('echo "[$BIRDS_REGION]"')).stdout.strip()
-        return [await Agent(name).chat(ws).say("Look.") for name in ("knows", "asks")] + [elsewhere]
-
-    world.agent("knows", harness=f"{__name__}:Tells", provider="aws", env={"BIRDS_REGION": "north"})
-    world.agent("asks", harness=f"{__name__}:Tells")
-    aws = ProviderSettings("aws", use="bedrock", region="eu-west-1", key_env=KEY_ENV).completed()
-    settings = replace(world.settings, providers={**world.settings.providers, "aws": aws})
-    await run_pipeline(pipeline, None, world.out, settings)
-
-    assert open_record(world.out).item("item").value == ["bedrock, eu-west-1, north", ", , ", "[]"]
 
 
 async def test_only_the_sandbox_of_an_agent_has_its_program_and_reaches_its_model(world):
     @step
     async def pipeline(ws):
-        await Agent("helper").chat(ws).say("Look around.")
+        await Agent("helper").session(ws).say("Look around.")
         async with open_sandbox():
             pass
 
@@ -85,30 +64,32 @@ async def test_only_the_sandbox_of_an_agent_has_its_program_and_reaches_its_mode
     await world.run_one(pipeline)
 
     agents, other = (sandbox.spec for sandbox in world.sandboxes)
-    assert agents.setup.endswith("echo installed")
-    assert (agents.reachable, other.setup, other.reachable) == ("fake.invalid", "", None)
+    assert "echo installed" in agents.setup
+    assert (agents.reachable, other.setup, other.reachable) == (("fake.invalid",), "", ())
 
 
 @pytest.mark.parametrize(
-    ("url", "status"),
-    [("https://fake.invalid/v1", "done"), ("http://fake.invalid", "failed"), ("https://fake.invalid:8443", "failed")],
+    ("harness", "told"), [("pi", "MODEL_PROVIDER=amazon-bedrock"), ("claude-code", "CLAUDE_CODE_USE_BEDROCK=1")]
 )
-async def test_without_a_network_an_agent_needs_a_model_that_https_reaches(world, url, status):
-    @step
-    async def pipeline(ws):
-        await Agent("helper").chat(ws).say("Look around.")
+async def test_on_bedrock_a_program_gets_the_region_and_the_key_where_it_looks_for_them(tmp_path, harness, told):
+    script = '#!/bin/sh\nenv > ../environment\necho "$@" > ../arguments\nexit 3\n'
+    write_files(tmp_path, dict.fromkeys(("opt/pi/pi", "bin/claude"), script))
+    for program in ("opt/pi/pi", "bin/claude"):
+        (tmp_path / program).chmod(0o755)
+    (tmp_path / "workspace").mkdir()
+    sandbox = FakeSandbox(SandboxSpec(env={"PATH": f"{tmp_path}/bin:{os.environ['PATH']}"}), tmp_path)
+    provider = ProviderSettings("aws", use="bedrock", region="eu-west-1").completed()
+    agent, endpoint = AgentSettings(harness=harness, model="a"), OpenAIEndpoint(provider.url, "sk-fake-123")
+    session = HarnessSession(load_plugin("harness", harness, {}), sandbox, agent, provider, endpoint, Secrets([]))
 
-    world.agent("helper", harness=f"{__name__}:Repeats")
-    settings = replace(
-        world.settings,
-        providers={"fake": replace(world.settings.provider("fake"), url=url)},
-        sandboxes={"default": replace(world.settings.sandboxes["default"], network=False)},
-    )
-    await run_pipeline(pipeline, None, world.out, settings)
+    with pytest.raises(MinicombError, match="exit code 3"):
+        await session.reply("Look.", limit_s=60, on_event=lambda event: None)
 
-    item = open_record(world.out).item("item")
-    assert item.status == status
-    assert ("over HTTPS" in (item.reason or "")) == (status == "failed")
+    environment = (tmp_path / "environment").read_text()
+    assert {told, "AWS_BEARER_TOKEN_BEDROCK=sk-fake-123", "AWS_REGION=eu-west-1"} <= {*environment.splitlines()}
+    assert "ANTHROPIC_AUTH_TOKEN" not in environment
+    arguments = (tmp_path / "arguments").read_text()
+    assert "--model" in arguments and "sk-fake-123" not in arguments, "anyone on the machine can list them"
 
 
 class Remembers(Program):
@@ -127,68 +108,57 @@ class Remembers(Program):
                 fi
                 ;;
             wait | hang)
-                [[ $message == hang ]] || trap 'note interrupted; exit' INT
-                (trap '' INT; echo $BASHPID > ../stubborn; exec sleep 60) &
-                sleep 60 & wait
+                if [[ $message == hang ]]; then trap '' INT; else trap 'note interrupted; exit' INT; fi
+                sleep 60 &> /dev/null & wait
                 ;;
         esac
-        echo '{"kind": "reply", "text": "Yes."}'
+        echo '{"kind": "done", "text": "Yes."}'
     """
     session = "log-*.jsonl"
 
 
 @pytest.mark.parametrize(("message", "noted"), [("wait", ["wait", "interrupted"]), ("hang", ["hang"])])
-async def test_a_chat_forgets_a_turn_that_failed_and_remembers_one_that_was_stopped(world, message, noted):
+async def test_a_session_forgets_a_reply_that_failed_and_remembers_one_that_was_stopped(
+    world, monkeypatch, message, noted
+):
+    monkeypatch.setattr("minicomb.pipeline.harness.STOP_LIMIT_S", 0.5)
+
     @step
     async def pipeline(ws):
-        chat = Agent("helper").chat(ws)
-        await chat.say("start")
-        await chat.say("break")
+        session = Agent("helper").session(ws)
+        await session.say("start")
+        await session.say("break")
         with pytest.raises(MinicombError, match="took longer"):
-            await chat.say(message)
-        left = await world.sandboxes[0].exec("while kill -0 $(cat stubborn); do sleep 0.01; done", timeout_s=5)
-        await chat.say("end")
-        return left.exit_code
+            await session.say(message)
+        await session.say("end")
 
-    world.agent("helper", harness=f"{__name__}:Remembers", turn_timeout_s=0.5)
-    item = await world.run_one(pipeline)
+    world.agent("helper", harness=f"{__name__}:Remembers", reply_timeout_s=2)
+    await world.run_one(pipeline)
 
-    assert item.value == 0, f"what a stopped turn started is killed: {item.reason}"
-    [call] = open_record(world.out).item("item").calls
-    [session] = call.sessions
+    [session] = world.out.glob("items/item/calls/*/sessions/*")
     notes = [json.loads(line)["note"] for line in session.read_text().splitlines()]
     assert notes == ["start", "break", *noted, "end"]
 
 
 class BreaksOff(Program):
-    """It ends without a word, as its message says."""
+    """It does what its message says, and answers the next one with that message."""
 
     run = """
         message=$(cat)
-        printf "%s$MODEL_KEY%0990d" 'bad key ' 0 >&2
         [[ -e ../broken ]] || { touch ../broken; eval "$message"; }
-        echo '{"kind": "reply", "text": "Yes."}'
+        python3 -c 'import json, sys; print(json.dumps({"kind": "done", "text": sys.argv[1]}))' "$message"
     """
 
 
-async def test_a_program_that_breaks_off_is_an_error_that_tells_what_it_printed(world):
+@pytest.mark.parametrize("work", ["touch page.md", "true"], ids=["with new files", "without"])
+async def test_an_agent_that_killed_its_own_program_hears_that_it_was_killed(world, work):
+    """`pkill node` is enough. If it heard of a service, or the same message again, it would do the same again."""
+
     @step
     async def pipeline(ws):
-        await Agent("helper").chat(ws).say("exit 3")
+        return await Agent("helper").session(ws).say(f"{work}; kill -KILL $$")
 
     world.agent("helper", harness=f"{__name__}:BreaksOff")
     item = await world.run_one(pipeline)
 
-    assert item.status == "failed"
-    assert "exit code 3" in item.reason
-    assert item.reason.count("0") > 900
-    assert not any(KEY[-length:] in item.reason for length in range(4, len(KEY)))
-
-
-async def test_a_program_that_was_killed_gets_its_turn_again(world):
-    @step
-    async def pipeline(ws):
-        return await Agent("helper").chat(ws).say("kill -KILL $$")
-
-    world.agent("helper", harness=f"{__name__}:BreaksOff")
-    assert (await world.run_one(pipeline)).value == "Yes."
+    assert "was killed" in item.value and "service" not in item.value

@@ -2,31 +2,45 @@
 
 import asyncio
 import contextlib
+import errno
 import functools
-import os
+import importlib
 import resource
+import shutil
 import sys
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
-from minicomb import FileProblem, Reject, TransientError, Workspace, check, step
-from minicomb.engine.context import Start, emit, in_thread, llm_settings, plugin, retrying, save_start, saved_call
-from minicomb.engine.record import open_record
-from minicomb.engine.runner import check_run
-from minicomb.errors import SettingsError
+from minicomb import Agent, Reject, TransientError, check, step, verify
+from minicomb.engine.context import emit, plugin, retrying
+from minicomb.engine.record import ItemWriter, open_record
+from minicomb.errors import MinicombError, SettingsError
+from minicomb.pipeline.checks import CheckResult
 from minicomb.protocols import CompletionRequest, Message
-from minicomb.settings import AgentSettings, Settings
-from minicomb.workspace import copy_folder
-from tests.support.world import KEY, read_files, write_files
+from minicomb.waiting import in_thread
+from tests.support.world import KEY, read_files
+
+
+@dataclass
+class Fits:
+    way: Callable[[int], int]
+    name: str = "fits"
+
+    async def judge(self, ws):
+        return CheckResult(self.name, self.way(10) == 20)
+
+    def at(self, folder):
+        return self
 
 
 class TooFewBirds(Reject):
     def __init__(self, seen, *, files):
-        super().__init__(f"only {seen} birds", workspace=files)
+        super().__init__(f"only {seen} birds", problems="look again", version=files)
         self.seen = seen
 
 
@@ -36,21 +50,16 @@ async def test_a_reused_rejection_is_caught_as_before_and_leaves_the_workspace_a
     @step
     async def count(ws):
         counts.append(True)
-        ws.write("birds.md", "A heron.")
-        raise TooFewBirds(1, files=ws.fork())
-
-    @step(needs="map.svg")
-    async def travel(ws):
-        pass
+        await ws.write("birds.md", "A heron.")
+        raise TooFewBirds(1, files=ws.version)
 
     @step
     async def pipeline(ws):
         try:
             await count(ws)
         except TooFewBirds as rejection:
-            told = [rejection.seen, str(rejection), rejection.workspace.read("birds.md"), ws.files()]
-        with pytest.raises(FileProblem, match=r"map\.svg"):
-            await travel(ws)
+            told = [rejection.seen, str(rejection), rejection.problems]
+            told += [await rejection.version.read("birds.md"), await ws.files()]
         if world.state.items == {}:
             raise RuntimeError("a bug in the first run")
         return told
@@ -58,7 +67,7 @@ async def test_a_reused_rejection_is_caught_as_before_and_leaves_the_workspace_a
     await world.run_one(pipeline)
     item = await world.run_one(pipeline)
 
-    assert item.value == [1, "only 1 birds", "A heron.", []], item.reason
+    assert item.value == [1, "only 1 birds", ["look again"], "A heron.", []], item.reason
     assert len(counts) == 1
 
 
@@ -69,14 +78,14 @@ async def test_a_value_that_a_later_run_could_not_read_is_an_error_at_once(world
 
     @step
     async def look(ws):
-        ws.write("seen.md", "A heron.")
+        await ws.write("seen.md", "A heron.")
         return Sighting("heron")
 
     @step
     async def pipeline(ws):
         with pytest.raises(TypeError, match="Sighting"):
             await look(ws)
-        return ws.files()
+        return await ws.files()
 
     assert (await world.run_one(pipeline)).value == []
 
@@ -90,14 +99,14 @@ async def test_retries_around_retries_do_not_multiply(world):
 
     @step
     async def pipeline(ws):
-        async def turn():
+        async def reply():
             try:
                 await ask("clerk")
             except TransientError:
-                raise TransientError("the turn failed")  # noqa: B904
+                raise TransientError("the reply failed")  # noqa: B904
 
         with pytest.raises(TransientError):
-            await retrying(turn)
+            await retrying(reply)
         try:
             await ask("clerk")
         except TransientError:
@@ -112,25 +121,10 @@ async def test_retries_around_retries_do_not_multiply(world):
     assert item.status == "done", "whoever is asked instead gets its own retries"
 
 
-async def test_a_rejection_in_a_task_group_rejects_the_item(world):
-    @step(needs="map.svg")
-    async def travel(ws):
-        pass
-
-    @step
-    async def pipeline(ws):
-        async with asyncio.TaskGroup() as group:
-            group.create_task(travel(ws))
-
-    item = await world.run_one(pipeline)
-
-    assert (item.status, item.reason) == ("rejected", "travel cannot start without map.svg")
-
-
 async def test_a_cancelled_task_of_the_pipeline_fails_its_item_and_no_other(world):
     @step
     async def pipeline(ws):
-        if ws.exists("tired.md"):
+        if await ws.exists("tired.md"):
             nap = asyncio.create_task(asyncio.sleep(60))
             asyncio.get_running_loop().call_soon(nap.cancel)
             await nap
@@ -140,81 +134,26 @@ async def test_a_cancelled_task_of_the_pipeline_fails_its_item_and_no_other(worl
     assert (items["heron"].status, items["owl"].status) == ("failed", "done")
 
 
-async def test_the_record_follows_a_step_on_a_folder_of_the_items_files(world):
-    @step
-    async def translate(ws):
-        ws.write("page.md", "Der Reiher.")
-        ws.remove("notes.md")
-
-    @step
-    async def pipeline(ws):
-        await translate(ws.at("de"))
-        raise RuntimeError("a bug, so that the pipeline itself never finishes")
-
-    item = await world.run_one(pipeline, {"page.md": "The heron.", "de/notes.md": "Reiher?"})
-
-    assert item.files == {"page.md": "The heron.", "de/page.md": "Der Reiher."}
-
-
-async def test_results_hold_only_what_the_pipeline_makes_and_only_for_items_that_are_done(world):
+async def test_an_item_that_is_rejected_after_all_has_no_results_any_more(world):
     enough = 1
 
     @step
     async def count(ws):
-        if len(ws.read("birds.md").split()) < enough:
+        if len((await ws.read("birds.md")).split()) < enough:
             raise Reject("too few birds")
-        ws.write("draft/notes.md", "Look again.")
-        ws.write("maps/pond.svg", "<svg/>")
-        ws.write("page.md", ws.read("birds.md"))
 
-    @step(needs="birds.md", makes=["page.md", "maps/"])
+    @step(writes="birds.md")
     async def pipeline(ws):
         await count(ws)
 
-    items = {"pond": {"birds.md": "heron"}, "lake": {"birds.md": "swan grebe"}, "desert": {"birds.md": ""}}
+    items = {"pond": {"birds.md": "heron"}, "lake": {"birds.md": "swan grebe"}}
     await world.run(pipeline, items)
-    made = {"maps/pond.svg": "<svg/>", "page.md": "heron"}
-    assert read_files(world.out / "results") == {
-        **{f"pond/{name}": text for name, text in made.items()},
-        **{f"lake/{name}": text for name, text in (made | {"page.md": "swan grebe"}).items()},
-    }
+    assert read_files(world.out / "results") == {"pond/birds.md": "heron", "lake/birds.md": "swan grebe"}
 
     enough = 2
     await world.run(pipeline, items, redo=["count"])
     assert [path.name for path in (world.out / "results").iterdir()] == ["lake"]
-    assert open_record(world.out).item("pond").results is None
-
-
-async def test_without_makes_results_hold_every_file_but_nothing_from_outside(world, tmp_path):
-    (tmp_path / "secret.md").write_text("not for the results")
-
-    @step
-    async def pipeline(ws):
-        ws.write("page.md", "heron")
-        ws.write(".index/birds", "1")
-        (ws.path / "out.md").symlink_to(tmp_path / "secret.md")
-
-    await world.run_one(pipeline)
-    [results] = (world.out / "results").iterdir()
-    assert sorted(path.relative_to(results).as_posix() for path in results.rglob("*")) == [
-        ".index",
-        ".index/birds",
-        "page.md",
-    ]
-
-
-async def test_a_call_can_be_saved_when_its_workspace_holds_a_pipe(world):
-    async def nothing(start):
-        return None
-
-    @step
-    async def pipeline(ws):
-        os.mkfifo(ws.path / "server.pipe")
-        await saved_call("verify", ws, {}, nothing)
-
-    item = await world.run_one(pipeline)
-
-    assert item.status == "done", item.reason
+    assert "results" not in open_record(world.out).folders("pond")
 
 
 async def test_a_run_never_writes_into_a_folder_of_something_else(world):
@@ -230,24 +169,16 @@ async def test_a_run_never_writes_into_a_folder_of_something_else(world):
     assert [path.name for path in world.out.iterdir()] == [".env"]
 
 
-async def test_forks_are_deleted_when_their_call_ends_unless_its_rejection_holds_them(world):
-    forks = []
-
+async def test_the_folders_that_a_call_fetched_are_deleted_when_it_ends(world):
     @step
-    async def draft(ws):
-        forks.extend(ws.fork() for _ in range(3))
-        raise Reject("the third is the best", workspace=forks[-1])
+    async def look(ws):
+        return str(await ws.fetch())
 
     @step
     async def pipeline(ws):
-        with pytest.raises(Reject):
-            await draft(ws)
-        return [fork.path.exists() for fork in forks]
+        return Path(await look(ws)).exists()
 
-    item = await world.run_one(pipeline)
-
-    assert item.value == [False, False, True], item.reason
-    assert not forks[-1].path.exists(), "the item has ended"
+    assert (await world.run_one(pipeline, {"page.md": "It rains."})).value is False
 
 
 async def test_an_event_that_did_not_fit_on_the_disk_spoils_no_other(world):
@@ -269,33 +200,6 @@ async def test_an_event_that_did_not_fit_on_the_disk_spoils_no_other(world):
     assert record.state().items["item"].status == "done"
 
 
-async def test_a_call_that_a_crash_left_beside_its_successor_is_never_used(world, monkeypatch):
-    attempts, crashed = [], []
-
-    async def loop(start):
-        used = start.attempts if start else 0
-        attempts.append(used)
-        while used < 3:
-            used += 1
-            await save_start(Start(Workspace(world.items / "item"), used))
-            if used == 2 and not crashed:
-                crashed.append(True)
-                raise RuntimeError("the process dies here")
-        return len(attempts)
-
-    @step
-    async def pipeline(ws):
-        return [await saved_call("writer.work", ws, {}, loop) for _ in range(2)]
-
-    # As if it was killed each time between saving a call and deleting the one that it replaces.
-    monkeypatch.setattr("minicomb.engine.record._delete", lambda folder: None)
-    await world.run_one(pipeline)
-    item = await world.run_one(pipeline)
-
-    assert attempts == [0, 2, 0], "the first call goes on from its second attempt, and the other one starts afresh"
-    assert item.value == [2, 3]
-
-
 async def test_nothing_that_one_item_does_ends_the_others(world):
     @step
     async def call_a_tool(ws):
@@ -303,13 +207,13 @@ async def test_nothing_that_one_item_does_ends_the_others(world):
 
     @step
     async def pipeline(ws):
-        if ws.exists("tool"):
+        if await ws.exists("tool"):
             await call_a_tool(ws)
         await rest(ws)
-        if ws.exists("slip"):
+        if await ws.exists("slip"):
             error = ValueError("no such bird")
             raise Reject(error, problems=[error])
-        return {"grains of sand": 10**5000 if ws.exists("beach") else 3}
+        return {"grains of sand": 10**5000 if await ws.exists("beach") else 3}
 
     @step
     async def rest(ws):
@@ -323,93 +227,29 @@ async def test_nothing_that_one_item_does_ends_the_others(world):
     assert (items["c"].reason, items["c"].problems) == ("no such bird", ["no such bird"])
 
 
-async def test_an_item_that_changes_the_current_folder_for_a_moment_harms_no_other(world, monkeypatch):
-    moved, last_ran = asyncio.Event(), asyncio.Event()
-
+async def test_an_item_that_changes_the_current_folder_harms_no_other(world, monkeypatch):
     @step
-    async def pipeline(ws):
-        match ws.read("bird.md"):
-            case "heron":
-                with contextlib.chdir(ws.path):  # As for a tool that works only on the current folder.
-                    moved.set()
-                    await asyncio.wait_for(last_ran.wait(), 2)
-            case "owl":
-                await moved.wait()
-            case "wren":  # It starts when the owl has ended, so while the heron is still elsewhere.
-                last_ran.set()
+    async def pipeline(ws):  # As for a tool that works only on the current folder.
+        monkeypatch.chdir(world.folder.parent if await ws.exists("tool") else world.folder)
 
     monkeypatch.chdir(world.folder)
     world.items, world.out = Path("items"), Path("record")  # As one types them.
-    world.limits["at_once"] = 2
-    items = await world.run(pipeline, {bird: {"bird.md": bird} for bird in ("heron", "owl", "wren")})
+    world.limits["at_once"] = 1  # So the owl starts while the heron's folder is the current one.
+    items = await world.run(pipeline, {"heron": {"tool": ""}, "owl": {"bird.md": ""}})
 
-    assert [item.status for item in items.values()] == ["done"] * 3, items
-
-
-async def test_a_key_is_replaced_wherever_a_workspace_can_hold_it(world):
-    @step
-    async def write(ws):
-        ws.write(f"{KEY}/{KEY}.md", KEY)
-        ws.write("long.txt", "x" * (2**20 - 5) + KEY)
-        ws.write("fixed.txt", KEY)
-        (ws.path / "fixed.txt").chmod(0o444)
-        (ws.path / "file link").symlink_to(f"/tmp/{KEY}")
-        (ws.path / "folder link").symlink_to(KEY)
-
-    assert (await world.run_one(write)).status == "done"
-    for path in world.out.rglob("*"):
-        held = os.readlink(path) if path.is_symlink() else path.read_text() if path.is_file() else ""
-        assert KEY not in str(path) and KEY not in held, path
-    link = world.out / "items/item/workspace/folder link"
-    assert os.readlink(link) == "[secret]"
+    assert [item.status for item in items.values()] == ["done", "done"], items
 
 
-async def test_a_key_in_a_folder_of_the_users_stays_there(world):
-    mine = world.folder / "mine"
-    write_files(mine, {".env": KEY})
-
-    @step
-    async def look(ws):
-        ws.write("seen.md", "A heron.")
-        return Workspace(mine)
-
-    @step
-    async def around(ws):
-        await look(ws)
-
+async def test_a_key_that_lies_across_two_pieces_of_a_file_is_replaced(world):
     @step
     async def pipeline(ws):
-        await look(ws)
-        await look(Workspace(mine))
-        await around(Workspace(mine))
+        await ws.write("long.txt", "x" * (2**20 - 5) + KEY)  # Files are read a megabyte at a time.
 
-    assert (await world.run_one(pipeline)).status == "done"
-    assert read_files(mine) == {".env": KEY, "seen.md": "A heron."}
-    assert KEY not in "".join(read_files(world.out).values())
+    item = await world.run_one(pipeline)
 
-
-async def test_a_step_that_is_cancelled_while_it_is_saved_leaves_the_workspace_as_it_was(world, monkeypatch):
-    saving = threading.Event()
-
-    def slowly(source, target):
-        saving.set()
-        time.sleep(0.05)
-        copy_folder(source, target)
-
-    @step
-    async def draft(ws):
-        ws.write("draft.md", "A heron.")
-
-    @step
-    async def pipeline(ws):
-        monkeypatch.setattr("minicomb.engine.record.copy_folder", slowly)
-        drafting = asyncio.create_task(draft(ws))
-        await asyncio.to_thread(saving.wait)
-        drafting.cancel()
-        await asyncio.wait([drafting])
-        return [drafting.cancelled(), ws.files()]
-
-    assert (await world.run_one(pipeline)).value == [True, []]
+    assert item.files["long.txt"].endswith("x[secret]")
+    held = [path for path in world.out.rglob("*") if path.is_file() and KEY.encode() in path.read_bytes()]
+    assert held == []
 
 
 async def test_work_in_a_thread_is_finished_however_often_it_is_cancelled():
@@ -428,28 +268,6 @@ async def test_work_in_a_thread_is_finished_however_often_it_is_cancelled():
     assert task.cancelled() and finished == [True]
 
 
-async def test_a_loop_that_goes_on_depends_on_the_model_that_it_began_with(world):
-    begun = []
-
-    async def loop(start):
-        begun.append(start and start.attempts)
-        if not start:
-            llm_settings("writer")
-            await save_start(Start(Workspace(world.items / "item"), 1))
-            raise RuntimeError("the service is down")
-
-    @step
-    async def pipeline(ws):
-        await saved_call("writer.work", ws, {}, loop)
-        raise RuntimeError("a bug, so that the item runs every time")
-
-    for model in ["writer/1", "writer/1", "writer/2"]:
-        world.llm("writer", [], model=model)
-        await world.run_one(pipeline)
-
-    assert begun == [None, 1, None]
-
-
 async def test_a_wrong_call_of_minicomb_is_blamed_on_the_line_of_the_pipeline(world):
     @check
     def names_a_bird(ws, bird="heron"):
@@ -462,13 +280,11 @@ async def test_a_wrong_call_of_minicomb_is_blamed_on_the_line_of_the_pipeline(wo
     assert "(test_engine.py:" in (await world.run_one(pipe)).reason, "not on a file of minicomb"
 
 
-@pytest.mark.parametrize("named", [False, True])
-def test_a_function_with_some_arguments_set_is_refused_with_what_would_work(named):
+def test_a_function_with_some_arguments_set_is_refused_with_what_would_work():
     async def draft(ws, bird="heron"): ...
 
-    wren = functools.partial(draft, bird="wren")
-    if named:  # A later run would take it for `draft`, and not notice another bird.
-        functools.update_wrapper(wren, draft)
+    # A later run would take it for `draft`, and not notice another bird.
+    wren = functools.update_wrapper(functools.partial(draft, bird="wren"), draft)
 
     with pytest.raises(TypeError, match=r"a step has to be a function .* pass them when you call the step"):
         step(wren)
@@ -476,10 +292,384 @@ def test_a_function_with_some_arguments_set_is_refused_with_what_would_work(name
         check(wren)
 
 
-async def test_a_solver_may_be_an_agent_that_only_harbor_knows():
+async def test_an_item_whose_folder_is_gone_does_not_run_on_an_empty_one(world):
+    world.limits["at_once"] = 1
+
+    @step
+    async def pipeline(ws):
+        shutil.rmtree(world.items / "wren", ignore_errors=True)
+        return await ws.files()
+
+    items = await world.run(pipeline, {"owl": {"bird.md": ""}, "wren": {"bird.md": ""}})
+
+    assert items["owl"].status == "done"
+    assert items["wren"].status == "failed", items["wren"]
+
+
+async def test_redo_makes_a_step_again_that_a_check_calls(world):
+    measured = []
+
+    @step
+    async def measure(ws):
+        measured.append(True)
+
+    @check
+    async def is_deep(ws):
+        await measure(ws)
+
+    @step
+    async def pipeline(ws):
+        await verify(ws, [is_deep])
+
+    await world.run_one(pipeline)
+    await world.run_one(pipeline, redo=["measure"])
+
+    assert len(measured) == 2
+
+
+async def test_a_value_or_a_rejection_with_a_key_is_the_same_in_every_run(world):
+    told = []
+
+    @step
+    async def address(ws):
+        return f"https://birds.invalid/?key={KEY}"
+
+    @step
+    async def ask(ws, address):
+        raise Reject(f"{address} was refused", problems=[f"no bird knows {KEY}"])
+
+    @step
+    async def pipeline(ws):
+        given = await address(ws)
+        try:
+            await ask(ws, given)
+        except Reject as rejection:
+            told.append((given, rejection.reason, rejection.problems))
+        if not world.state.items:
+            raise RuntimeError("a bug in the first run")
+
+    await world.run_one(pipeline)
+    await world.run_one(pipeline)
+    assert len(told) == 2 and told[0] == told[1]
+
+
+async def test_a_record_among_the_items_is_refused(world):
     @step
     async def pipeline(ws):
         pass
 
-    settings = Settings(agents={"solver": AgentSettings("solver", harness="terminus-2")})
-    assert (await check_run(pipeline, None, settings)).items
+    world.out = world.items / "record"
+    with pytest.raises(SettingsError):  # The next run would take it for an item.
+        await world.run(pipeline, {"heron": {"bird.md": ""}})
+
+
+async def test_a_damaged_file_of_the_record_is_named(world):
+    @step
+    async def pipeline(ws):
+        raise RuntimeError("a bug")
+
+    await world.run_one(pipeline)
+    events = world.out / "events.jsonl"
+    events.write_bytes(events.read_bytes()[4:])
+    with pytest.raises(MinicombError, match=r"events.jsonl.* line 1, is damaged"):
+        await world.run_one(pipeline)
+
+
+async def test_a_full_disk_is_no_reason_to_delete_the_history(world, monkeypatch):
+    def history_for(provider):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    @step
+    async def pipeline(ws):
+        pass
+
+    monkeypatch.setattr("minicomb.engine.item.history_for", history_for)
+    item = await world.run_one(pipeline)
+    assert "No space left on device" in item.reason
+    assert "damaged" not in item.reason
+
+
+async def test_a_check_is_made_again_when_the_judge_that_its_class_inherits_changes(world, tmp_path, monkeypatch):
+    source = """
+from minicomb.pipeline.checks import CheckResult
+
+class Base:
+    async def judge(self, ws):
+        return CheckResult(self.name, PASSES)
+
+    def at(self, folder):
+        return self
+
+class Size(Base):
+    name = "size"
+"""
+    monkeypatch.syspath_prepend(tmp_path)
+
+    def checks(passes):
+        (tmp_path / "checks_of_mine.py").write_text(source.replace("PASSES", passes))
+        sys.modules.pop("checks_of_mine", None)
+        importlib.invalidate_caches()
+        return importlib.import_module("checks_of_mine")
+
+    mine = checks("True")
+
+    @step
+    async def pipeline(ws):
+        report = await verify(ws, [mine.Size()])
+        if report.passed:
+            raise RuntimeError("a bug")
+
+    first = await world.run_one(pipeline)
+    assert "a bug" in first.reason
+    mine = checks("False")
+    assert (await world.run_one(pipeline)).status == "done"
+
+
+async def test_a_step_that_is_cancelled_while_it_is_saved_leaves_the_workspace_as_it_was(world, monkeypatch):
+    saving = threading.Event()
+    write_sessions = ItemWriter.write_sessions
+
+    def slowly(self, call, *others, **named):
+        saving.set()
+        time.sleep(0.05)
+        return write_sessions(self, call, *others, **named)
+
+    @step
+    async def draft(ws):
+        await ws.write("draft.md", "A heron.")
+
+    @step
+    async def pipeline(ws):
+        monkeypatch.setattr(ItemWriter, "write_sessions", slowly)
+        drafting = asyncio.create_task(draft(ws))
+        await asyncio.to_thread(saving.wait)
+        drafting.cancel()
+        await asyncio.wait([drafting])
+        return [drafting.cancelled(), await ws.files()]
+
+    assert (await world.run_one(pipeline)).value == [True, []]
+
+
+async def test_nothing_starts_on_the_workspace_of_a_step_that_has_ended(world):
+    world.agent("writer", lambda reply: reply.write("page.md", "Birds."))
+    kept = []
+
+    @step
+    async def draft(ws):
+        kept.append(ws)
+
+    @step
+    async def pipeline(ws):
+        await draft(ws)
+        with pytest.raises(MinicombError, match="has ended"):
+            await kept[0].write("notes.md", "Late.")
+        with pytest.raises(MinicombError, match="has ended"):
+            await Agent("writer").work(kept[0], "Write page.md.", writes="page.md")
+
+    item = await world.run_one(pipeline)
+    assert item.status == "done", item.reason
+    assert world.replies("writer") == [], "nobody would see what it did"
+
+
+async def test_a_rejected_item_has_the_files_of_its_pipeline_also_when_the_run_was_killed_at_its_end(world):
+    @step
+    async def pipeline(ws):
+        await ws.write("page.md", "Herons wade.")
+        raise Reject("no photo of a heron")
+
+    assert (await world.run_one(pipeline)).files == {"page.md": "Herons wade."}
+
+    events = world.out / "events.jsonl"  # As if it was killed before it wrote the last ones.
+    events.write_text(
+        "".join(line for line in events.open() if '"item_ended"' not in line and '"run_ended"' not in line)
+    )
+    item = await world.run_one(pipeline)
+
+    assert (item.reason, item.files) == ("no photo of a heron", {"page.md": "Herons wade."})
+
+
+OTHERS = {
+    "copy": lambda ws, other: ws.copy("page.md", of=other.version),
+    "reading": lambda ws, other: Agent("writer").work(ws, "Write.", reading={"other": other.version}),
+    "work": lambda ws, other: Agent("writer").work(other, "Write."),
+    "value": lambda ws, other: hand_back(ws, other.version),
+}
+
+
+@step
+async def hand_back(ws, version):
+    return version
+
+
+@pytest.mark.parametrize("use", OTHERS)
+async def test_the_files_of_another_item_are_refused_in_one_sentence(world, use):
+    world.agent("writer")
+    known, is_known, is_over = [], asyncio.Event(), asyncio.Event()
+
+    @step
+    async def pipeline(ws):
+        if await ws.exists("page.md"):
+            known.append(ws)
+            is_known.set()
+            await is_over.wait()
+            return
+        await is_known.wait()
+        try:
+            await OTHERS[use](ws, known[0])
+        finally:
+            is_over.set()
+
+    items = await world.run(pipeline, {"one": {"page.md": "Rain."}, "two": {}})
+
+    assert items["one"].status == "done"
+    assert "an item can use only its own; give the files as a `Path`" in items["two"].reason
+
+
+class SolverOfHarbor:
+    def __init__(self, logs_dir):
+        self.logs_dir = logs_dir
+
+    async def run(self):
+        """Harbor's agents have this as a method."""
+
+
+async def test_a_solver_that_only_harbor_can_make_stops_no_agent(world):
+    world.agent("writer", lambda reply: reply.write("page.md", "Rain."))
+    world.agent("solver", harness=f"{__name__}:SolverOfHarbor")
+
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write page.md.")
+
+    item = await world.run_one(pipeline)
+
+    assert (item.status, item.files) == ("done", {"page.md": "Rain."}), item.reason
+
+
+# What a later run takes for the same call
+
+
+@step
+async def double(*given):
+    return given[1] * 2
+
+
+@step
+async def of_ten(ws, way):
+    return way(10)
+
+
+def times(number):
+    return lambda value: value * number
+
+
+def at_least(number):
+    @check
+    def is_long(ws, minimum=number):
+        if minimum > 1:
+            yield "too short"
+
+    return is_long
+
+
+@step
+async def last_page(ws, versions):
+    return await versions[-1].read("page.md")
+
+
+async def of_two_versions(ws, number):
+    first, last = ws.fork(), ws.fork()
+    await first.write("page.md", "heron")
+    await last.write("page.md", ["owl", "kestrel"][number - 1])
+    return await last_page(ws, [first.version, last.version])
+
+
+async def passes(ws, check):
+    return (await verify(ws, [check])).passed
+
+
+@pytest.mark.parametrize(
+    ("use", "expected"),
+    [
+        (lambda ws, number: double(ws, number), 4),
+        (lambda ws, number: of_ten(ws, [lambda value: value + 1, lambda value: value - 1][number - 1]), 9),
+        (lambda ws, number: of_ten(ws, times(number)), 20),
+        (lambda ws, number: of_ten(ws, lambda value, by=number: value * by), 20),
+        (lambda ws, number: passes(ws, Fits(times(number + 1))), False),
+        (lambda ws, number: passes(ws, at_least(number)), False),
+        (of_two_versions, "kestrel"),
+    ],
+    ids=[
+        "any arguments",
+        "of one line",
+        "a closure",
+        "a default",
+        "a closure in a check",
+        "a default of a check",
+        "the files of one of two versions",
+    ],
+)
+async def test_a_call_with_another_argument_is_made_again(world, use, expected):
+    number = 1
+
+    @step
+    async def pipeline(ws):
+        value = await use(ws, number)
+        if number == 1:
+            raise RuntimeError("a bug")
+        return value
+
+    assert "a bug" in (await world.run_one(pipeline)).reason
+    number = 2
+    assert (await world.run_one(pipeline)).value == expected
+
+
+@step
+async def appends(ws, seen):
+    seen.append("heron")
+
+
+@step
+async def appends_and_rejects(ws, seen):
+    seen.append("heron")
+    raise Reject("only one bird")
+
+
+@pytest.mark.parametrize("use", [appends, appends_and_rejects])
+async def test_a_call_that_changes_its_arguments_does_so_again_or_is_refused(world, use):
+    found = []
+
+    @step
+    async def pipeline(ws):
+        seen = []
+        with contextlib.suppress(Reject):
+            await use(ws, seen)
+        found.append(seen)
+        if len(found) == 1:
+            raise RuntimeError("a bug")
+
+    first = await world.run_one(pipeline)
+    await world.run_one(pipeline)
+    assert "a bug" not in first.reason or found[0] == found[1], (first, found)
+
+
+async def test_a_run_that_is_stopped_while_a_late_item_cleans_up_does_not_end_the_item(world):
+    cleaning, cleaned = asyncio.Event(), []
+
+    @step
+    async def pipeline(ws):
+        try:
+            await asyncio.sleep(60)
+        finally:
+            cleaning.set()
+            await asyncio.sleep(0.2)
+            cleaned.append(True)
+
+    world.limits["item_timeout_s"] = 0.1
+    run = await world.start(pipeline, {"a": {}}, until=cleaning)
+    run.cancel()
+    await asyncio.wait([run])
+
+    assert run.cancelled()
+    assert open_record(world.out).state().items["a"].status == "waiting"
+    assert cleaned == [True], "it is not cancelled a second time"

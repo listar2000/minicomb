@@ -3,13 +3,12 @@
 `tests/live/test_sandbox.py` runs it against Modal."""
 
 import asyncio
-import io
 import os
 import shutil
 import signal
-import tarfile
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -19,11 +18,17 @@ import pytest
 from modal.exception import ConflictError, ImageBuildError, InvalidError, NotFoundError
 from modal.types import SandboxState
 
-from minicomb.errors import FileProblem, MinicombError, SettingsError, TransientError
-from minicomb.plugins.sandboxes.modal import ModalProvider, ModalSandbox
+from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SaveGone, SettingsError, TransientError
+from minicomb.plugins.sandboxes.modal import KILL, ModalProvider, ModalSandbox
 from minicomb.protocols import ExecResult, SandboxSpec
 
-pytestmark = pytest.mark.skipif(not Path("/proc/self/environ").exists(), reason="needs the /proc of Linux")
+
+@pytest.fixture(autouse=True)
+def groups(tmp_path_factory, monkeypatch) -> Path:
+    """A folder in place of the control groups of a machine. `LocalSandbox` does what `cgroup.kill` does."""
+    groups = tmp_path_factory.mktemp("groups")
+    monkeypatch.setattr("minicomb.plugins.sandboxes.modal.GROUPS", str(groups))
+    return groups
 
 
 def aio(function: Callable[..., Awaitable[Any]]) -> Any:
@@ -33,6 +38,8 @@ def aio(function: Callable[..., Awaitable[Any]]) -> Any:
 
 class LocalSandbox:
     """The part of `modal.Sandbox` that the provider uses. Its commands run on this machine."""
+
+    object_id = "sb-1"
 
     def __init__(self, path: str = "", error: Exception | None = None) -> None:
         self.exec = aio(self._exec)
@@ -45,10 +52,15 @@ class LocalSandbox:
         """What Modal raises after the first output."""
 
     async def _exec(self, *command: str, workdir: str | None = None, env: Any = None, **_: Any) -> Any:
+        group = Path(command[-1])
+        if KILL in command and group.exists():
+            with suppress(FileNotFoundError, ProcessLookupError):
+                os.killpg(os.getpgid(int((group / "cgroup.procs").read_text())), signal.SIGKILL)
+            shutil.rmtree(group)
         pipe = asyncio.subprocess.PIPE
         environment = {**os.environ, "PATH": f"{self._path}:{os.environ['PATH']}", **(env or {})}
         process = await asyncio.create_subprocess_exec(
-            *command, cwd=workdir, env=environment, stdin=pipe, stdout=pipe, stderr=pipe
+            *command, cwd=workdir, env=environment, stdin=pipe, stdout=pipe, stderr=pipe, start_new_session=True
         )
         stdin, stdout, stderr = process.stdin, process.stdout, process.stderr
         assert stdin and stdout and stderr
@@ -84,13 +96,10 @@ def sandbox_on(local: Any) -> ModalSandbox:
     return ModalSandbox(local, ends_at=time.monotonic() + 60)
 
 
-# `setsid` takes the loop out of the command's process group, as a server that goes into the background does. `env -i`
-# gives it an empty environment, as `sudo` nearly does.
-@pytest.mark.parametrize("start", ["setsid", "env -i"])
 @pytest.mark.parametrize("ending", ["timeout", "cancelled", "lost connection"])
-async def test_a_command_is_killed_with_everything_it_started(ending, start, tmp_path):
-    command = f"{start} bash -c 'while sleep 0.02; do echo >> ticks; done' & until [ -s ticks ]; do sleep 0.02; done; "
-    command += "echo x; sleep 60"
+async def test_a_command_is_killed_with_everything_it_started(ending, tmp_path):
+    command = "bash -c 'while sleep 0.02; do echo >> ticks; done' & until [ -s ticks ]; do sleep 0.02; done; "
+    command += "echo x; echo broken >&2; sleep 60"
     started = asyncio.Event()
     lost = modal.exception.ServiceError("the connection was lost")
     sandbox = sandbox_on(LocalSandbox(error=lost if ending == "lost connection" else None))
@@ -98,13 +107,13 @@ async def test_a_command_is_killed_with_everything_it_started(ending, start, tmp
         sandbox.exec(
             command,
             cwd=str(tmp_path),
-            timeout_s=0.5 if ending == "timeout" else None,
+            timeout_s=2 if ending == "timeout" else None,
             on_output=lambda _: started.set(),
         )
     )
     await started.wait()
     if ending == "timeout":
-        assert (await running).exit_code == 124
+        assert await running == ExecResult(124, "x\n", "broken\n")
     elif ending == "cancelled":
         running.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -118,24 +127,20 @@ async def test_a_command_is_killed_with_everything_it_started(ending, start, tmp
     assert (tmp_path / "ticks").stat().st_size == ticks
 
 
-async def test_a_timeout_does_not_wait_for_a_process_that_escaped_the_kill(tmp_path):
-    # This `sleep` has lost its parent and its environment, and keeps the output open.
-    command = "echo early; echo broken >&2; (env -i sleep 60 & echo $! > escaped); sleep 60"
-    started = time.monotonic()
-    result = await sandbox_on(LocalSandbox()).exec(command, cwd=str(tmp_path), timeout_s=0.5)
-    assert result == ExecResult(124, "early\n", "broken\n")
-    assert time.monotonic() - started < 10
-
-    os.kill(int((tmp_path / "escaped").read_text()), signal.SIGKILL)
-    await asyncio.sleep(0.1)
-
-
-async def test_a_sandbox_that_ends_is_not_taken_for_a_command_that_fails():
-    local = LocalSandbox()
-    assert (await sandbox_on(local).exec("exit 1")).exit_code == 1
-    local.running = False
-    with pytest.raises(TransientError, match="its lifetime is over"):
-        await sandbox_on(local).exec("exit 1")
+@pytest.mark.parametrize(
+    ("error", "runs", "told"),
+    [
+        (None, False, "its lifetime is over"),
+        (InvalidError("Modal does not say why"), False, "its lifetime is over"),
+        (ConflictError("Modal Sandbox is shutting down."), True, "is shutting down"),
+    ],
+    ids=["the command seems to fail", "Modal raises an error", "its status does not say so yet"],
+)
+async def test_a_sandbox_that_has_ended_is_not_taken_for_a_command_that_fails(error, runs, told):
+    local = LocalSandbox(error=error)
+    local.running = runs
+    with pytest.raises(SandboxEnded, match=told):
+        await sandbox_on(local).exec("echo x; exit 1")
 
 
 async def test_a_command_that_fails_does_not_wait_for_a_status_that_never_comes(monkeypatch):
@@ -145,16 +150,6 @@ async def test_a_command_that_fails_does_not_wait_for_a_status_that_never_comes(
     async with asyncio.timeout(5):
         with pytest.raises(TransientError):
             await sandbox_on(local).exec("exit 1")
-
-
-@pytest.mark.parametrize("kind", [InvalidError, NotFoundError])
-async def test_an_error_from_a_sandbox_that_has_ended_is_transient(kind):
-    local = LocalSandbox(error=kind("Modal does not say why"))
-    with pytest.raises(kind):
-        await sandbox_on(local).exec("echo x")
-    local.running = False
-    with pytest.raises(TransientError, match="its lifetime is over"):
-        await sandbox_on(local).exec("echo x")
 
 
 async def test_a_download_from_a_sandbox_that_ends_meanwhile_leaves_the_target_as_it_was(tmp_path):
@@ -172,47 +167,10 @@ async def test_a_download_from_a_sandbox_that_ends_meanwhile_leaves_the_target_a
     assert (tmp_path / "target/notes.txt").read_text() == "robin"
 
 
-async def test_an_upload_that_fails_because_the_sandbox_has_ended_is_transient(tmp_path):
-    (tmp_path / "file").touch()
-    local = LocalSandbox()
-    local.running = False
-    with pytest.raises(TransientError, match="its lifetime is over"):
-        await sandbox_on(local).upload(tmp_path, str(tmp_path / "file"))
-
-
-async def test_a_command_need_not_read_its_input():
-    assert (await sandbox_on(LocalSandbox()).exec("exec <&-; sleep 0.1; exit 3", stdin="x" * 1_000_000)).exit_code == 3
-
-
-async def test_a_command_with_a_nul_is_refused_and_not_run_in_part(tmp_path):
-    with pytest.raises(ValueError, match="NUL"):
-        await sandbox_on(LocalSandbox()).exec("touch first\0 second", cwd=str(tmp_path))
-    assert not list(tmp_path.iterdir())
-
-
 async def test_a_character_that_arrives_in_two_pieces_is_put_together():
     pieces: list[str] = []
     result = await sandbox_on(LocalSandbox()).exec("cat", stdin="Größe 🐦", on_output=pieces.append)
     assert "".join(pieces) == result.stdout == "Größe 🐦"
-
-
-async def test_a_download_keeps_links_that_leave_the_folder_and_hard_links(tmp_path):
-    source, target = tmp_path / "source", tmp_path / "target"
-    source.mkdir()
-    (source / "notes.txt").write_text("robin")
-    (source / "same.txt").hardlink_to(source / "notes.txt")
-    (source / "python").symlink_to("/usr/bin/python3")
-
-    await sandbox_on(LocalSandbox()).download(str(source), target)
-
-    assert (target / "same.txt").read_text() == "robin"
-    assert os.readlink(target / "python") == "/usr/bin/python3"
-
-
-def member(name: str, kind: bytes = tarfile.REGTYPE, to: str = "") -> tarfile.TarInfo:
-    made = tarfile.TarInfo(name)
-    made.type, made.linkname = kind, to
-    return made
 
 
 async def test_a_download_of_a_folder_that_does_not_exist_is_a_file_problem(tmp_path):
@@ -220,7 +178,7 @@ async def test_a_download_of_a_folder_that_does_not_exist_is_a_file_problem(tmp_
         await sandbox_on(LocalSandbox()).download(str(tmp_path / "nowhere"), tmp_path / "target")
 
 
-async def test_a_round_trip_keeps_the_modes_of_folders(tmp_path):
+async def test_a_round_trip_keeps_links_and_the_modes_of_folders(tmp_path):
     source, inside, target = tmp_path / "source", tmp_path / "inside", tmp_path / "target"
     modes = {"private": 0o700, "shared": 0o777, "shared/read only": 0o755}
     for name, mode in modes.items():
@@ -232,56 +190,19 @@ async def test_a_round_trip_keeps_the_modes_of_folders(tmp_path):
     await sandbox.upload(source, str(inside))
     # The owner must be able to read and remove what a download brings, such as the read-only folders that Go makes.
     (inside / "shared/read only").chmod(0o555)
+    (inside / "same.txt").hardlink_to(inside / "shared/notes.txt")
+    (inside / "python").symlink_to("/usr/bin/python3")
     await sandbox.download(str(inside), target)
 
     assert {name: (target / name).stat().st_mode & 0o777 for name in modes} == modes
-
-
-@pytest.mark.parametrize(
-    "members",
-    [
-        [member("../outside/new")],
-        [member("OUTSIDE/new")],
-        [member("link", tarfile.SYMTYPE, "OUTSIDE"), member("link/new")],
-        [member("link", tarfile.SYMTYPE, "OUTSIDE/new"), member("link")],
-        [member("a", tarfile.SYMTYPE, "OUTSIDE"), member("b", tarfile.LNKTYPE, "a"), member("b/new")],
-        [member("link", tarfile.SYMTYPE, "OUTSIDE"), member("link/new", tarfile.SYMTYPE, "x")],
-        [member("copy", tarfile.LNKTYPE, "OUTSIDE/secret")],
-    ],
-    ids=["parent", "absolute", "through a link", "onto a link", "hard link", "link in a link", "read outside"],
-)
-async def test_a_download_neither_writes_nor_reads_outside_its_folder(members, tmp_path):
-    outside, target, programs = tmp_path / "outside", tmp_path / "target", tmp_path / "programs"
-    for folder in (outside, target, programs):
-        folder.mkdir()
-    (outside / "secret").write_text("secret")
-    with tarfile.open(programs / "archive", "w") as archive:
-        for each in members:
-            each.name = each.name.replace("OUTSIDE", str(outside))
-            each.linkname = each.linkname.replace("OUTSIDE", str(outside))
-            archive.addfile(each, io.BytesIO())
-    # An agent can replace any program in its sandbox.
-    (programs / "tar").write_text(f"#!/bin/sh\ncat {programs}/archive\n")
-    (programs / "tar").chmod(0o755)
-
-    try:
-        await sandbox_on(LocalSandbox(path=str(programs))).download(str(tmp_path), target)
-    except Exception as error:
-        assert not isinstance(error, TransientError), "asking again would give the same archive"
-
-    assert [path.name for path in outside.iterdir()] == ["secret"]
-    assert not any(path.is_file() and "secret" in path.read_text() for path in target.iterdir())
-
-
-def test_a_runtime_that_modal_does_not_have_is_refused_before_a_sandbox_is_made():
-    with pytest.raises(SettingsError, match="gvisor or vm"):
-        ModalProvider(**{"runtime": "VM"})
+    assert (target / "same.txt").read_text() == "robin"
+    assert os.readlink(target / "python") == "/usr/bin/python3", "also one that leaves the folder"
 
 
 @pytest.mark.parametrize("host", ["localhost", "10.0.0.1", "::1"])
 async def test_a_closed_network_is_not_opened_for_a_host_that_modal_cannot_recognise(host):
     with pytest.raises(SettingsError, match=host):
-        await ModalProvider().create(SandboxSpec(image="python:3.12", network=False, reachable=host))
+        await ModalProvider().create(SandboxSpec(image="python:3.12", network=False, reachable=(host,)))
 
 
 @pytest.mark.parametrize(
@@ -337,6 +258,7 @@ def created(monkeypatch) -> tuple[LocalSandbox, asyncio.Event, asyncio.Event]:
         await answered.wait()
         return local
 
+    local.wait_until_ready = aio(nothing)
     image = SimpleNamespace(entrypoint=lambda _: image, build=aio(nothing))
     monkeypatch.setattr(modal.App, "lookup", aio(nothing))
     monkeypatch.setattr(modal.Image, "from_registry", lambda _: image)
@@ -344,12 +266,11 @@ def created(monkeypatch) -> tuple[LocalSandbox, asyncio.Event, asyncio.Event]:
     return local, asked, answered
 
 
-@pytest.mark.parametrize("times", [1, 3])
-async def test_a_creation_that_is_cancelled_leaves_no_sandbox(times, created):
+async def test_a_creation_that_is_cancelled_leaves_no_sandbox(created):
     local, asked, answered = created
     creating = asyncio.create_task(ModalProvider().create(SandboxSpec(image="python:3.12")))
     await asked.wait()
-    for _ in range(times):
+    for _ in range(3):
         creating.cancel()
         await asyncio.sleep(0.01)
     answered.set()
@@ -368,3 +289,20 @@ async def test_a_cancelled_creation_ends_even_if_modal_does_not_answer(created, 
     answered.set()
     ended, _ = await asyncio.wait({creating}, timeout=2)
     assert ended
+
+
+async def test_a_save_that_is_gone_is_told_apart_and_leaves_no_sandbox(created, monkeypatch):
+    local, _, answered = created
+    answered.set()
+
+    async def gone(*_: Any) -> None:
+        raise NotFoundError("it is gone")
+
+    local.mount_image = aio(gone)
+    monkeypatch.setattr(modal.Image, "from_id", lambda id: id)
+    monkeypatch.setattr(modal.Image, "objects", SimpleNamespace(delete=aio(gone)))
+
+    with pytest.raises(SaveGone, match="it is gone"):
+        await ModalProvider().create(SandboxSpec(image="python:3.12", saved="im-1:/mc"))
+    assert not local.running
+    await ModalProvider().forget("im-1:/mc")

@@ -37,15 +37,15 @@ minicomb run pipeline.py:research items/ --out runs/first
 minicomb show runs/first
 ```
 
-A finished task is in `runs/first/results/<item>/task/`. With the default models, one input took 8 minutes and about $2.30.
+A finished task is in `runs/first/results/<item>/task/`. With the default models, one input took 8 to 12 minutes and between $0.90 and $2.30.
 
 ## Source
 
-Chroma trained and tested its search model [Context-1](https://www.trychroma.com/research/context-1) on such tasks, and published [the code](https://github.com/chroma-core/context-1-data-gen). We follow its part on SEC reports. The graded answer, and the test that one search is not enough, are ours. [The notes](NOTES.md) compare them step by step.
+Chroma trained and tested its search model [Context-1](https://www.trychroma.com/research/context-1) on such tasks, and published [the code](https://github.com/chroma-core/context-1-data-gen). We follow its part on SEC reports. The graded answer, and the test that one search is not enough, are ours. [The notes](NOTES.md) say where they differ.
 
 ## Good to know
 
-- **The tasks are easy.** The solver passed all 16 tries on the four tasks of our main run, and all 4 on one made with the default models.
+- **The tasks are easy.** The solver passed all 16 tries on the four tasks of our main run, and all 12 on three made with the default models.
 - **A clue can be wrong.** Code tests that the verifier's quotes exist, not that they cover the whole clue. Nothing checks that the clues fit only one company.
 - **Our main run had other models:** GLM 5.4 as the author and GPT-6.2 Sol as the verifier. [The notes](NOTES.md#what-one-run-made) have its results.
 - **A finished task contains the reports.** Look at [their licence](NOTES.md#licences) before you pass one on.

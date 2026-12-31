@@ -1,44 +1,93 @@
 # Writing a pipeline
 
-For anyone writing a pipeline. It explains what each part of the interface does and what you can rely on. The docstrings give every argument.
+For anyone writing a pipeline. This page has the calls and their rules, and the docstrings give every argument. [Under the hood](under-the-hood.md) says in less than ten minutes what happens while a pipeline runs, and which way of writing one makes good use of it.
 
-A pipeline is an async function over a folder. Agents edit files in the folder, and checks read them. Everything passes between steps as files, so you can always look at what a step saw and what it left.
+A pipeline is an async function over a folder. Agents edit files in the folder, and checks read them. You say which agent does what, what it `sees` and what it `writes`. Minicomb takes care of the rest.
+
+In this one, an agent writes a question about a text, and two others answer it at the same time. Neither finds the other's answer. If they agree, the question is clear:
+
+```python
+from asyncio import gather
+
+from minicomb import Agent, check, step, verify
+
+author, reader = Agent("author"), Agent("reader")
+
+
+@check
+def answers_agree(ws):
+    one, two = ws.read("answers/1.txt"), ws.read("answers/2.txt")
+    if one.strip() != two.strip():
+        yield f"question.md is not clear: one reader answered {one!r}, and the other {two!r}"
+
+
+def answer(ws, number):
+    ask = f"Answer question.md from text.md. Write only the number, in answers/{number}.txt."
+    return reader.work(ws, ask, sees=["text.md", "question.md"], writes=f"answers/{number}.txt")
+
+
+@step(writes=["question.md", "answers/"])
+async def quiz(ws):
+    ask = "Write a question about text.md whose answer is a number, in question.md."
+    await author.work(ws, ask, writes="question.md")
+    await gather(answer(ws, 1), answer(ws, 2))
+    (await verify(ws, [answers_agree])).require()
+```
 
 ## Workspaces
 
-`ws` is the item's folder. `ws.read`, `ws.write`, `ws.json`, `ws.copy` and `ws.files` do what they say. A file that is missing or does not parse raises `FileProblem`. Inside a check that becomes a problem for the agent to fix. In a step it rejects the item, because the input is bad.
+`ws` is the item's folder. `read`, `write`, `json`, `files`, `exists`, `copy` and `remove` do what they say. The files may be on another machine, so you await each call, as in `await ws.read("notes.md")`. Only `ws.at`, `ws.fork` and `ws.version` need no `await`.
 
-A name ending in `/` means everything in that folder, and `ws.files("**/*.md")` finds the Markdown files at every depth. Copying to a name replaces what is there: a folder is replaced, not merged.
+A file that is missing or does not parse raises `FileProblem`. Inside a check that becomes a problem for the agent to fix. In a step it rejects the item, because the input is bad.
 
-`ws.at("task")` is the same files, seen from a subfolder. `ws.fork()` is a separate copy, and `ws.adopt(other, "images/")` takes files back from one.
+A name stands for a file, or for a folder with everything in it. In a pattern, `*` stays within one part of the path, `**` crosses parts, and `!` leaves something out. So `ws.files("**/*.md", "!notes/")` finds the Markdown files at every depth, except in `notes/`.
 
-To run a tool on the files, give it the folder, as in `cwd=ws.path`. Do not change the current folder in a step or check, with `os.chdir` or `contextlib.chdir`, because all items of a run share it.
+`ws.at("task")` is the same files, seen from a subfolder. For an agent, that folder is then all of `/workspace`.
 
-Agents can write anything into a workspace, including links. Minicomb refuses to follow a link that leaves the folder.
+Python code that needs real files gets a copy of them on your computer, which is there until the step ends. Never call `os.chdir`, because all items of a run share the current folder:
+
+```python
+folder = await ws.fetch("data/")
+draw_chart(folder / "data/prices.csv", folder / "chart.svg")
+await ws.copy(folder / "chart.svg", "images/chart.svg")
+```
+
+## What a call sees and writes
+
+- **`sees`** is what is there. An agent finds no trace of any other file, not even its name, so hide what would give an answer away. It also sees what it may write, so an agent with `sees` needs `writes` too, and what its checks may write as evidence.
+- **`writes`** is what is kept. If an agent changes or removes another file, minicomb puts it back. If it adds one elsewhere, the workspace never gets it. The agent hears of both, so you need no check for it. For a folder with Python code, write `writes=["app/", "!**/__pycache__/"]`.
+
+Without `sees`, everything is there. Without `writes`, everything that an agent does is kept, and nothing that a check, a judge or a command does.
+
+A plain name in `sees` has to exist when an agent starts, and one in `writes` when an agent or a step has finished. A pattern with `*` may match nothing, so write `notes/**` for a folder that may stay empty. Only a [rubric](#rubrics) needs a file for each entry of its `sees`.
 
 ## Steps
 
-```python
-@step(needs="topic.md", makes=["outline.json", "images/"])
-async def outline(ws, sections=4): ...
-```
+What a step `writes` reaches the workspace when it returns, all of it at once. If it raises, nothing does. With `writes=()`, it keeps no files, which suits a step that only judges.
 
-A step works on a private copy. If it raises, the workspace stays as it was. So a workspace never holds half a step's work.
+Other files that the step or its agents make are scratch, and end with it. Your own code may not change a file outside `writes` that was there before. Without `writes`, all files reach the workspace. What the pipeline's own step `writes` is what the run delivers, in [`results/`](record.md).
 
-`needs` and `makes` are the files that must be there before and after. What the pipeline's own step `makes` is also what the run delivers, in [`results/`](record.md). A step can take other arguments and return a value. Both must be made of JSON values, tuples, workspaces, paths, dataclasses, agents, LLMs, checks or functions, because minicomb compares and saves them. Anything else raises `TypeError`, and so does what would come back from the record as something else, such as an enum. Define a class or a function that a step returns at the top of a module, where minicomb can find it again. The value that the pipeline returns is shown for each item by `minicomb show`, so a small dictionary works well.
+A step can take more arguments than the workspace, and return a value. Both must be made of JSON values, tuples, [versions](#versions-and-forks), paths, dataclasses, agents, LLMs, checks or functions, because minicomb compares and saves them. Define a class or a function that a step returns at the top of a module, where minicomb can find it again. `minicomb show` shows what the pipeline returned.
 
-Two steps cannot change one workspace at the same time. To run steps at once, give each a fork:
+A review whose criteria you still change should be a step of its own. In the author's `until`, new criteria would make all of its work [again](record.md#resuming). So put the review behind the loop, and give the author what it finds:
 
 ```python
-drafts = [ws.fork() for _ in range(3)]
-await gather(*(draft(d) for d in drafts))
+@step(writes=())
+async def review(ws):
+    return (await verify(ws, [quality])).problems
+
+
+ask = "Write page.md."
+for _ in range(3):
+    await writer.work(ws, ask, writes="page.md", until=[has_title])
+    if not (problems := await review(ws)):
+        break
+    ask = "\n\n".join(["Repair this in page.md:", *problems])
+else:
+    raise Reject("the review still finds problems", problems=problems)
 ```
 
-A folder of a workspace, such as `ws.at("task")`, is part of it, so steps on both cannot run at once either.
-
-When a step ends, minicomb cancels the calls that are still running inside it. Above, a draft that is rejected ends the step, and the other two stop with it. The step waits for them, so do not catch `asyncio.CancelledError` and go on.
-
-Raise `Reject("why")` to give an item up. To stop early without giving up, return.
+When a step ends, minicomb cancels the calls that are still running inside it, so do not catch `asyncio.CancelledError` and go on. Raise `Reject("why")` to give an item up.
 
 ## Loops
 
@@ -46,71 +95,105 @@ Raise `Reject("why")` to give an item up. To stop early without giving up, retur
 await writer.work(
     ws,
     "Write page.md from outline.json.",
-    makes="page.md",
+    writes="page.md",
     until=[has_title, (links_work, spelling), quality],
 )
 ```
 
-The agent takes a turn, then the checks run. If they find problems, the problems are the agent's next message, in the same chat. The list runs in order and stops at the first entry with a problem, so put cheap checks first. Checks in a tuple run at the same time.
+The agent works until it stops, then the checks run. That is an attempt. If they find problems, the problems are the agent's next message, in the same session. The list runs in order and stops at the first entry with a problem, so put cheap checks first. Checks in a tuple run at the same time. Your prompt only has to say what to make, because minicomb adds which files are kept.
 
-Your prompt only has to say what to make. Minicomb adds that everything in the working folder is kept, that scratch files belong outside it, and that the agent should stop when it has finished. More than 20,000 characters of problems go into `/problems/problems.md` in the agent's sandbox, and the message says so.
-
-A turn that breaks off because a service failed uses up no attempt. The agent hears of it and goes on with the files that the turn left. If the sandbox itself has ended, for example after its `lifetime_s`, the loop goes on in a new one, with the files from the end of the turn before. The agent then starts a new chat, with your prompt and the latest problems.
-
-If the last attempt still has problems, the call raises `Reject`. The rejection carries the last attempt's files, so a pipeline can keep part of them:
+If the last attempt still has problems, the call raises `Reject`, and the workspace stays as it was. The rejection has the agent's last version, so a pipeline can keep part of it:
 
 ```python
 try:
-    await writer.work(ws, prompt, until=[links_work, quality])
+    await writer.work(ws, prompt, writes=["draft.md", "notes/"], until=[links_work, quality])
 except Reject as rejection:
-    ws.adopt(rejection.workspace, "draft.md")
+    await ws.copy("notes", of=rejection.version)
 ```
 
-`patience=2` gives up after two attempts in a row with the same problems. It cannot help with a rubric, whose judge words a problem anew each time. With `json_matches`, a repair beyond the start of a long value can leave the problem the same. `check_first=True` skips the agent if the files already pass. `reading={"trials": logs}` puts more folders beside the workspace, at `/reading/trials`. The agent's first message names them, and nothing written there is kept.
+`check_first=True` skips the agent if the files already pass. `patience=2` gives up after two attempts in a row with the same problems. `reading={"corpus": Path("corpus")}` puts a folder of your computer beside the workspace, at `/reading/corpus`, and tells the agent.
 
-For anything else, use Python. This judges at most four times and revises in between:
+## Working at the same time
+
+Calls can work on one workspace at the same time if each `writes` something else, as the two readers above do. All start from the same files, and none sees what another does meanwhile.
+
+Minicomb merges nothing. If two calls could write the same file, also as the evidence of their checks, the second raises `WorkspaceBusy` before it starts. So divide the work by files, and afterwards check what depends on several parts.
+
+If each part takes several calls, give each a [fork](#versions-and-forks), which sees nothing of the others, and copy what it made:
 
 ```python
-for _ in range(3):
-    report = await verify(ws, [quality])
-    if report.passed:
-        break
-    await writer.work(ws, revise_prompt(report), until=[links_work])
-else:
-    report = await verify(ws, [quality])
-ws.write_json("scores.json", report.as_json())
+async def translate(ws, language):
+    part, name = ws.fork(), f"out/{language}.md"
+    await writer.work(part, f"Translate text.md to {language}, in {name}.", writes=name)
+    await editor.work(part, f"Make {name} sound natural.", writes=name, until=[natural])
+    await ws.copy(name, of=part)
+
+
+await gather(translate(ws, "German"), translate(ws, "French"))
 ```
+
+Two calls of one step write the same files, so they need a fork each too, or a subfolder each, as in `build(ws.at("apps/1"))`.
+
+A call that starts while others still work may find other files of theirs when a run goes on, and then it is made again. A fork prevents that, and so does saying what the call and its checks see, as in `@check(sees="answers/")`. With `sees`, a check that asks for another file that is there raises an error.
+
+## Versions and forks
+
+`ws.version` is the folder as it is now. It never changes, and you can read it like a workspace. So you can go back:
+
+```python
+before = ws.version
+await author.work(ws, "Make task/ harder.", writes="task/", until=checks)
+if (await solve(ws.at("task"), solver, times=4)).passes == 0:
+    await ws.copy("task", of=before)
+```
+
+`ws.fork()` is a workspace of its own that starts with the same files. Nothing in it reaches `ws` unless you copy it. So rivals can try the same task, and the best result wins:
+
+```python
+async def rival(fork, way):
+    with suppress(Reject):  # Then its fork stays as it was.
+        await coder.work(fork, f"Make app/ faster. Change only {way}.", writes="app/", until=[same_output])
+
+
+forks = [ws.fork(), ws.fork()]
+await gather(rival(forks[0], "how it reads"), rival(forks[1], "how it counts"))
+seconds = [await measure(fork) for fork in forks]  # One after the other, so that neither slows the other down.
+await ws.copy("app", of=forks[seconds.index(min(seconds))])
+```
+
+A version has `fork()` too, for example to go on from `rejection.version`. Steps take and return versions, and not workspaces, so give a step `fork.version`.
 
 ## Checks
 
-```python
-@check
-def has_images(ws, minimum=1): ...
-```
+A check yields one sentence for each problem. Write it for the agent that has to fix it: name the file, and say what was found and what is needed. Yielding nothing means the files pass. With `def`, a check needs no `await`, and may compute for a long time. With `async def`, you await each call as in a step.
 
-A check yields one sentence for each problem. Write it for the agent that has to fix it: name the file, and say what was found and what is needed. Yielding nothing means the files pass.
+A check can have more arguments, and `has_images.bind(minimum=3)` sets one. `valid.at("task")` gives a check a subfolder and puts `task: ` before its problems. `json_matches("outline.json", schema)` checks a JSON Schema.
 
-`has_images.bind(minimum=3)` sets an argument. `valid.at("task")` gives a check a subfolder and puts `task: ` before its problems. A check can run others with `await verify(ws, [...])`, for example only when some file asks for them.
-
-A check gets its own copy, so it can build and run things without harm. To leave evidence for the agent, declare it with `@check(keeps="logs/")` and write it there. The agent and the next entries of the list find it in the workspace.
-
-An error in a check means the check is broken. The item fails, and the agent is not told to fix files that may be fine. `Reject` raised in a check rejects the item at once.
-
-An agent can edit every file in the workspace, also one that your checks compare with. `unchanged(ws, "outline.json")` holds files as they are now, and `json_matches("outline.json", schema)` checks a JSON Schema. To run commands, use `open_sandbox`:
+A check works on a copy of its own, so it can build and change things without harm. What its `writes` covers is kept, whether it passes or not. That is its evidence: the agent and the next entries of the list find it in the workspace. A long log belongs there:
 
 ```python
-@check(keeps="logs/")
-async def builds(ws):
-    async with open_sandbox(build=ws.at("site"), network=False) as sandbox:
-        result = await sandbox.exec("make -C /site", timeout_s=300)
-    ws.write("logs/make.log", result.stdout + result.stderr)
-    if result.exit_code:
+@check(writes="logs/")
+def builds(ws):
+    ran = ws.run("make -C site", timeout_s=300)
+    ws.write("logs/make.log", ran.stdout + ran.stderr)
+    if ran.exit_code:
         yield "make failed in site/; read logs/make.log"
 ```
 
-If the Dockerfile in `site/` does not build, that is a problem too, and it includes the end of the build log.
+An error in a check means that the check is broken, so the item fails, and the agent hears nothing. `Reject` rejects the item at once.
 
-Minicomb retries most things that fail for a passing reason, but not `exec`, because a command may have done half its work. Instead, the whole check runs again. In a step it fails the item.
+## Running commands
+
+`await ws.run("python3 make_data.py", writes="data/")` runs a command in the folder, and keeps only what `writes` names. It has the programs of the image in your [settings](settings.md), and nothing that an agent installed or started for itself. If it writes to a new folder, it has to make that itself. When its machine or the connection fails, it runs again from the start, with the files as they were. So what it does outside the sandbox may happen twice.
+
+To prove that something works where nobody has touched anything, open a new sandbox, here from the Dockerfile in `site/`:
+
+```python
+async with open_sandbox(build=ws.at("site"), network=False) as sandbox:
+    result = await sandbox.exec("make -C /site", timeout_s=300)
+```
+
+A Dockerfile that does not build raises `FileProblem` with the end of the log. If the connection breaks during `exec`, a check runs again, and in a step the item fails.
 
 ## Rubrics
 
@@ -121,55 +204,37 @@ quality = Rubric(
     points=5,
     minimum_each=3,
     minimum_total=7,
-    reading=["page.md", "outline.json"],
+    sees=["page.md", "outline.json"],
 )
 ```
 
-A rubric is a check that a model decides. Without a minimum, each criterion needs all its points, and without `points`, that is one. The judge gets the files that `reading` names, or all of them, and judges all that it gets. So if a file is only there to compare with, say in the criterion which file it is about. The judge must quote the files, and minicomb confirms that each quote is really there before it counts the points. When a rubric fails, each criterion below full points becomes a problem, with the points, the judge's reason and its quotes. Those that it fails for come first. In a loop, the agent also hears how many points there are in all, how many the rubric needs, and what the judge says about the other criteria. That text is the result's `note`. With `minimum_each={"complete": 5}`, only that criterion has a minimum. Give a second rubric in the same list a `name=` of its own, so that the pages of a run tell them apart. Use an `LLM` as judge for a few text files, and an `Agent` when it has to explore or run something.
+A rubric is a check that a model decides: an `LLM` for a few text files, or an `Agent` that can explore and run something. Without a minimum, each criterion needs all its points, and without `points`, that is one.
 
-With one point, the judge can only say whether a criterion is met completely. A careful judge finds some small fault in almost everything, so a criterion such as "nothing in page.md is wrong" hardly ever gets its point. Give it two or three points instead, and say what each number means and which faults make the work unfit:
+The judge finds only the files that `sees` names, so leave out what it should not know, such as the solution when it has to say whether a task is clear.
 
-```python
-meaning = "page.md is right. 0: a reader would act on something wrong. 1: only small slips. 2: nothing is wrong."
-accurate = Rubric(judge, {"accurate": meaning}, points=2, minimum_each=1, name="accurate")
-```
+The judge must quote the files, and minicomb confirms that each quote is there. When a rubric fails, each criterion below full points becomes a problem, with the judge's reason and its quotes.
 
-`await verify(ws, [(accurate,) * 3])` asks the judge three times at once, each time in a new chat, and `results` has the three answers. The report's `passed` needs all three, and so does a loop with this group. If two are enough, count them in `results`.
+A careful judge finds some small fault in almost everything, so with one point, a criterion such as "nothing in page.md is wrong" hardly ever gets it. Give it two or three, and say in the criterion what each number means, as in "1: only small slips. 2: nothing is wrong."
 
-A rubric that passes has no problems, but its judge may still have found something to improve. After `work = await writer.work(ws, prompt, until=[quality])`, `work.report` is what the checks said last, as `await verify(ws, [quality])` returns it. Its `results[0].scores` and `.reasons` hold the points and the reason for each criterion, `.out_of` the most points one can get, and `as_json()` includes them. When the judge was not asked, because a check before the rubric failed or a pattern in `reading` matched nothing, all are None, and the JSON has only `scores`.
+`await verify(ws, [(quality,) * 3])` asks the judge three times at once, each time in a new session. The report passes if all three do. If two are enough, count them in its `results`, which also have the judge's `scores` and `reasons`. After a loop, `work.report` is the last report.
 
-## Chats
+## Sessions
 
-`agent.chat(ws)` and `llm.chat()` open a conversation that you drive with `await chat.say(...)`. `llm.ask(...)` is for one question. Pass `schema=` to get JSON back.
+`agent.session(ws)` and `llm.session()` open a session that you drive with `await session.say(...)`. An agent's session takes `sees` and `writes` too, and the workspace has its files after each reply. `llm.ask(...)` is for one question. Pass `schema=` to get JSON back.
 
 ## Harbor tasks
 
-`minicomb.harbor` has checks for tasks, and `solve`, which measures how hard a task is.
+`minicomb.harbor` has checks for tasks, as in `until=[valid, (oracle_passes, noop_fails, solution_fails("wrong/typo.sh"))]`. `valid` only reads the files, so put it first. The others run a trial each. `oracle_passes` wants the full reward for the task's own solution. `noop_fails` and `solution_fails` want less for a solution that does nothing, and for a wrong one that you wrote. A task that [a model grades](harbor.md#tasks-that-a-model-grades) needs other checks.
 
-```python
-until = [valid, (oracle_passes, noop_fails, solution_fails("wrong/typo.sh"))]
-```
+`trials = await solve(ws.at("task"), solver, times=4)` has a model try the task four times, and `trials.pass_rate` is the share of trials that passed. [Settings](settings.md#solvers) says how to describe a solver. A trial with no reward says nothing about the task and does not count. `replacements` allows more in its place.
 
-`valid` only reads the files, so put it first. If the `harbor` extra is installed, it also finds what Harbor would refuse, and keys in `task.toml` that Harbor would ignore. The others run a trial each. `oracle_passes` wants the full reward for the task's own solution. `noop_fails` and `solution_fails` want less for a solution that does nothing, and for a wrong one that you wrote. A task that [a model grades](harbor.md#tasks-that-a-model-grades) needs other checks in their place.
+A task reads only those of your environment variables that you [name for Harbor](harbor.md#keys). But when trials run in `docker`, a `docker-compose.yaml` can mount a folder of your machine, so look at it first or use `modal`.
 
-```python
-trials = await solve(ws.at("task"), solver, times=4)
-ws.write_json("difficulty.json", {"pass_rate": trials.pass_rate})
-```
-
-[Settings](settings.md#solvers) says how to describe a solver. With `None` in its place, `solve` runs the task's own solution. What a solver spends counts in the run's tokens and cost.
-
-A trial with no reward says nothing about the task, so it never counts as a failure of the solver. `replacements` allows more trials in its place.
-
-A task cannot read your environment variables, because they may hold keys. Harbor only gets the few that it needs itself, such as `PATH` and `DOCKER_HOST`, and those that you [name for it](harbor.md#keys). So write the values that a task needs into its files. A task with a link that leads out of its folder gets no reward. When trials run in `docker`, a `docker-compose.yaml` can still reach your machine in other ways, such as by mounting a folder, so look at it first or use `modal`.
-
-An agent that improves the task should see how the trials went. Pass `trials.logs` as `reading`:
+An agent that improves the task should see how the trials went. `trials.logs` is a version, which you can pass as `reading`:
 
 ```python
 ask = "Make task/ harder. Start with /reading/trials/summary.md, and look at what the solver did."
-await writer.work(ws, ask, until=until, reading={"trials": trials.logs})
+await writer.work(ws, ask, writes="task/", until=checks, reading={"trials": trials.logs})
 ```
 
-`summary.md` says for each trial how it ended, and shows the end of what the tests printed and of the `.log` files that they wrote in `/logs/verifier`. All that Harbor wrote about the trials is beside it, in `trial-1/`, `trial-2/` and so on: `result.json`, `agent/` with what the solver did, and `verifier/` with what the tests printed. The files that the solver made are only there if you [ask Harbor to keep them](harbor.md#options).
-
-To look at trials yourself, also while they run, use [Harbor's web page](harbor.md#looking-into-trials).
+`summary.md` says how each trial ended. Beside it is all that Harbor wrote, and the files that the solver made if you [ask for them](harbor.md#options).

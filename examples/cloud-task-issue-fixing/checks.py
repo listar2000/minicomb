@@ -1,13 +1,11 @@
 """The checks that hold the author and the steward, and the decision that ends or continues the rounds."""
 
-import hashlib
 import re
 import tomllib
-from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from minicomb import Agent, Check, Rubric, Workspace, check, json_matches, verify
+from minicomb import Agent, Rubric, check, verify
 from minicomb.harbor import noop_fails, oracle_passes, solution_fails, valid
 
 EMULATORS = Path(__file__).parent / "emulators"
@@ -54,7 +52,7 @@ def gate(policy: Policy) -> list:
 
 
 @check
-def hygiene(ws: Workspace, timeout_s: int, emulator: str) -> Iterator[str]:
+def hygiene(ws, timeout_s: int, emulator: str):
     """What can be told about the task without running it."""
     venue = EMULATORS / emulator / "venue/environment"
     for path in sorted(path for path in venue.rglob("*") if path.is_file()):
@@ -127,20 +125,25 @@ def _source(entry: object) -> str:
     return str(entry.get("source") or "") if isinstance(entry, dict) else str(entry)
 
 
-def _text(ws: Workspace, name: str) -> str:
+def _text(ws, name: str) -> str:
     return ws.read_bytes(name).decode(errors="replace") if ws.exists(name) else ""
 
 
 # The steward's verdict, and what follows from it
 
 
+def history(number: int) -> str:
+    """The folder with everything about one round."""
+    return f"history/round-{number}"
+
+
 @check
-def judges_every_failure(ws: Workspace, probe: dict, journal_before: str) -> list[str]:
+def judges_every_failure(ws, probe: dict):
     """`verdict.json` judges each failed valid trial once, and the journal grew."""
-    problems = verdict_problems(ws.json("verdict.json"), failed_trials(probe))
-    if len(_text(ws, "notes/journal.md").strip()) <= len(journal_before.strip()):
-        problems.append("notes/journal.md must gain this sitting's entry; the next sitting has only your files")
-    return problems
+    yield from verdict_problems(ws.json("verdict.json"), failed_trials(probe))
+    before = _text(ws, f"{history(probe['round'])}/journal.md")
+    if len(_text(ws, "notes/journal.md").strip()) <= len(before.strip()):
+        yield "notes/journal.md must gain this sitting's entry; the next sitting has only your files"
 
 
 def failed_trials(probe: dict) -> list[str]:
@@ -193,30 +196,31 @@ class Decision:
     reason: str
 
 
-def decide(probe: dict, verdict: dict | None, number: int, policy: Policy) -> Decision:
-    """Whether round `number` ships its task, asks for a revision, or ends the task as failed."""
+def decide(probe: dict, verdict: dict | None, policy: Policy, refused: str = "") -> Decision:
+    """Whether a round ships its task, asks for a revision, or ends the task as failed. `refused` says why the revision
+    that answers the round never passed its checks, if it did not. Such a round is the last one."""
     where = (
-        f"round {number} of {policy.max_rounds}: {probe['passes']} of {probe['valid']} valid trials passed, the "
-        f"ceiling is {policy.pass_ceiling}"
+        f"round {probe['round']} of {policy.max_rounds}: {probe['passes']} of {probe['valid']} valid trials passed, "
+        f"the ceiling is {policy.pass_ceiling}"
     )
     if probe["valid"] != policy.trials:
         reason = f"{where}; {policy.trials} valid trials are needed and no rerun remains"
         return Decision("failed_validation_incomplete", True, reason)
     if verdict is None:
-        reason = f"{where}; the steward's sitting never left a verdict that passed its checks"
+        reason = f"{where}; the steward's sitting never left a verdict that passed its checks: {refused}"
         return Decision("failed_validation_incomplete", True, reason)
     faults = blamed(verdict)
     if probe["passes"] <= policy.pass_ceiling and not faults:
         reason = f"{where}, and the steward attributes every failure to the solver's work"
         return Decision("accepted", True, reason)
-    if number < policy.max_rounds:
+    if probe["round"] < policy.max_rounds and not refused:
         why = f"{len(faults)} failure(s) are the task's" if faults else "too many trials passed"
         return Decision("revising", False, f"{where}; {why}")
+    last = f"the revision that answers it never passed its checks: {refused}" if refused else "no round remains"
     if faults:
         named = "; ".join(f"{row.get('trial')}: {row.get('summary')}" for row in faults)
-        reason = f"{where}; no round remains and failure(s) are still the task's: {named}"
-        return Decision("failed_p0", True, reason)
-    return Decision("failed_difficulty", True, f"{where}; no round remains")
+        return Decision("failed_p0", True, f"{where}; failure(s) are still the task's: {named}; {last}")
+    return Decision("failed_difficulty", True, f"{where}; {last}")
 
 
 def blamed(verdict: dict) -> list[dict]:
@@ -224,12 +228,16 @@ def blamed(verdict: dict) -> list[dict]:
     return [row for row in verdict["failures"] if row["attribution"] == "task"]
 
 
+async def _is_revised(ws, probe: dict, policy: Policy) -> bool:
+    """Whether the verdict sends the task to another round. If not, what was probed ships, and not what is there now."""
+    return not decide(probe, await ws.json("verdict.json"), policy).stop
+
+
 @check
-async def revision_passes_gate(ws: Workspace, probe: dict, number: int, policy: Policy) -> tuple[str, ...]:
-    """The author's gate, but only when the verdict sends the task to another round."""
-    if decide(probe, ws.json("verdict.json"), number, policy).stop:
-        return ()
-    return tuple((await verify(ws, gate(policy))).problems)
+async def revision_passes_gate(ws, probe: dict, policy: Policy):
+    """The author's gate."""
+    if await _is_revised(ws, probe, policy):
+        return (await verify(ws, gate(policy))).problems
 
 
 # In early runs, revisions made a task fair by explaining it: one ticket grew from three symptoms to thirteen, most of
@@ -251,70 +259,16 @@ wording = Rubric(
 
 
 @check
-async def revision_gives_nothing_away(ws: Workspace, probe: dict, number: int, policy: Policy) -> tuple[str, ...]:
+async def revision_gives_nothing_away(ws, probe: dict, policy: Policy):
     """What the revision adds to the instruction and to the documents beside the program is no diagnosis."""
-    if decide(probe, ws.json("verdict.json"), number, policy).stop:
+    if not await _is_revised(ws, probe, policy):
         return ()
-    probed = f"history/round-{number}/task"
-    shown = ws.files("task/instruction.md", "task/environment/**/*.md")
-    changed = [
-        name
-        for name in (name.removeprefix("task/") for name in shown)
-        if not ws.exists(f"{probed}/{name}") or ws.read_bytes(f"{probed}/{name}") != ws.read_bytes(f"task/{name}")
-    ]
-    if not changed:
-        return ()
+    shown = ("instruction.md", "environment/**/*.md")
+    before, after = ws.at(f"{history(probe['round'])}/task"), ws.at("task")
+    old, new = await before.hashes(*shown), await after.hashes(*shown)
+    changed = [name for name in new if new[name] != old.get(name)]
     for name in changed:
-        ws.copy(f"task/{name}", f"wording/after/{name}")
-        ws.write(f"wording/before/{name}", ws.read_bytes(f"{probed}/{name}") if ws.exists(f"{probed}/{name}") else "")
-    return tuple((await verify(ws, [wording.at("wording")])).problems)
-
-
-# The delivery
-
-
-def checksum(hashes: dict[str, str]) -> str:
-    """One hash for a whole task, from the hash of each file."""
-    return hashlib.sha256("".join(f"{name}\0{hashes[name]}\n" for name in sorted(hashes)).encode()).hexdigest()
-
-
-_STATUSES = ["accepted", "failed_difficulty", "failed_validation_incomplete", "failed_p0"]
-_RECORD = {
-    "schema_version": {"enum": ["issue-fixing-record-v1"]},
-    "source_slug": {"type": "string", "minLength": 2},
-    "source": {
-        "type": "object",
-        "additionalProperties": False,
-        "required": ["title", "canonical_url"],
-        "properties": {
-            "title": {"type": "string", "minLength": 5},
-            "canonical_url": {"type": "string", "minLength": 10},
-        },
-    },
-    "task_slug": {"type": "string", "minLength": 2},
-    "task_type": {"enum": ["issue_fixing"]},
-    "status": {"enum": _STATUSES},
-    "reason": {"type": "string", "minLength": 5},
-    "rounds": {"type": "array", "minItems": 1, "items": {"type": "object"}},
-    "policy": {"type": "object"},
-    "task_checksum": {"type": "string", "minLength": 64},
-    "hashes": {"type": "object"},
-    "created_at": {"type": "string", "minLength": 20},
-}
-RECORD_SCHEMA = {
-    "type": "object",
-    "additionalProperties": False,
-    "required": list(_RECORD),
-    "properties": _RECORD,
-}
-
-
-@check
-def task_intact(ws: Workspace) -> Iterator[str]:
-    """`record.json` hashes exactly the task that is delivered."""
-    if ws.json("record.json")["hashes"] != ws.at("task").hashes():
-        yield "record.json does not hash the task that is delivered"
-
-
-def delivery() -> list[Check]:
-    return [json_matches("record.json", RECORD_SCHEMA), task_intact]
+        await ws.write(f"wording/before/{name}", await before.read_bytes(name) if name in old else "")
+        await ws.copy(name, f"wording/after/{name}", of=after)
+    # With `at`, the editor finds nothing of the task but these files.
+    return (await verify(ws, [wording.at("wording")])).problems if changed else ()

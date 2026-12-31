@@ -15,7 +15,7 @@ Then go through `instruction.md`, sentence by sentence, and ask: if a developer 
 
 If an example would settle a point that a careful developer could get wrong, you may add it to `instruction.md`, with the result that the original gives. Leave every line there as it is, put the example between two paragraphs, and add nothing else.
 
-Apart from that, change only files in `tests/`. Their format stays: `run.sh` prints one line for each test in `coverage.json` and for no other, also if the build fails, and each requirement in `feature.json` has a test.
+The format of the files in `tests/` stays: `run.sh` prints one line for each test in `coverage.json` and for no other, also if the build fails, and each requirement in `feature.json` has a test.
 
 Then write `review.json` with exactly these keys:
 

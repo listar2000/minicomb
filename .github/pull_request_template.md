@@ -16,14 +16,17 @@ comments. See docs/dev/writing.md.
 
 ## How it was checked
 
-<!-- The commands you ran and what came out. Say what you did not run. Take the numbers of core tests from
-`uv run python scripts/progress.py --against origin/main`. -->
+<!-- The commands you ran and what came out. Say what you did not run. -->
 
 | Command | Result |
 | --- | --- |
 |  |  |
 
-Core tests that pass: _ of _ before, _ of _ after.
+<!-- Only if they apply. See docs/dev/testing.md.
+- `test_name`: what would break without this new test, for each, if there are more new ones than removed ones
+Tests grew: why, if they grew by more than 100 lines and by more than the code
+Real run: which item ran and how it ended, or why none was needed, if an example or the code that runs agents changed
+-->
 
 ## Left out or unsure
 

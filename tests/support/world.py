@@ -3,24 +3,25 @@
 A test says what each agent, LLM and trial does, runs a pipeline, and looks at how each item ended:
 
     async def test_the_writer_writes(world):
-        def writer(turn):                     # `turn` is an AgentTurn
-            turn.write("plan.md", "Swim.")    # it edits real files
-            return "I wrote it."              # its reply; raise to fail the turn
+        def writer(reply):                     # `reply` is an AgentReply
+            reply.write("plan.md", "Swim.")    # it edits real files
+            return "I wrote it."              # its last message; raise to fail the reply
 
         world.agent("writer", writer)
         world.llm("editor", [{"ok": True}])   # replies in order, or a function of the CompletionRequest
 
-        @step                                 # inside the test, because `@step` raises until minicomb exists
+        @step
         async def pipeline(ws):
             await Agent("writer").work(ws, "Write plan.md.")
 
         item = await world.run_one(pipeline, {"trip.json": {"stops": ["the lake"]}})
         assert item.status == "done"
         assert item.files["plan.md"] == "Swim."
-        assert len(world.turns("writer")) == 1
+        assert len(world.replies("writer")) == 1
 
-`world.run` does the same for several items. Calling either again resumes the run. The `world` fixture is in
-`tests/conftest.py`.
+`world.run` does the same for several items. Calling either again resumes the run. `world.in_step` is for a test that
+needs only a workspace. The `world` fixture is in `tests/conftest.py`, and the core suite has one for each kind of
+history, in `tests/core/conftest.py`.
 """
 
 from __future__ import annotations
@@ -28,11 +29,15 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
-from collections.abc import Mapping
-from dataclasses import dataclass
+import time
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from minicomb import step
 from minicomb.engine.events import RunState
 from minicomb.engine.runner import run_pipeline
 from minicomb.engine.step import Step
@@ -46,15 +51,21 @@ from minicomb.settings import (
     Settings,
     TrialSettings,
 )
-from tests.support import fakes
-from tests.support.fakes import AgentTurn, FakeEndpoint, FakeSandbox, Script, TrialRun, play
+from tests.support import fakes, this_machine
+from tests.support.fakes import AgentReply, FakeEndpoint, FakeSandbox, Script, TrialRun, play
+
+on_fakes = pytest.mark.parametrize("world", ["copies"], indirect=True)
+"""For a test that is not about the history and needs something that only the fake sandbox has."""
+
+only_layers = pytest.mark.parametrize("world", ["layers"] if this_machine.is_ready() else [], indirect=True)
+"""For a test about a machine that can get lost while a save is on its way."""
 
 KEY_ENV = "MINICOMB_TEST_KEY"
 """The variable that holds the fake providers' key. The `world` fixture sets it to `KEY`."""
 KEY = "sk-fake-0123456789abcdef"
 
 type Files = Mapping[str, Any]
-"""The files of a folder by name. A value that is not text or bytes is written as JSON."""
+"""The files of a folder by name. A `Path` is where a link leads, and what is neither that, text nor bytes is JSON."""
 
 
 @dataclass(frozen=True)
@@ -66,7 +77,15 @@ class Outcome:
     problems: list[str]
     value: Any
     files: dict[str, str]
-    """The text of every file in the item's workspace."""
+    """The text of every file that the item delivered, or if it is not done, of what its pipeline had when it ended."""
+    last_attempt: dict[str, str]
+    """The text of every file that the loop which ended the item had."""
+
+
+def add_event(out: Path, kind: str, **data: object) -> None:
+    """As a run writes it for the item `item`."""
+    with (out / "events.jsonl").open("a") as events:
+        events.write(json.dumps({"kind": kind, "at": time.time(), "item": "item", "data": data}) + "\n")
 
 
 class World:
@@ -76,6 +95,8 @@ class World:
         self.folder = folder
         self.out = folder / "record"
         self.items = folder / "items"
+        self.history = "copies"
+        """`layers` if its items are to have real machines, which only a computer that nobody needs afterwards has."""
         self.limits: dict[str, Any] = {}
         """Fields of `RunSettings`, such as `attempts`. Retries never wait unless this says so."""
         self.arguments: dict[str, Any] = {}
@@ -91,13 +112,16 @@ class World:
         """What the last run returned."""
         self.endpoints: list[FakeEndpoint] = []
         """Every endpoint made so far."""
+        self.may_save = asyncio.Event()
+        """While a test has cleared it, no machine gets a save finished."""
+        self.may_save.set()
         self._agents: dict[str, AgentSettings] = {}
         self._llms: dict[str, LLMSettings] = {}
         self._scripts: dict[str, Script] = {}
         self._trials: Script = []
-        self._turns: list[AgentTurn] = []
+        self._replies: list[AgentReply] = []
         self._requests: list[CompletionRequest] = []
-        self._chats: dict[str, list[Path]] = {}
+        self._sessions: dict[str, list[Path]] = {}
         self._written: Mapping[str, Files] | None = None
         self._interruption: tuple[str, int, asyncio.Event] | None = None
         fakes.current = self
@@ -108,7 +132,7 @@ class World:
         """Say what an agent does. `settings` are fields of its `AgentSettings`. A harness knows only the model, so
         `<name>/` has to stay in front of it."""
         self._scripts[name] = script or []
-        table = {"harness": "tests.support.fakes:FakeHarness", "model": f"{name}/1", "provider": "fake", **settings}
+        table = {"harness": "", "model": f"{name}/1", "provider": "fake", **settings}
         self._agents[name] = AgentSettings(name=name, **table)
 
     def llm(self, name: str, script: Script, **settings: Any) -> None:
@@ -121,8 +145,14 @@ class World:
         self._trials = script
 
     @property
+    def harness(self) -> str:
+        """What the settings of its agents name."""
+        return f"tests.support.{'this_machine:Harness' if self.history == 'layers' else 'fakes:FakeHarness'}"
+
+    @property
     def settings(self) -> Settings:
         fake = "tests.support.fakes:Fake"
+        sandbox = "tests.support.this_machine:WorldMachines" if self.history == "layers" else f"{fake}SandboxProvider"
         providers = [
             ProviderSettings(alias, use=f"{fake}Endpoint", url="http://fake.invalid", key_env=KEY_ENV)
             for alias in ("fake", "elsewhere")
@@ -130,12 +160,12 @@ class World:
         return Settings(
             run=RunSettings(**{"retry_wait_s": 0, **self.limits}),
             agents={
-                "default": AgentSettings(harness=f"{fake}Harness", model="default/1", provider="fake"),
-                **self._agents,
+                "default": AgentSettings(harness=self.harness, model="default/1", provider="fake"),
+                **{name: replace(agent, harness=agent.harness or self.harness) for name, agent in self._agents.items()},
             },
             llms=self._llms,
             providers={provider.name: provider for provider in providers},
-            sandboxes={"default": SandboxSettings(use=f"{fake}SandboxProvider", cpus=1, lifetime_s=600)},
+            sandboxes={"default": SandboxSettings(use=sandbox, cpus=1, lifetime_s=600)},
             trials=TrialSettings(use=f"{fake}TrialRunner"),
             pipeline=self.arguments,
         )
@@ -158,6 +188,24 @@ class World:
         """Run a pipeline for one item, whose ID is `item`."""
         return (await self.run(pipeline, {"item": files or {}}, **options))["item"]
 
+    async def in_step(self, use: Callable[[Any], Awaitable[Any]], files: Files | None = None) -> Outcome:
+        """Run `use(ws)` as the only step of an item. An error in it is raised here too, so a test can assert in it."""
+        errors = []
+
+        @step
+        async def pipeline(ws):
+            try:
+                await use(ws)
+            except Exception as error:
+                errors.append(error)
+                raise
+
+        item = await self.run_one(pipeline, files)
+        for error in errors:
+            raise error
+        assert item.status == "done", item.reason
+        return item
+
     async def start(
         self, pipeline: Step, items: Mapping[str, Files], *, until: asyncio.Event
     ) -> asyncio.Task[dict[str, Outcome]]:
@@ -171,15 +219,23 @@ class World:
             raise AssertionError("the run ended before the test could look at it")
         return run
 
-    async def interrupt(self, pipeline: Step, items: Mapping[str, Files], *, agent: str, turn: int = 1) -> None:
-        """Run a pipeline, and cancel the run while `agent` works on the `turn`-th turn it ever gets."""
+    async def interrupt(self, pipeline: Step, items: Mapping[str, Files], *, agent: str, reply: int = 1) -> None:
+        """Run a pipeline, and cancel the run while `agent` works on the `reply`-th reply it ever gives."""
         reached = asyncio.Event()
-        self._interruption = (agent, turn, reached)
+        self._interruption = (agent, reply, reached)
         run = await self.start(pipeline, items, until=reached)
         run.cancel()
         await asyncio.wait([run])
         self._interruption = None
         assert run.cancelled()
+
+    def lose_machines(self) -> None:
+        """End every sandbox without a warning, as a platform may, and with them the machines that hold histories.
+
+        A script that calls this should return, so that minicomb finds out."""
+        for sandbox in self.sandboxes:
+            sandbox.lose()
+        self.may_save.set()
 
     def outcomes(self) -> dict[str, Outcome]:
         """How each item that ended did so."""
@@ -187,14 +243,18 @@ class World:
         for path in sorted(self.out.glob("items/*/outcome.json")):
             told = json.loads(path.read_text())
             fields = {name: told[name] for name in ("status", "reason", "problems", "value")}
-            outcomes[path.parent.name] = Outcome(**fields, files=read_files(path.parent / "workspace"))
+            item = path.parent
+            files = self.out / "results" / item.name if told["status"] == "done" else item / "workspace"
+            outcomes[item.name] = Outcome(
+                **fields, files=read_files(files), last_attempt=read_files(item / "last-attempt")
+            )
         return outcomes
 
     # What happened
 
-    def turns(self, agent: str) -> list[AgentTurn]:
-        """Every turn sent to an agent, in all its chats, including those that raised."""
-        return [turn for turn in self._turns if turn.agent == agent]
+    def replies(self, agent: str) -> list[AgentReply]:
+        """Every reply of an agent, in all its sessions, including those that raised."""
+        return [reply for reply in self._replies if reply.agent == agent]
 
     def requests(self, llm: str) -> list[CompletionRequest]:
         """Every request sent to an LLM, including those that raised."""
@@ -206,19 +266,19 @@ class World:
 
     # What the fakes call
 
-    def count_chat(self, agent: str, memory: Path) -> int:
-        """Which of the agent's chats this is, by the folder that holds its memory."""
-        chats = self._chats.setdefault(agent, [])
-        if memory not in chats:
-            chats.append(memory)
-        return chats.index(memory) + 1
+    def count_session(self, agent: str, memory: Path) -> int:
+        """Which of the agent's sessions this is, by the folder that holds its memory."""
+        sessions = self._sessions.setdefault(agent, [])
+        if memory not in sessions:
+            sessions.append(memory)
+        return sessions.index(memory) + 1
 
-    async def take_turn(self, turn: AgentTurn) -> Any:
-        self._turns.append(turn)
-        if self._interruption and self._interruption[:2] == (turn.agent, len(self.turns(turn.agent))):
+    async def take_reply(self, reply: AgentReply) -> Any:
+        self._replies.append(reply)
+        if self._interruption and self._interruption[:2] == (reply.agent, len(self.replies(reply.agent))):
             self._interruption[2].set()
             await asyncio.Event().wait()
-        return await play(self._script(turn.agent), turn)
+        return await play(self._script(reply.agent), reply)
 
     async def answer(self, request: CompletionRequest) -> Any:
         self._requests.append(request)
@@ -248,7 +308,9 @@ def write_files(folder: Path, files: Files) -> None:
     for name, content in files.items():
         path = folder / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        if isinstance(content, bytes):
+        if isinstance(content, Path):
+            path.symlink_to(content)
+        elif isinstance(content, bytes):
             path.write_bytes(content)
         else:
             path.write_text(content if isinstance(content, str) else json.dumps(content))

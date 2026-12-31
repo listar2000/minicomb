@@ -28,9 +28,9 @@ For example, `use = "my_plugins:Machines"` with `options = { size = "small" }` b
 
 ## Errors and retries
 
-Raise `minicomb.TransientError` for a fault that may go away, and minicomb retries. Do not retry inside a plug-in, because the page of the run could not show it. Minicomb retries creating a sandbox, copying folders, a turn, a completion and a trial run, but never a command in a sandbox.
+Raise `minicomb.TransientError` for a fault that may go away, and minicomb retries. Do not retry inside a plug-in, because the page of the run could not show it. Minicomb retries creating a sandbox, copying folders, a reply, a completion, a trial run and a whole [`ws.run`](pipelines.md#running-commands), so a command may run twice when its machine or the connection failed. It never repeats a single `exec`.
 
 There are two exceptions, because minicomb can only repeat the whole:
 
-- A harness that runs someone else's program may let that program repeat a single request a few times. Minicomb would repeat the whole turn, which is many requests. The files stay, but the agent forgets all that it learned in the turn.
+- A harness that runs someone else's program may let that program repeat a single request a few times. Minicomb would repeat the whole reply, which is many requests. The files stay, but the agent forgets all that it learned in the reply.
 - A trial runner repeats a single trial that its platform spoiled. Minicomb would run all the trials again.

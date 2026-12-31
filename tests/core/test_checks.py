@@ -6,7 +6,8 @@ import threading
 
 import pytest
 
-from minicomb import Agent, Reject, TransientError, check, json_matches, open_sandbox, step, unchanged, verify
+from minicomb import Agent, Reject, TransientError, check, json_matches, open_sandbox, step, verify
+from tests.support.world import on_fakes
 
 
 async def report_on(world, files, checks):
@@ -53,7 +54,7 @@ async def test_a_check_may_yield_return_or_be_async(world):
 
     @check
     async def yields_nothing(ws):
-        if ws.exists("missing.md"):
+        if await ws.exists("missing.md"):
             yield "never"
 
     report, _ = await report_on(
@@ -97,13 +98,13 @@ async def test_a_check_that_raises_ends_the_item_and_the_agent_is_not_asked_agai
     async def pipeline(ws):
         await Agent("writer").work(ws, "Write.", until=[possible])
 
-    world.agent("writer", lambda turn: "Done.")
+    world.agent("writer", lambda reply: "Done.")
     items = await world.run(pipeline, {"rejects": {"impossible": ""}, "crashes": {}})
 
     assert (items["rejects"].status, items["rejects"].reason) == ("rejected", "the topic does not exist")
     assert items["crashes"].status == "failed"
     assert "division by zero" in items["crashes"].reason
-    assert len(world.turns("writer")) == 2, "one turn for each item"
+    assert len(world.replies("writer")) == 2, "one reply for each item"
 
 
 async def test_bind_sets_an_argument_of_a_check(world):
@@ -121,7 +122,7 @@ async def test_bind_sets_an_argument_of_a_check(world):
 
 
 async def test_at_gives_a_check_a_subfolder_that_its_problems_name(world):
-    @check(keeps="logs/")
+    @check(writes="logs/")
     def complete(ws):
         ws.write("logs/complete.log", "Looked.")
         if ws.read("instruction.md") == "":
@@ -137,20 +138,18 @@ async def test_at_gives_a_check_a_subfolder_that_its_problems_name(world):
     assert item.files["pack/task/logs/complete.log"] == "Looked."
 
 
-async def test_checks_in_a_group_run_at_the_same_time(world):
-    both_started = threading.Barrier(2)
+async def test_checks_in_a_group_run_at_the_same_time_and_do_not_see_each_others_files(world):
+    both_wrote = threading.Barrier(2)
 
     @check
-    def one(ws):
-        both_started.wait(5)
+    def builds(ws, page="one.html"):
+        ws.write(page, "")
+        both_wrote.wait(5)
+        return ws.files()
 
-    @check
-    def other(ws):
-        both_started.wait(5)
+    report, _ = await report_on(world, {}, [(builds, builds.bind(page="other.html"))])
 
-    report, _ = await report_on(world, {}, [(one, other)])
-
-    assert report.passed
+    assert report.problems == ("one.html", "other.html")
 
 
 async def test_a_list_of_checks_stops_after_the_first_entry_with_a_problem(world):
@@ -178,28 +177,85 @@ async def test_a_list_of_checks_stops_after_the_first_entry_with_a_problem(world
     assert report.problems == ("too short",)
 
 
-async def test_only_the_evidence_a_check_declares_is_kept(world):
+async def test_only_the_evidence_that_a_check_writes_is_kept(world):
     def tidy(ws):
         ws.write("draft.md", "Changed.")
         ws.write("scratch.txt", "Left behind.")
 
-    @check(keeps="logs/")
+    @check(writes="logs/")
     def passes(ws):
         tidy(ws)
         ws.write("logs/passes.log", "All good.")
         ws.remove("logs/old.log")
 
-    @check(keeps=["logs/", "chart.svg"])
+    @check(writes=["logs/", "chart.svg"])
     def fails(ws):
         tidy(ws)
         ws.write("logs/fails.log", "Line 3 is wrong.")
         yield "read logs/fails.log"
 
-    # Both keep `logs/`, and neither brings back what the other changed.
+    # Both write in `logs/`, and neither brings back what the other changed.
     files = {"draft.md": "Draft.", "logs/passes.log": "From last time.", "logs/old.log": "From last time."}
     _, item = await report_on(world, files, [(passes, fails)])
 
     assert item.files == {"draft.md": "Draft.", "logs/passes.log": "All good.", "logs/fails.log": "Line 3 is wrong."}
+
+
+async def test_evidence_reaches_the_agent_and_lands_with_the_loop(world):
+    @check(sees="page.md", writes="logs/")
+    def spelled_right(ws):
+        ws.write("logs/spelling.log", f"looked at {ws.read('page.md')}")
+        if "recieve" in ws.read("page.md"):
+            yield "a word is misspelled; read logs/spelling.log"
+
+    @check(sees="logs/")
+    def was_looked_at(ws):
+        if "We receive." not in ws.read("logs/spelling.log"):
+            yield "logs/spelling.log is about an earlier page.md"
+
+    @step
+    async def pipeline(ws):
+        until = [spelled_right, was_looked_at]
+        await Agent("writer").work(ws, "Write page.md.", sees="topic.md", writes="page.md", until=until)
+
+    def writer(reply):
+        if reply.number == 2:
+            assert reply.read("logs/spelling.log") == "looked at We recieve."
+            reply.write("logs/spelling.log", "All good.")
+        reply.write("page.md", "We recieve." if reply.number == 1 else "We receive.")
+
+    world.agent("writer", writer)
+    item = await world.run_one(pipeline, {"topic.md": "Post"})
+
+    assert item.status == "done", item.reason
+    assert len(world.replies("writer")) == 2, "a check finds what the one before it wrote"
+    assert item.files["page.md"] == "We receive."
+    assert item.files["logs/spelling.log"] == "looked at We receive.", "it is the check's file, and not the agent's"
+
+
+async def test_a_check_that_says_what_it_sees_sees_no_more(world):
+    listed = []
+
+    @check(sees=["page.md", "facts/"])
+    def lists(ws):
+        listed.append((ws.files(), ws.run("ls").stdout.split()))
+
+    @check(sees="page.md")
+    def reads_more(ws):
+        ws.read("notes.md")
+
+    @step
+    async def pipeline(ws):
+        await verify(ws, [lists])
+        await Agent("writer").work(ws, "Write.", until=[reads_more])
+
+    world.agent("writer", lambda reply: "Done.")
+    item = await world.run_one(pipeline, {"page.md": "Page.", "facts/size.md": "9", "notes.md": "Notes."})
+
+    assert listed == [(["facts/size.md", "page.md"], ["facts", "page.md"])]
+    assert item.status == "failed", "otherwise a resumed run could reuse a result that is out of date"
+    assert "notes.md" in item.reason
+    assert len(world.replies("writer")) == 1, "the agent cannot repair it"
 
 
 async def test_a_report_can_be_saved_as_json_and_can_be_required_to_pass(world):
@@ -225,30 +281,6 @@ async def test_a_report_can_be_saved_as_json_and_can_be_required_to_pass(world):
     }
 
 
-async def test_unchanged_finds_every_edit_addition_and_removal(world):
-    reports = []
-
-    @step
-    async def pipeline(ws):
-        pinned = unchanged(ws, "fixed/")
-        ws.write("draft.md", "This may change.")
-        reports.append(await verify(ws, [pinned]))
-        ws.write("fixed/edited.txt", "New.")
-        ws.write("fixed/added.txt", "New.")
-        ws.remove("fixed/removed.txt")
-        reports.append(await verify(ws, [pinned]))
-
-    await world.run_one(
-        pipeline, {"fixed/edited.txt": "", "fixed/removed.txt": "", "fixed/kept.txt": "", "draft.md": ""}
-    )
-
-    before, after = reports
-    assert before.passed
-    told = "\n".join(after.problems)
-    assert all(f"fixed/{name}.txt" in told for name in ["edited", "added", "removed"])
-    assert "kept.txt" not in told
-
-
 async def test_json_matches_gives_a_problem_for_each_mismatch(world):
     schema = {
         "type": "object",
@@ -266,13 +298,14 @@ async def test_json_matches_gives_a_problem_for_each_mismatch(world):
     assert len(cut.problems) == 1 and "cut.json" in cut.problems[0]
 
 
+@on_fakes
 async def test_a_check_that_a_service_lets_down_runs_again_from_the_start(world):
     ran = []
 
     @check
     async def builds(ws):
-        ran.append(ws.files())
-        ws.write("half.txt", "Half done.")
+        ran.append(await ws.files())
+        await ws.write("half.txt", "Half done.")
         async with open_sandbox() as sandbox:
             result = await sandbox.exec("exit 4")
         yield f"the build ended with {result.exit_code}"
@@ -284,12 +317,13 @@ async def test_a_check_that_a_service_lets_down_runs_again_from_the_start(world)
     assert ran == [["page.md"], ["page.md"]], "not only the command, and each time with a copy of its own"
 
 
+@on_fakes
 async def test_a_check_can_build_and_run_things_in_a_sandbox_that_is_always_stopped(world):
     @check
     async def builds(ws):
         async with open_sandbox(build=ws.at("site"), network=False, env={"SIZE": "9"}) as sandbox:
             result = await sandbox.exec("bash /site/build.sh")
-            if ws.exists("crash"):
+            if await ws.exists("crash"):
                 raise ValueError("a bug")
         yield f"{result.exit_code} {result.stdout}"
 

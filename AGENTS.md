@@ -4,6 +4,8 @@ For everyone who changes this repository, agents and people alike.
 
 Minicomb should stay small enough to read in an afternoon. A good change makes it do more for a pipeline author, or makes it simpler. The best change does both.
 
+Know what we are building: pipelines of agents, their checks, and what an item's files were after each reply. For anything else that is easy to get wrong, such as separating or ending processes, [use what is proven, or remove the need](docs/dev/style.md#build-only-what-is-ours).
+
 ## Before you start
 
 1. Read the [glossary](docs/glossary.md). Use its words everywhere: code, commits, pull requests, and when you talk to people.
@@ -18,8 +20,7 @@ The specification is the docstrings in `src/minicomb`, the user guides in `docs/
 | --- | --- |
 | `uv sync --all-extras` | Install everything. |
 | `uv run pytest tests/core/test_loops.py` | Run the tests you are working on. |
-| `uv run python scripts/progress.py` | Show how much of the core suite passes. |
-| `uv run python scripts/progress.py --against origin/main` | Also list core tests that you broke. |
+| `uv run pytest -n auto tests/core tests/unit` | Run all tests that need no key. |
 | `uv run pre-commit run --all-files` | Format, lint and check types, as CI does. |
 | `uv run pre-commit install` | Do the same before each commit. Run it once, in the main clone and not in a worktree. |
 

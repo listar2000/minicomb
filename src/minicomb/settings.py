@@ -109,8 +109,8 @@ class AgentSettings:
     provider: str = ""
     """The alias that the settings have in front of the model."""
     sandbox: str = DEFAULT
-    turn_timeout_s: float = field(default=3600, metadata={"above": 0})
-    """A longer turn is stopped, and the checks run on the files as they are then."""
+    reply_timeout_s: float = field(default=3600, metadata={"above": 0})
+    """A longer reply is stopped, and the checks run on the files as they are then."""
     options: Mapping[str, Any] = field(default_factory=dict)
     """The own settings of the harness's program. For a solver, the arguments of the Harbor agent."""
     pass_env: Sequence[str] = ()
@@ -118,6 +118,9 @@ class AgentSettings:
     have any."""
     env: Mapping[str, str] = field(default_factory=dict)
     """Variables for its sandbox that are no secret, such as a region."""
+    privileged: bool = False
+    """Whether it has all rights on the machine of its item, as with `docker run --privileged`, so that Docker works.
+    The other agents of the item share that machine, so it could reach them."""
 
 
 @dataclass(frozen=True)

@@ -12,7 +12,7 @@ from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import Any
 
 from minicomb.errors import SettingsError
-from minicomb.protocols import TurnEvent, Usage
+from minicomb.protocols import ReplyEvent, Usage
 from minicomb.providers import ProviderSettings
 from minicomb.settings import AgentSettings
 
@@ -35,10 +35,10 @@ class ClaudeCodeHarness:
     the pipeline's prompt.
 
     Claude Code may send a request to the model up to three more times when it fails. Minicomb can only repeat a whole
-    turn, which is many requests, and the agent then forgets all that it learned in the turn. When a service stays
-    down, a request is sent 4 times in each try of a turn.
+    reply, which is many requests, and the agent then forgets all that it learned in the reply. When a service stays
+    down, a request is sent 4 times in each try of a reply.
 
-    Tokens and cost are what Claude Code says about the turn, with its subagents. It works out the cost from its own
+    Tokens and cost are what Claude Code says about the reply, with its subagents. It works out the cost from its own
     list of prices. The cost is None for a model that is not in the list.
     """
 
@@ -57,7 +57,7 @@ else
     export ANTHROPIC_API_KEY=  # One in the image would be sent along.
 fi
 export CLAUDE_CODE_MAX_RETRIES=3 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
-export CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1  # A turn would wait for a server that the agent left running.
+export CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1  # A reply would wait for a server that the agent left running.
 export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CONFIG_DIR=$MEMORY
 for name in FABLE OPUS SONNET HAIKU; do  # A subagent may ask for one of these.
     export "ANTHROPIC_DEFAULT_${{name}}_MODEL=$MODEL"
@@ -93,7 +93,7 @@ echo '{{"type": "user", "message": {{"role": "user", "content": "'"$message"'"}}
         if provider.service == "bedrock" and "." in agent.model and not known:
             raise SettingsError(f"on Amazon Bedrock, Claude Code works only with Claude models, and not {agent.model}")
 
-    async def read(self, output: AsyncIterator[str]) -> AsyncIterator[TurnEvent]:
+    async def read(self, output: AsyncIterator[str]) -> AsyncIterator[ReplyEvent]:
         error = None
         async for line in output:
             match _parsed(line):
@@ -101,16 +101,16 @@ echo '{{"type": "user", "message": {{"role": "user", "content": "'"$message"'"}}
                     error = said.get("error")
                     for block in blocks:
                         if block["type"] == "tool_use":
-                            yield TurnEvent("tool", _describe(block["name"], block["input"]))
+                            yield ReplyEvent("tool", _describe(block["name"], block["input"]))
                         elif block["type"] == "text" and parent is None and not error:
-                            yield TurnEvent("text", block["text"])
+                            yield ReplyEvent("text", block["text"])
                 case {"type": "result", "model_usage_since_last_result": spent} as result:
-                    yield TurnEvent("usage", usage=_usage(list(spent.values())))
+                    yield ReplyEvent("usage", usage=_usage(list(spent.values())))
                     if result["is_error"]:
                         reason = result.get("result") or "; ".join(result.get("errors", ()))
-                        yield TurnEvent("failed", reason, may_pass=_may_pass(result.get("api_error_status"), error))
+                        yield ReplyEvent("failed", reason, may_pass=_may_pass(result.get("api_error_status"), error))
                     else:
-                        yield TurnEvent("reply", result["result"])
+                        yield ReplyEvent("done", result["result"])
 
 
 def _parsed(line: str) -> Any:
@@ -128,7 +128,7 @@ def _may_pass(status: int | None, error: str | None) -> bool:
 
 
 def _usage(spent: Sequence[Mapping[str, Any]]) -> Usage:
-    """The sum over the models of a turn."""
+    """The sum over the models of a reply."""
     read = ("inputTokens", "cacheReadInputTokens", "cacheCreationInputTokens")
     # For a model without a price in its list, Claude Code takes that of another one.
     has_price = all(model["costBasis"] == "list" for model in spent)

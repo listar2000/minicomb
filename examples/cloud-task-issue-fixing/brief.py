@@ -23,10 +23,12 @@ def prompt(name: str, **values: object) -> str:
 
 
 def missing_fields(report: dict) -> list[str]:
-    """The fields that the brief renders and this report lacks."""
+    """The fields that the brief and the record have, and this report lacks."""
     missing = {name for name in REQUIRED if name not in report}
     if not isinstance(report.get("opportunities"), list) or not report["opportunities"]:
         missing.add("opportunities[0]")
+    source = report["source"] if isinstance(report.get("source"), dict) else {}
+    missing |= {f"source.{name}" for name in ("title", "canonical_url") if not source.get(name)}
     return sorted(missing)
 
 
@@ -34,9 +36,9 @@ def render_brief(report: dict, policy: Policy) -> str:
     source, approximation = report["source"], report["approximation"]
     return prompt(
         "brief",
-        title=source.get("title", report["seed_id"]),
+        title=source["title"],
         seed_id=report["seed_id"],
-        canonical_url=source.get("canonical_url", ""),
+        canonical_url=source["canonical_url"],
         source_type=source.get("source_type", ""),
         revision=source.get("revision", ""),
         solver_model=policy.solver_model,

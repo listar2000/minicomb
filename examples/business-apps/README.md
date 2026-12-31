@@ -8,7 +8,7 @@ One of the tasks that it made begins like this: "Karim Doyle and I have agreed o
 
 ![From the description of an app to Harbor tasks: the author writes requests, a database, the app and the tests, code checks each, Harbor tries a solution and a near miss, and a solver tries the tasks](flow.svg)
 
-A near miss is the same work with one mistake that is easy to make. The tests have to refuse it. Another chat writes it and the solution, without seeing the tests.
+A near miss is the same work with one mistake that is easy to make. The tests have to refuse it. Another session writes it and the solution, without seeing the tests.
 
 ## Roles and models
 
@@ -24,6 +24,7 @@ There is no judge: code decides all. Change a model in [`minicomb.toml`](minicom
 - **Inputs.** An input is one `scenario.json` with a name and a description of the app, and two are here. One paragraph is enough. [The data set](https://huggingface.co/datasets/Snowflake/AgentWorldModel-1K) of the source has a thousand.
 - **Tasks for each app.** `--set pipeline.requests=5`.
 - **Tries of the solver.** `--set pipeline.trials=4`.
+- **The size of the machine.** All agents of an app share one, with `cpus = 8` and `memory_mb = 4096`. In a run with 4 processors all of them were busy, and with either number the memory in use peaked at 1.4 GB. With `--set pipeline.at_once=10`, ten tasks at once instead of five, it was 2.8 GB. Sail counts the processors of all apps that run at once against your plan, so take fewer to run many apps side by side.
 - **Where it runs.** On Sail by default. For Docker or Modal, change `[sandbox.default]` and `[trials.options]`, and take `SAIL_API_KEY` out of `pass_env`. We have not tried them here.
 
 ## Run it
@@ -36,15 +37,15 @@ minicomb run pipeline.py:build_app items/ --out runs/first
 minicomb show runs/first
 ```
 
-The finished tasks are in `runs/first/results/<item>/tasks/`. With the default models, one app with ten tasks took 34 minutes and about $3.
+The finished tasks are in `runs/first/results/<item>/tasks/`. With the default models, one app with ten tasks took 23 to 34 minutes and $3 to $3.60.
 
 ## Source
 
-[Agent World Model](https://arxiv.org/abs/2602.10090) by Snowflake AI Research and UNC-Chapel Hill, which made 1,000 such apps and 10,000 tasks to train agents. We follow its steps up to the tests, with prompts of our own. The solution, the near miss and the proof in Harbor are ours. [The notes](NOTES.md) compare them step by step.
+[Agent World Model](https://arxiv.org/abs/2602.10090) by Snowflake AI Research and UNC-Chapel Hill, which made 1,000 such apps and 10,000 tasks to train agents. We follow its steps up to the tests, with prompts of our own. The solution, the near miss and the proof in Harbor are ours. [The notes](NOTES.md) say where they differ.
 
 ## Good to know
 
-- **The tasks are easy.** The solver passed all 54 tries of our last two runs.
+- **The tasks are easy.** The solver passed all 114 tries of our last five runs.
 - **The tests can be too strict.** In an earlier run, 3 of 20 refused a harmless note beside the right work. We changed a prompt for that, and have not measured it again.
 - **One author writes the app, the tasks and the tests,** so a misunderstanding can be in all three. The proof in Harbor does not find that.
-- **Only one app was made with the default author.** The others had Claude Opus 5.6. [The notes](NOTES.md#what-our-runs-made) have the results.
+- **With the default author, we ran only one input in full,** four times, and the other one with four tasks. The runs before had Claude Opus 5.6. [The notes](NOTES.md#what-our-runs-made) have the results.

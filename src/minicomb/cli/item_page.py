@@ -9,7 +9,7 @@ from typing import Any
 
 from rich.text import Text
 
-from minicomb.cli.run_page import at_work, cut_off_at, quiet_for, too_many
+from minicomb.cli.run_page import at_work, cut_off_at, quiet_for, starts_a_sandbox, too_many
 from minicomb.cli.text import (
     MARKS,
     READABLE,
@@ -19,31 +19,44 @@ from minicomb.cli.text import (
     cut,
     duration,
     flow,
+    in_columns,
     in_short,
+    inner_step,
     is_json,
+    listed,
     many,
     needed_in_all,
     pad,
     points_of,
     reason_of,
     tokens,
+    who,
     without_setting_up,
     wrap,
 )
+from minicomb.cli.version_page import files_in_short, version_lines
 from minicomb.engine.events import ItemState
-from minicomb.engine.history import Part, Turn
+from minicomb.engine.parts import ItemVersion, Part, Reply
 from minicomb.engine.shortfall import Shortfall
 
 
 def item_page(
-    item: ItemState, parts: Sequence[Part], now: float, width: int, *, lines: int | None = None
+    item: ItemState,
+    parts: Sequence[Part],
+    now: float,
+    width: int,
+    *,
+    versions: Sequence[ItemVersion] = (),
+    lines: int | None = None,
 ) -> list[Text]:
-    """What happened to an item, in what order, and what the last checks found, with each problem whole or cut after so
-    many `lines`, without what was asked for."""
+    """What happened to an item, in what order, the versions of its files, and what the last checks found, with each
+    problem whole or cut after so many `lines`, without what was asked for."""
     page = [*_head(item, now, width), Text()]
     if parts:
         names, *rows = _rows(parts, now, width)
         page += [*names, *(line for row in rows for line in row), Text()]
+    if versions:
+        page += [*version_lines(versions, width), Text()]
     if item.problems:
         if needed := needed_in_all(item):
             page += [*(Text(line) for line in paragraphs(needed, width)), Text()]
@@ -63,11 +76,11 @@ def live_item_page(item: ItemState, parts: Sequence[Part], now: float, width: in
     page += [*(line for row in rows[earlier:] for line in row), Text()]
     room = height - len(page)
     said: list[Text] = []
-    for turn in reversed([turn for part in parts for turn in part.turns if part.ended_at is None]):
-        who = _who(turn, now, width)
+    for reply in reversed([reply for part in parts for reply in part.replies if part.ended_at is None]):
+        who = _who(reply, now, width)
         if said and len(who) + 2 > room - len(said):  # It has to have a line of its own, and an empty one behind it.
             break
-        did = _did(turn, now, width, last=max(room - len(said) - len(who) - bool(said), 1))
+        did = _did(reply, now, width, last=max(room - len(said) - len(who) - bool(said), 1))
         said = [*who, *did, *([Text()] if said else []), *said]
     return page + said
 
@@ -75,12 +88,18 @@ def live_item_page(item: ItemState, parts: Sequence[Part], now: float, width: in
 def _head(item: ItemState, now: float, width: int) -> list[Text]:
     mark, style = MARKS[item.status]
     figures = [Text(duration(item.seconds(now))), Text(cost(item)), Text(f"{tokens(item.tokens)} tokens", "dim")]
+    if item.machines_lost:
+        figures.append(Text(f"{many(item.machines_lost, 'machine')} lost", "yellow"))
     name = Text.assemble((mark, style), " ", (clean(item.id), "bold"))
     head = flow([name, Text(item.status, style), *figures], width)
     if item.status == "running":
-        head += flow([*filter(None, (Text(f"  {at_work(item)}".rstrip()), quiet_for(item, now)))], width)
+        waits = quiet_for(item, now), Text(starts_a_sandbox(item), "dim")
+        head += flow([*filter(None, (Text(f"  {at_work(item)}".rstrip()), *waits))], width)
     elif item.cut_off:
         head.append(Text(f"  {cut_off_at(item)}"))
+    if item.unsaved:
+        told = "Its last save failed. If it starts again, it makes again what it did since the one before"
+        head += [Text(f"  {line}", "yellow") for line in paragraphs(f"{told}: {item.unsaved}", width - 2)]
     reason = reason_of(item)
     if reason in item.problems:  # They stand below.
         return head
@@ -111,7 +130,7 @@ def _rows(parts: Sequence[Part], now: float, width: int) -> list[list[Text]]:
             line.append_text(pad(cell, size, right=n in (1, 5, 6))).append(" " if n == 0 else "   ")
         fits = not row[-1] or row[-1].cell_len <= beside
         if fits:
-            line.append_text(row[-1])
+            line.append_text(cut(row[-1], beside))
         line.rstrip()
         lines.append(line)
         if not fits and row[-1].plain != "passed":  # The mark says that already.
@@ -124,8 +143,8 @@ def _row(part: Part, now: float) -> list[Text]:
     return [
         Text(*_mark(part)),
         Text(str(part.number) if part.number else "", "bold"),
-        Text(_step(part)),
-        Text(clean(part.agent)) if part.agent or not part.number else Text("checks", "dim"),
+        Text(clean(inner_step(part.step))),
+        Text(who(part.agent, part.call)) if part.agent or not part.number else Text("checks", "dim"),
         Text(f"{part.attempt}/{part.attempts}" if part.attempt else ""),
         Text(duration((part.ended_at or now) - part.started_at)),
         Text(cost(part) if part.number and (part.tokens or part.cost_usd or part.some_cost_unknown) else ""),
@@ -137,25 +156,20 @@ def _mark(part: Part) -> tuple[str, str]:
     return MARKS["waiting" if part.status == "stopped" else part.status]
 
 
-def _step(part: Part) -> str:
-    """Without the pipeline's own step, which is around all of them."""
-    outer, _, inner = part.step.partition("/")
-    return clean(inner or outer)
-
-
 def _found(part: Part) -> Text:
     """In one line, what the checks said, how the trials went, or how it was cut short."""
     if part.problems:
         skipped = [clean(result["name"]) for result in part.results if result["passed"] is None]
         return Text(in_short(part.problems) + (f"; {', '.join(skipped)} not run" if skipped else ""))
     # Those of a check, such as `oracle_passes`, are what it found out, and not how the attempt went.
-    said = [_trials(turn.trials) for turn in part.turns if turn.trials and part.is_turn]
+    said = [_trials(reply.trials) for reply in part.replies if reply.trials and part.is_reply]
     if part.passed:
         said.append("passed")
     elif part.outcome and part.number:
         said.append(f"{part.outcome}: {part.error}".partition("\n")[0] if part.error else part.outcome)
-    elif not said and part.turns and part.ended_at:
-        said.append(_last_words(part.turns[-1]).partition("\n")[0])
+    elif not said and part.replies and part.ended_at:
+        words = _last_words(part.replies[-1])
+        said.append(" ".join(words.split()) if is_json(words) else words.partition("\n")[0])
     return Text(clean(", ".join(said)), "dim")
 
 
@@ -168,8 +182,8 @@ def _trials(trials: Mapping[str, int]) -> str:
     )
 
 
-def _last_words(turn: Turn) -> str:
-    return next((did.text.strip() for did in reversed(turn.did) if did.kind == "text" and did.text.strip()), "")
+def _last_words(reply: Reply) -> str:
+    return next((did.text.strip() for did in reversed(reply.did) if did.kind == "text" and did.text.strip()), "")
 
 
 # One part
@@ -180,12 +194,18 @@ def part_page(item: ItemState, part: Part, now: float, width: int) -> list[Text]
     mark, style = _mark(part)
     attempt = f"attempt {part.attempt} of {part.attempts}" if part.attempt else ""
     found = many(len(part.problems), "problem") if part.problems else "passed" if part.passed else part.outcome
-    title = [f"row {part.number}", _step(part), attempt, duration((part.ended_at or now) - part.started_at), cost(part)]
+    title = [
+        f"row {part.number}",
+        clean(inner_step(part.step)),
+        attempt,
+        duration((part.ended_at or now) - part.started_at),
+        cost(part),
+    ]
     name = Text.assemble((mark, style), " ", (clean(item.id), "bold"))
     page = flow([name, *filter(None, [Text(found, style), *map(Text, title)])], width)
     page.append(Text())
-    for turn in part.turns:
-        page += [*_turn(turn, now, width, is_verdict=part.passed is not None and turn.agent != part.agent), Text()]
+    for reply in part.replies:
+        page += [*_reply(reply, now, width, is_verdict=part.passed is not None and reply.agent != part.agent), Text()]
     if part.results:
         page += flow([_result(result) for result in part.results], min(width, READABLE))
         for points in filter(None, map(points_of, part.results)):
@@ -202,34 +222,47 @@ def part_page(item: ItemState, part: Part, now: float, width: int) -> list[Text]
     return page
 
 
-def _turn(turn: Turn, now: float, width: int, *, is_verdict: bool = False) -> list[Text]:
+def _reply(reply: Reply, now: float, width: int, *, is_verdict: bool = False) -> list[Text]:
     """What an agent did. A judge ends with its verdict, which is JSON for minicomb. The page has all of it below."""
-    lines = _who(turn, now, width)
-    if turn.trials:
-        lines.append(Text(f"  {_trials(turn.trials)}"))
-    lines += _did(turn, now, width, is_verdict=is_verdict)
-    if turn.error:
-        lines += [Text(f"  ! {line}", MARKS["failed"][1]) for line in paragraphs(turn.error, width - 4)]
+    lines = _who(reply, now, width)
+    lines += [Text(f"  {line}", "dim") for line in paragraphs(reply.message, width - 2)]
+    if reply.trials:
+        lines.append(Text(f"  {_trials(reply.trials)}"))
+    lines += _did(reply, now, width, is_verdict=is_verdict)
+    if reply.files and reply.files["changed"]["count"]:
+        lines += in_columns((Text("  files", "dim"), files_in_short(reply.files, 20)), width=width)
+    for kind in ("put_back", "left_out"):
+        if reply.files and reply.files[kind]["count"]:
+            told = f"{_FILES[kind]}: {listed(reply.files[kind], 20)}"
+            lines += [Text(f"  {line}", "dim") for line in wrap(told, width - 2)]
+    if reply.error:
+        lines += [Text(f"  ! {line}", MARKS["failed"][1]) for line in paragraphs(reply.error, width - 4)]
     return lines
 
 
-def _who(turn: Turn, now: float, width: int) -> list[Text]:
-    used = sum(did.kind == "tool" for did in turn.did)
-    figures = [clean(turn.model)] if turn.model else []
-    figures.append(duration((turn.ended_at or now) - turn.started_at))
-    if turn.tokens or turn.cost_usd or turn.some_cost_unknown:  # The runs of a task's own solution use no model.
-        figures += [cost(turn), f"{tokens(turn.tokens)} tokens"]
+_FILES = {
+    "put_back": "put back, because its `writes` does not cover it",
+    "left_out": "not kept, because its `writes` does not cover it, or no commit can have it",
+}
+
+
+def _who(reply: Reply, now: float, width: int) -> list[Text]:
+    used = sum(did.kind == "tool" for did in reply.did)
+    figures = [clean(reply.model)] if reply.model else []
+    figures.append(duration((reply.ended_at or now) - reply.started_at))
+    if reply.tokens or reply.cost_usd or reply.some_cost_unknown:  # The runs of a task's own solution use no model.
+        figures += [cost(reply), f"{tokens(reply.tokens)} tokens"]
     figures += [many(used, "tool call")] if used else []
-    return flow([Text(clean(turn.agent), "bold cyan"), *(Text(each, "dim") for each in figures)], width)
+    return flow([Text(clean(reply.agent), "bold cyan"), *(Text(each, "dim") for each in figures)], width)
 
 
-def _did(turn: Turn, now: float, width: int, *, is_verdict: bool = False, last: int | None = None) -> list[Text]:
+def _did(reply: Reply, now: float, width: int, *, is_verdict: bool = False, last: int | None = None) -> list[Text]:
     """What it wrote and used, and how long after its start. Or only the `last` lines of that, without a look at the
     others."""
-    times = len(duration((turn.ended_at or now) - turn.started_at))
+    times = len(duration((reply.ended_at or now) - reply.started_at))
     room = width - times - 5
     lines: list[Text] = []
-    for did in reversed(turn.did):
+    for did in reversed(reply.did):
         if last is not None and len(lines) >= last:
             break
         if did.kind == "tool":
@@ -245,7 +278,7 @@ def _did(turn: Turn, now: float, width: int, *, is_verdict: bool = False, last: 
             some = did.text if last is None else "\n".join(did.text.strip().splitlines()[-last:])
             these = [Text(line) for line in paragraphs(some, room)]
         for n in range(len(these) - 1, -1, -1):
-            start = pad("" if n else duration(did.at - turn.started_at), times + 2, right=True)
+            start = pad("" if n else duration(did.at - reply.started_at), times + 2, right=True)
             lines.append(Text.assemble((start.plain, "dim"), "   ", these[n]))
             lines[-1].rstrip()
     lines.reverse()

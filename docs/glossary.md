@@ -2,27 +2,85 @@
 
 The one name we use for each concept, in code, docs, commit messages, pull requests and conversation.
 
-An entry says what a term means and links to where it is explained. **Not** names another term that it is easily confused with. If you need a concept that has no entry, add one in the same change. Entries are in alphabetical order.
+An entry says what a term means and links to where it is explained. If you need a concept that has no entry, add one in the same change.
 
-## Agent
+- **Not** names another term that it is easily confused with.
+- **Proposed** says what the term would mean in a design that is not agreed yet. Until then, what stands above it holds.
 
-A [model](#model) that works in a [sandbox](#sandbox) through a [harness](#harness), written `Agent("name")`. A role such as writer or reviewer is the agent's name.
+The ten words that everyone needs come first: a [run](#run) takes each [input](#input) through a pipeline as an [item](#item), and writes a [record](#record). A pipeline is made of [steps](#step). In a step, an agent has a [session](#session) and makes [attempts](#attempt), each of many [messages](#message), until the [checks](#check) pass. A [save](#save) keeps the files safe meanwhile.
+
+## Input
+
+What an [item](#item) starts from: a folder.
+
+**Proposed:** one JSON object, with files beside it if it needs some. The same content is the same input, whatever its folder is called.
+
+## Item
+
+One [input](#input) on its way through a [pipeline](#pipeline), with a [workspace](#workspace) of its own. Its ID is the name of the input's folder. **Not** a [task](#task), which is always a Harbor task.
+
+**Proposed:** each item gets a name of its own, such as `happy-winter`. So one input can have several items, for example with different models.
+
+## Run
+
+What `minicomb run` starts: a [pipeline](#pipeline) called for each [item](#item). With the same [record](#record), the command resumes the run.
+
+**Proposed:** only a list of the items that one command started.
+
+## Record
+
+The folder that holds everything a [run](#run) did ([record](record.md)).
+
+**Proposed:** each item has a record of its own, with its input, output, settings and history. A run only points to them.
+
+## Step
+
+An async function over a [workspace](#workspace), marked `@step`. Steps call other steps, and the outermost is the [pipeline](#pipeline) ([steps](pipelines.md#steps)). **Not** a [round](#round), which may call several steps.
+
+## Session
+
+All that an [agent](#agent) or an [LLM](#llm) remembers: its [messages](#message), from the first one on. Two agents never share a session. **Not** called a chat.
+
+- Each call of `agent.work` begins a new session, and all [attempts](#attempt) of that call share it. If the pipeline calls the same agent again, it knows only its new prompt and the files.
+- A [judge](#judge) begins a new session each time it scores, so it does not know what it said about an earlier version.
+- A pipeline that wants to go on in one session opens it with `agent.session`.
+- When a session gets too long for the [model](#model), the [harness](#harness) may sum up its older part.
+- An agent forgets a [reply](#reply) that a failure broke off. The files that it left stay, and it gets the message again.
+- A [loop](#loop) that was cut off, for example by a crash or Ctrl-C, goes on with the files, but in a new session.
+
+The record keeps those of agents in `sessions/`, if the [harness](#harness) can give them.
 
 ## Attempt
 
-One [turn](#turn) in a [loop](#loop) and the [checks](#check) that follow it. **Not** a [retry](#retry), which repeats an operation after a transient error.
+An [agent](#agent) works until it stops, and then the [checks](#check) run. If they find problems, those are the agent's next [message](#message), and the next attempt begins. **Not** a [retry](#retry), which repeats an operation after a transient error.
 
-## Chat
+## Message
 
-A conversation with an [agent](#agent) or an [LLM](#llm), which remembers its earlier [turns](#turn).
+One entry in a [session](#session): what the agent or LLM is told, what it writes, or a tool call with what came back. An [attempt](#attempt) usually has many. The record's `messages` are fewer: only what minicomb told an agent, and the last message of each [reply](#reply).
 
 ## Check
 
 Code that judges a [workspace](#workspace) and yields each [problem](#problem) it finds, marked `@check` ([checks](pipelines.md#checks)). A test is a test of minicomb's own code, or part of a Harbor [task](#task).
 
+## Save
+
+A copy of an item's [history](#history) that the [sandbox provider](#sandbox-provider) keeps, and from which a new [machine](#machine) can start. Docker makes none, because there the files are in the [record](#record). **Not** a [saved call](#saved-call).
+
+# The other words
+
+In alphabetical order, to look things up.
+
+## Agent
+
+A [model](#model) that works in a [sandbox](#sandbox) through a [harness](#harness), written `Agent("name")`. A role such as writer or reviewer is the agent's name.
+
 ## Check group
 
 [Checks](#check) in one tuple, which run at the same time.
+
+## Commit
+
+What a [version](#version) is called inside minicomb. **Not** a commit in Git.
 
 ## Core suite
 
@@ -46,7 +104,7 @@ Something that happened in a [run](#run), as one line in the [record](#record).
 
 ## Evidence
 
-Files a [check](#check) writes for the agent to read, such as a build log.
+What a [check](#check) `writes` for the agent to read, such as a build log ([checks](pipelines.md#checks)).
 
 ## Failed
 
@@ -54,19 +112,27 @@ Said of an [item](#item) stopped by an [error](#problem): a bug, a wrong setting
 
 ## Fork
 
-A separate copy of a [workspace](#workspace) that a pipeline makes with `fork`, for example to try something several times. `adopt` takes files back from one.
+A [workspace](#workspace) of its own that a pipeline makes with `fork`, for example to try something several times ([forks](pipelines.md#versions-and-forks)).
 
 ## Harness
 
 The program that lets a [model](#model) work in a [sandbox](#sandbox), such as Claude Code ([harnesses](harnesses/README.md)). It is installed and runs in that sandbox.
 
-## Item
+## History
 
-One unit of input: a folder, copied to become a [workspace](#workspace). Its folder's name is its ID. **Not** a [task](#task), which is always a Harbor task.
+All [commits](#commit) of an [item](#item) ([history](dev/history.md)).
 
 ## Judge
 
 The [agent](#agent) or [LLM](#llm) that scores a [rubric](#rubric). **Not** a [reviewer](#reviewer), which reviews pull requests.
+
+## Land
+
+How what a finished call `writes` becomes part of the [workspace](#workspace) that it was given.
+
+## Line
+
+The [commits](#commit) of one call, which [land](#land) together when it has finished.
 
 ## Live test
 
@@ -78,7 +144,11 @@ A [model](#model) called without a sandbox, written `LLM("name")`. It reads and 
 
 ## Loop
 
-A call of `agent.work`: the [agent](#agent) takes [turns](#turn) until the [checks](#check) pass ([loops](pipelines.md#loops)). **Not** a Python `for` around steps, which makes [rounds](#round).
+A call of `agent.work`: the [agent](#agent) makes [attempts](#attempt) until the [checks](#check) pass ([loops](pipelines.md#loops)). **Not** a Python `for` around steps, which makes [rounds](#round).
+
+## Machine
+
+The one [sandbox](#sandbox) that an [item](#item) has at Modal or Sail, with its [history](#history) and a [view](#view) for each agent. With Docker, each view is a sandbox, and the history is in the [record](#record).
 
 ## Model
 
@@ -86,11 +156,11 @@ An AI model, by the ID that its [provider](#provider) has for it. The settings w
 
 ## Part
 
-What gets a row on the [page of an item](cli.md#the-page-of-an-item): an [attempt](#attempt), or outside a [loop](#loop) a [turn](#turn), a `verify` or a `solve`. They are counted through the whole item, and `minicomb show RECORD ITEM ATTEMPT` takes that number for each of them.
+What gets a row on the [page of an item](cli.md#the-page-of-an-item): an [attempt](#attempt), or outside a [loop](#loop) a [reply](#reply), a `verify` or a `solve`. They are counted through the whole item, and `minicomb show RECORD ITEM ATTEMPT` takes that number for each of them.
 
 ## Pattern
 
-A file name, a folder name ending in `/`, or a glob, that names files in a [workspace](#workspace).
+A name, or one with `*`, that says which files a call `sees` or `writes` ([workspaces](pipelines.md#workspaces)).
 
 ## Pipeline
 
@@ -99,10 +169,6 @@ The [step](#step) that a [run](#run) calls for each [item](#item).
 ## Plug-in
 
 A class that connects minicomb to something outside it: a [harness](#harness), [sandbox provider](#sandbox-provider), [endpoint](#endpoint) or [trial runner](#trial-runner) ([plug-ins](plugins.md)).
-
-## Private copy
-
-The copy of the [workspace](#workspace) that a [step](#step), a [loop](#loop) or a [check](#check) works on. A step's or loop's copy replaces the workspace only if the call finishes.
 
 ## Problem
 
@@ -120,13 +186,13 @@ A service that has [models](#model), such as Vercel AI Gateway, Amazon Bedrock o
 
 Said of an [item](#item) that is running, but in which nothing has happened for five minutes ([the page of a run](cli.md#the-page-of-a-run)). **Not** a [status](#status), and not always a sign that something is wrong.
 
-## Record
-
-The folder that holds everything a [run](#run) did ([record](record.md)).
-
 ## Rejected
 
 Said of an [item](#item) that was given up because its content was not good enough. A **rejection** is the `Reject` that says so. **Not** [failed](#failed).
+
+## Reply
+
+All that an [agent](#agent) or an [LLM](#llm) does after it is told something, until it stops. In a [loop](#loop), a reply and the [checks](#check) after it are an [attempt](#attempt). Elsewhere, there are replies without attempts, such as a [judge](#judge)'s. **Not** called a turn, which in talk about models often means one [message](#message).
 
 ## Report
 
@@ -134,7 +200,9 @@ The results of a list of [checks](#check), from `verify`.
 
 ## Results
 
-The files that the [pipeline](#pipeline) makes, for each [item](#item) that is done, in one folder of the [record](#record).
+The files that the [pipeline](#pipeline) `writes`, for each [item](#item) that is done, in one folder of the [record](#record).
+
+**Proposed:** called the **output**. Each item has one, however many tasks are in it.
 
 ## Retry
 
@@ -152,17 +220,13 @@ One pass through a `for` or `while` that a [pipeline](#pipeline) writes itself, 
 
 Named [criteria](#criterion) that a [judge](#judge) scores. It is used wherever a [check](#check) is ([rubrics](pipelines.md#rubrics)).
 
-## Run
-
-One use of a [record](#record) by `minicomb run`: a [pipeline](#pipeline) called for each [item](#item). Using the same record again resumes the run.
-
 ## Run state
 
 What the [events](#event) so far add up to: each item's status, steps, attempt and cost. **The page of a run** is the drawing of it in the terminal ([the page of a run](cli.md#the-page-of-a-run)).
 
 ## Sandbox
 
-An isolated machine where commands run.
+An isolated computer where commands run ([sandboxes](sandboxes/README.md)).
 
 ## Sandbox provider
 
@@ -172,9 +236,9 @@ The [plug-in](#plug-in) for a platform that creates [sandboxes](#sandbox), such 
 
 A finished call kept in the [record](#record). Resuming reuses it if nothing it depends on has changed ([resuming](record.md#resuming)).
 
-## Session
+## Scratch
 
-Everything in a [chat](#chat) with an [agent](#agent), also its reasoning, its commands and what they printed, as the [harness](#harness) keeps it ([record](record.md)).
+Files of a [step](#step) that it does not `write`, and that end with it ([steps](pipelines.md#steps)).
 
 ## Settings
 
@@ -196,10 +260,6 @@ What gets a card in the [graph of a run](cli.md#a-run-as-a-graph): an [agent](#a
 
 Where an item stands: `waiting`, `running`, `done`, `rejected` or `failed`.
 
-## Step
-
-An async function over a [workspace](#workspace), marked `@step`. Steps call other steps ([steps](pipelines.md#steps)). **Not** a [round](#round), which may call several steps.
-
 ## Subscription plan
 
 What someone pays a company each month to use its [models](#model), such as ChatGPT. A run can use it through a proxy that signs in to it ([subscription plans](providers/plans.md)).
@@ -220,13 +280,17 @@ One graded try at a [task](#task), in a new sandbox, by a [solver](#solver) or w
 
 The [plug-in](#plug-in) that runs [trials](#trial).
 
-## Turn
-
-One message to an [agent](#agent), and everything it does until it stops.
-
 ## Verdict
 
 A [judge](#judge)'s answer to a [rubric](#rubric): points, a reason and quotes for each [criterion](#criterion).
+
+## Version
+
+A [workspace](#workspace) as it was at one moment. It never changes, a pipeline can [read it and copy from it](pipelines.md#versions-and-forks), and `minicomb fetch` [brings its files here](record.md#every-version-of-the-files).
+
+## View
+
+A [version](#version) as one agent or command finds it: only what it `sees`, and all of it its own to change.
 
 ## Workspace
 

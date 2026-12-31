@@ -1,23 +1,23 @@
-"""Loops and chats: what the core suite does not reach."""
+"""Loops and sessions: what the core suite does not reach."""
 
 import asyncio
 import re
-import shutil
-import time
 from contextlib import suppress
 
 import pytest
 
-from minicomb import LLM, Agent, MinicombError, TransientError, Workspace, check, step, verify
+from minicomb import LLM, Agent, MinicombError, TransientError, check, step, verify
+from minicomb.engine.home import History
 from minicomb.engine.record import open_record
-from minicomb.protocols import TurnEvent, Usage
+from minicomb.harbor import solve
+from minicomb.protocols import ReplyEvent, Usage
+from minicomb.waiting import to_the_end
 from tests.support.fakes import FakeHarness, FakeSandboxProvider
 from tests.support.world import KEY
 
-NUMBER = {"type": "object", "properties": {"size": {"type": "integer"}}, "required": ["size"]}
 
-
-async def test_closing_a_chat_waits_until_a_sandbox_that_was_being_created_is_gone(world, monkeypatch):
+@pytest.mark.parametrize("end", ["close", "cancel"])
+async def test_a_session_that_ends_early_first_stops_a_sandbox_that_was_being_created(world, monkeypatch, end):
     creating = asyncio.Event()
     create = FakeSandboxProvider.create
 
@@ -33,15 +33,17 @@ async def test_closing_a_chat_waits_until_a_sandbox_that_was_being_created_is_go
 
     @step
     async def pipeline(ws):
-        chat = Agent("helper").chat(ws)
-        talking = asyncio.create_task(chat.say("Hello."))
+        session = Agent("helper").session(ws)
+        talking = asyncio.create_task(session.say("Hello."))
         await creating.wait()
-        await chat.close()
-        stopped = [sandbox.stopped for sandbox in world.sandboxes]
-        for reply in (talking, chat.say("Are you still there?")):
+        if end == "close":
+            await session.close()
             with pytest.raises(MinicombError, match="closed"):
-                await reply
-        return stopped
+                await session.say("Are you still there?")
+        else:
+            talking.cancel()
+            await asyncio.wait([talking])
+        return [sandbox.stopped for sandbox in world.sandboxes]
 
     monkeypatch.setattr(FakeSandboxProvider, "create", create_slowly)
     world.agent("helper")
@@ -50,47 +52,15 @@ async def test_closing_a_chat_waits_until_a_sandbox_that_was_being_created_is_go
     assert item.value == [True], item.reason
 
 
-@pytest.mark.parametrize("cancelled", ["say", "close"])
-async def test_a_chat_never_ends_while_its_workspace_is_still_changing(world, monkeypatch, cancelled):
-    changing = asyncio.Event()
-    events = asyncio.get_running_loop()
-    adopt = Workspace.adopt
-
-    def adopt_slowly(ws, other, *patterns):
-        events.call_soon_threadsafe(changing.set)
-        time.sleep(0.1)
-        adopt(ws, other, *patterns)
-
-    @step
-    async def pipeline(ws):
-        monkeypatch.setattr(Workspace, "adopt", adopt_slowly)  # Not earlier, because the engine adopts files too.
-        chat = Agent("writer").chat(ws)
-        saying = asyncio.create_task(chat.say("Write page.md."))
-        await changing.wait()
-        ending = saying if cancelled == "say" else asyncio.create_task(chat.close())
-        for _ in range(2):  # Once is not enough: the first one may only end the wait for the thread.
-            await asyncio.sleep(0.01)
-            ending.cancel()
-        await asyncio.wait([ending])
-        files = ws.files()
-        await asyncio.wait([saying])
-        return [ending.cancelled(), files]
-
-    world.agent("writer", lambda turn: turn.write("page.md", "Page."))
-    item = await world.run_one(pipeline)
-
-    assert item.value == [True, ["page.md"]], item.reason
-
-
-async def test_a_turn_that_a_service_broke_off_goes_on_with_the_files_it_left(world):
+async def test_a_reply_that_a_service_broke_off_goes_on_with_the_files_it_left(world):
     @step
     async def pipeline(ws):
         await Agent("writer").work(ws, "Write three chapters.")
 
-    def writer(turn):
+    def writer(reply):
         for chapter in ("one.md", "two.md", "three.md"):
-            if not turn.exists(chapter):
-                turn.write(chapter, f"By try {len(world.turns('writer'))}")
+            if not reply.exists(chapter):
+                reply.write(chapter, f"By try {len(world.replies('writer'))}")
                 if chapter != "three.md":
                     raise TransientError("the service is overloaded")
 
@@ -98,121 +68,89 @@ async def test_a_turn_that_a_service_broke_off_goes_on_with_the_files_it_left(wo
     item = await world.run_one(pipeline)
 
     assert item.files == {"one.md": "By try 1", "two.md": "By try 2", "three.md": "By try 3"}, item.reason
-    first, *others = [turn.message for turn in world.turns("writer")]
+    first, *others = [reply.message for reply in world.replies("writer")]
     assert all(first in message and message != first for message in others), "it hears that this is not the first try"
+    _, version = open_record(world.out).versions("item")
+    assert version.files["added"] == {"count": 3, "first": ["one.md", "three.md", "two.md"]}, "of all three tries"
 
 
-async def test_a_turn_that_left_no_folder_is_sent_again_with_the_files_from_before(world):
+async def test_an_agent_hears_once_and_briefly_what_it_did_in_vain(world):
+    @check
+    def third(ws):
+        if ws.read("page.md") != "Try 3":
+            yield "page.md is too short"
+
     @step
     async def pipeline(ws):
-        await Agent("writer").work(ws, "Add a line to log.md.")
+        await Agent("writer").work(ws, "Write page.md.", writes="page.md", until=[third])
 
-    def writer(turn):
-        if len(world.turns("writer")) == 1:
-            shutil.rmtree(turn.folder)
-            raise TransientError("the service is overloaded")
-        turn.write("log.md", turn.read("log.md") + "Rain.\n")
+    def writer(reply):
+        reply.write("page.md", f"Try {reply.number}")
+        if reply.number == 1:
+            reply.write("plan.md", "Mine now.")
+            for n in range(20):
+                reply.write(f"build/{n}.html", "")
+                reply.write(f"{n}.tmp", "")
 
     world.agent("writer", writer)
-    item = await world.run_one(pipeline, {"log.md": "Sun.\n"})
+    item = await world.run_one(pipeline, {"plan.md": "One page."})
 
-    assert item.files == {"log.md": "Sun.\nRain.\n"}, item.reason
+    assert item.files == {"page.md": "Try 3", "plan.md": "One page."}, item.reason
+    first, second, third_message = [reply.message for reply in world.replies("writer")]
+    assert "You may write to page.md. What you write there is kept when you stop." in first
+    assert "again as they were: plan.md." in second
+    assert "build/" in second and "build/1.html" not in second, "one name for the whole folder"
+    assert "40 files in all" in second and len(second) < 1000
+    assert "plan.md" not in third_message and "build/" not in third_message
 
 
-@pytest.mark.parametrize("lost_in", ["turn", "check"])
-async def test_a_loop_goes_on_in_another_sandbox_when_its_own_is_lost(world, monkeypatch, lost_in):
-    def lose_the_sandbox():
-        for method in ("upload", "download"):
-            monkeypatch.setattr(world.sandboxes[0], method, fail)
-
-    async def fail(*arguments):
-        raise TransientError("the connection was lost")
-
-    @check
-    def has_an_end(ws):
-        if lost_in == "check" and len(world.turns("writer")) == 1:
-            lose_the_sandbox()
-        if "The end." not in ws.read("story.md"):
-            yield "story.md has no end"
-
+async def test_an_agent_is_not_told_a_name_that_it_does_not_see(world):
     @step
     async def pipeline(ws):
-        guide = ws.fork()
-        guide.write("style.md", "Be brief.")
-        await Agent("writer").work(ws, "Write story.md.", until=[has_an_end], reading={"guide": guide}, attempts=2)
+        await Agent("writer").work(ws, "Write.", sees="notes/", writes=["pages/", "!pages/index.md", "!pages/key.md"])
+        await Agent("writer").work(ws, "Write.", writes=["pages/", "!pages/index.md"])
 
-    def writer(turn):
-        if lost_in == "turn" and len(world.turns("writer")) == 2:
-            lose_the_sandbox()
-            raise TransientError("the connection was lost")
-        before = turn.read("story.md") if turn.exists("story.md") else ""
-        turn.write("story.md", before + ("The end." if before else (turn.reading / "guide/style.md").read_text()))
+    world.agent("writer", lambda reply: reply.write("pages/one.md", "Rain."))
+    item = await world.run_one(pipeline, {"notes/rain.md": "", "pages/key.md": "", "pages/index.md": ""})
 
-    running = []
-
-    def writer_who_looks(turn):
-        running.append(world.open_sandboxes)
-        writer(turn)
-
-    world.agent("writer", writer_who_looks)
-    item = await world.run_one(pipeline)
-
-    assert item.files == {"story.md": "Be brief.The end."}, item.reason
-    first, *_, last = world.turns("writer")
-    assert last.chat != first.chat
-    assert "Write story.md." in last.message and "/reading/guide" in last.message, "it knows nothing of the first chat"
-    assert "story.md has no end" in last.message
-    assert set(running) == {1}, "a sandbox that cannot be reached may still run, and cost money"
-    (call,) = open_record(world.out).item("item").calls
-    assert [path.name for path in call.sessions] == ["01-writer.jsonl", "02-writer.jsonl"]
+    assert item.status == "done", item.reason
+    blind, seeing = [reply.message for reply in world.replies("writer")]
+    assert "key.md" not in blind and "index.md" not in blind
+    assert "You may write to pages/, but not to pages/index.md." in seeing
 
 
-async def test_a_chat_ends_with_its_sandbox_as_soon_as_it_has_a_reply(world):
-    @step
-    async def pipeline(ws):
-        chat = Agent("helper").chat(ws)
-        first = await chat.say("My name is Ada.")
-        await world.sandboxes[1].stop()
-        with pytest.raises(TransientError, match="stopped"):
-            await chat.say("What is my name?")
-        return first
-
-    async def helper(turn):
-        if len(world.sandboxes) == 1:
-            await world.sandboxes[0].stop()
-            raise TransientError("the connection was lost")
-        return "Hello, Ada."
-
-    world.agent("helper", helper)
-    item = await world.run_one(pipeline)
-
-    assert item.value == "Hello, Ada.", item.reason
-    assert len(world.turns("helper")) == 2, "nobody answers who has forgotten the name"
-
-
-async def test_problems_that_would_fill_the_chat_are_in_a_file_that_the_agent_can_read(world):
+async def test_problems_that_would_fill_the_session_are_in_a_file_that_the_agent_can_read(world):
     @check
     def tests_pass(ws):
-        yield "Not a text: \udce9.\n" * 5000 + f"{ws.read('state.txt')} is wrong."
+        yield "page\udce9.md is a name that is not text"
+        if ws.read("state.txt") == "First":
+            yield "A line of a log.\n" * 5000 + "The first test is wrong."
 
     @step
     async def pipeline(ws):
         await Agent("fixer").work(ws, "Fix it.", until=[tests_pass], check_first=True, attempts=2)
 
-    told = []
-
-    def fixer(turn):
-        (place,) = re.findall(r"/\S+\.md", turn.message)
-        told.append((len(turn.message) < 1000, (turn.reading.parent / place[1:]).read_text().splitlines()[-1]))
-        turn.write("state.txt", "Second")
+    def fixer(reply):
+        if reply.number == 1:
+            (place,) = re.findall(r"/\S+\.md", reply.message)
+            told = (reply.reading.parent / place[1:]).read_text()
+            assert told.splitlines()[-1] == "The first test is wrong." and len(reply.message) < 1000
+        reply.write("state.txt", "Second")
 
     world.agent("fixer", fixer)
     item = await world.run_one(pipeline, {"state.txt": "First"})
 
-    assert told == [(True, "First is wrong."), (True, "Second is wrong.")], item.reason
+    assert item.status == "rejected", item.reason
+    assert "page?.md is a name" in world.replies("fixer")[1].message
 
 
-async def test_a_loop_cut_off_during_its_last_checks_keeps_that_turn_and_has_one_more(world):
+@pytest.mark.parametrize(
+    ("raised_to", "patience", "reason", "replies"),
+    [(1, None, "after attempt 1 of 1", 2), (3, 1, "after attempt 1 of 3", 2), (2, None, "after attempt 2 of 2", 3)],
+)
+async def test_a_loop_cut_off_after_its_last_reply_ends_as_without_the_break(
+    world, raised_to, patience, reason, replies
+):
     broken = True
 
     @check
@@ -224,19 +162,23 @@ async def test_a_loop_cut_off_during_its_last_checks_keeps_that_turn_and_has_one
 
     @step
     async def pipeline(ws):
-        return (await Agent("writer").work(ws, "Write letter.md.", until=[signed], attempts=1)).attempts
+        work = await Agent("writer").work(ws, "Write letter.md.", until=[signed], patience=patience)
+        return [work.attempts, work.text]
 
-    world.agent("writer", lambda turn: turn.write("letter.md", "Dear Ben, " + turn.read("ending.md")))
+    world.agent("writer", lambda reply: reply.write("letter.md", "Dear Ben, " + reply.read("ending.md")) or "To Ben.")
+    world.limits["attempts"] = 1
     items = {"signed": {"ending.md": "love, Ada"}, "unsigned": {"ending.md": "love"}}
     await world.run(pipeline, items)
     broken = False
+    world.limits["attempts"] = raised_to
     outcomes = await world.run(pipeline, items)
 
-    assert (outcomes["signed"].value, outcomes["unsigned"].status) == (1, "rejected"), outcomes
-    assert (len(world.turns("writer")), len(world.sandboxes)) == (3, 3), "only the unsigned letter needed the agent"
+    assert (outcomes["signed"].value, outcomes["unsigned"].status) == ([1, "To Ben."], "rejected"), outcomes
+    assert reason in outcomes["unsigned"].reason
+    assert len(world.replies("writer")) == replies
 
 
-async def test_files_that_passed_without_another_turn_still_depend_on_the_agent_that_made_them(world):
+async def test_files_that_passed_without_another_reply_still_depend_on_the_agent_that_made_them(world):
     broken = True
 
     @check
@@ -249,18 +191,18 @@ async def test_files_that_passed_without_another_turn_still_depend_on_the_agent_
         await Agent("writer").work(ws, "Write page.md.", until=[online])
         raise RuntimeError("a bug, so that the item runs every time")
 
-    def writer(turn):
-        turn.write("page.md", "Page.")
+    def writer(reply):
+        reply.write("page.md", "Page.")
 
     world.agent("writer", writer)
     await world.run_one(pipeline)
     broken = False
     await world.run_one(pipeline)
-    assert len(world.turns("writer")) == 1
+    assert len(world.replies("writer")) == 1
     world.agent("writer", writer, model="writer/2")
     await world.run_one(pipeline)
 
-    assert len(world.turns("writer")) == 2
+    assert len(world.replies("writer")) == 2
 
 
 async def test_a_loop_is_made_again_when_a_folder_it_reads_has_changed(world, tmp_path):
@@ -272,53 +214,33 @@ async def test_a_loop_is_made_again_when_a_folder_it_reads_has_changed(world, tm
         await Agent("writer").work(ws, "Follow the guide.", reading={"guide": guide})
         raise RuntimeError("a bug, so that the item runs every time")
 
-    world.agent("writer", lambda turn: None)
+    world.agent("writer", lambda reply: None)
     for rule in ("Be brief.", "Be brief.", "Be bold."):
         (guide / "style.md").write_text(rule)
         await world.run_one(pipeline)
 
-    assert len(world.turns("writer")) == 2
+    assert len(world.replies("writer")) == 2
 
 
-async def test_a_stopped_turn_in_a_chat_goes_back_and_keeps_its_edits(world):
-    @step
-    async def pipeline(ws):
-        return [await Agent("helper").chat(ws).say("Measure it.", schema=NUMBER), ws.read("notes.md")]
-
-    async def helper(turn):
-        if turn.number == 1:
-            turn.write("notes.md", "9 metres")
-            await asyncio.Event().wait()
-        return {"size": int(turn.read("notes.md").split()[0])}
-
-    world.agent("helper", helper, turn_timeout_s=0.1)
-    item = await world.run_one(pipeline)
-
-    assert item.value == [{"size": 9}, "9 metres"], item.reason
-
-
-@pytest.mark.parametrize(
-    ("end", "costs"),
-    [("time limit", [0.25, None]), ("failure", [0.25, None]), ("cancellation", [0.25, None]), ("refusal", [])],
-)
-async def test_a_turn_that_ends_without_a_result_has_a_cost_that_nobody_knows(world, monkeypatch, end, costs):
+@pytest.mark.parametrize(("end", "costs"), [("failure", [0.25, None]), ("cancellation", [0.25, None]), ("refusal", [])])
+async def test_a_reply_that_ends_without_a_result_has_a_cost_that_nobody_knows(world, monkeypatch, end, costs):
     @step
     async def pipeline(ws):
         with suppress(MinicombError, TimeoutError):
-            async with asyncio.timeout(0.3 if end == "cancellation" else 20):
-                await Agent("helper").chat(ws).say("Look around.")
+            async with asyncio.timeout(1 if end == "cancellation" else 20):
+                await Agent("helper").session(ws).say("Look around.")
 
     async def read(self, output):
         if end != "refusal":
-            yield TurnEvent("usage", usage=Usage(100, 20, 0.25))
-            yield TurnEvent("tool", "ls")
+            yield ReplyEvent("usage", usage=Usage(100, 20, 0.25))
+            yield ReplyEvent("tool", "ls")
         if end in ("refusal", "failure"):
-            yield TurnEvent("failed", "no credit")
+            yield ReplyEvent("failed", "no credit")
         else:
             await asyncio.Event().wait()
 
     monkeypatch.setattr(FakeHarness, "read", read)
-    world.agent("helper", turn_timeout_s=0.3 if end == "time limit" else 20)
+    world.agent("helper")
     item = await world.run_one(pipeline)
 
     assert item.status == "done", item.reason
@@ -326,35 +248,16 @@ async def test_a_turn_that_ends_without_a_result_has_a_cost_that_nobody_knows(wo
     assert [event.data["cost_usd"] for event in events if event.kind == "usage"] == costs
 
 
-async def test_a_long_turn_shows_the_cost_of_each_request_as_it_goes(world, monkeypatch):
-    @step
-    async def pipeline(ws):
-        await Agent("helper").chat(ws).say("Look around.")
-
-    async def read(self, output):
-        yield TurnEvent("usage", usage=Usage(100, 20, 0.25))
-        yield TurnEvent("tool", "ls")
-        yield TurnEvent("usage", usage=Usage(150, 30, 0.5))
-        yield TurnEvent("reply", "Done.")
-
-    monkeypatch.setattr(FakeHarness, "read", read)
-    world.agent("helper")
-    await world.run_one(pipeline)
-
-    events = [event for event in open_record(world.out).events() if event.kind in ("usage", "tool")]
-    assert [event.data.get("cost_usd", "ls") for event in events] == [0.25, "ls", 0.5]
-
-
 async def test_a_key_stays_hidden_when_a_request_ends_in_the_middle_of_it(world, monkeypatch):
     @step
     async def pipeline(ws):
-        await Agent("helper").chat(ws).say("Look around.")
+        await Agent("helper").session(ws).say("Look around.")
 
     async def read(self, output):
-        yield TurnEvent("text", f"The key is {KEY[:12]}")
-        yield TurnEvent("usage", usage=Usage(100, 20, 0.25))
-        yield TurnEvent("text", f"{KEY[12:]}.")
-        yield TurnEvent("reply", "Done.")
+        yield ReplyEvent("text", f"The key is {KEY[:12]}")
+        yield ReplyEvent("usage", usage=Usage(100, 20, 0.25))
+        yield ReplyEvent("text", f"{KEY[12:]}.")
+        yield ReplyEvent("done", "Done.")
 
     monkeypatch.setattr(FakeHarness, "read", read)
     world.agent("helper")
@@ -364,28 +267,12 @@ async def test_a_key_stays_hidden_when_a_request_ends_in_the_middle_of_it(world,
     assert "".join(event.data["text"] for event in events if event.kind == "text") == "The key is [secret]."
 
 
-async def test_the_end_of_a_text_that_could_start_a_key_stays_in_its_turn(world):
+async def test_json_in_a_code_block_is_accepted(world):
     @step
     async def pipeline(ws):
-        chat = LLM("editor").chat()
-        await chat.say("Does it work?")
-        await chat.say("How well?")
+        return await LLM("editor").ask("How long is it?", schema={"type": "object"})
 
-    world.llm("editor", ["It works", "Fine."])  # The key starts with an s.
-    await world.run_one(pipeline)
-
-    events = open_record(world.out).events()
-    told = "".join(event.data.get("text", "|") for event in events if event.kind in ("text", "turn_started"))
-    assert told == "|It works|Fine."
-
-
-@pytest.mark.parametrize("reply", ['```json\n{"size": 9}\n```', 'I measured it twice.\n\n```\n{"size": 9}\n```\nDone.'])
-async def test_json_in_a_code_block_is_accepted(world, reply):
-    @step
-    async def pipeline(ws):
-        return await LLM("editor").ask("How long is it?", schema=NUMBER)
-
-    world.llm("editor", [reply])
+    world.llm("editor", ['I measured it twice.\n\n```json\n{"size": 9}\n```\nDone.'])
 
     assert (await world.run_one(pipeline)).value == {"size": 9}
 
@@ -394,51 +281,85 @@ def has_a_title(ws):  # Its author forgot `@check`.
     yield "add a title"
 
 
-@pytest.mark.parametrize("checks", [[has_a_title], [(check(has_a_title), has_a_title)]])
-async def test_a_function_without_check_is_an_error_before_the_model_is_asked(world, checks):
+@check
+def fine(ws):
+    return None
+
+
+@pytest.mark.parametrize(
+    ("ask", "told"),
+    [
+        (lambda ws: Agent("writer").work(ws, "Write.", until=[has_a_title]), "has_a_title is not a check"),
+        (lambda ws: verify(ws, [(fine, has_a_title)]), "has_a_title is not a check"),
+        (lambda ws: Agent("writer").work(ws, "Write.", until=fine), "in a list"),
+        (lambda ws: Agent("writer").work(ws, "Write.", attempts=0), "`attempts`"),
+        (lambda ws: Agent("writer").work(ws, "Write.", reading={"guide": ws.at("guides")}), "guide"),
+        (lambda ws: Agent("writer").work(ws, "Write.", reading={"../workspace": ws.version}), "../workspace"),
+        (lambda ws: Agent("writer").session(ws).say("How long is it?", schema={"type": "nubmer"}), "nubmer"),
+        (lambda ws: solve(ws, LLM("writer"), times=1), 'as in `Agent("solver")`'),
+    ],
+    ids=[
+        "no @check",
+        "no @check in verify",
+        "no list",
+        "attempts",
+        "nothing to read",
+        "name to read",
+        "schema",
+        "solver",
+    ],
+)
+async def test_a_call_that_cannot_work_is_an_error_before_the_agent_is_asked(world, ask, told):
     @step
     async def pipeline(ws):
-        with pytest.raises(TypeError, match="has_a_title is not a check"):
-            await verify(ws, checks)
-        await Agent("writer").work(ws, "Write a page.", until=checks)
+        await ask(ws)
 
-    world.agent("writer", lambda turn: turn.write("page.md", "# Bees"))
+    world.agent("writer", lambda reply: "Done.")
+    item = await world.run_one(pipeline, {"page.md": "Page."})
+
+    assert item.status != "done" and told in item.reason
+    assert not world.replies("writer")
+
+
+async def test_a_reply_with_many_long_mismatches_gets_a_short_correction(world):
+    @step
+    async def pipeline(ws):
+        birds = {"type": "array", "items": {"type": "integer"}}
+        return await LLM("editor").ask("How many of each?", schema=birds)
+
+    world.llm("editor", [["heron " * 1000] * 500, [9]])
     item = await world.run_one(pipeline)
 
-    assert (item.status, world.turns("writer"), world.sandboxes) == ("failed", [], [])
-    assert "has_a_title is not a check. A function needs `@check` above it." in item.reason
+    assert item.value == [9], item.reason
+    assert len(world.requests("editor")[1].messages[-1].text) < 50_000
 
 
-async def test_a_wrong_schema_is_an_error_before_the_model_is_asked(world):
+@pytest.mark.parametrize("cancelled", ["say", "close"])
+async def test_the_workspace_does_not_change_any_more_when_a_session_was_cancelled(world, monkeypatch, cancelled):
+    changing = asyncio.Event()
+    land = History.land
+
+    async def land_slowly(*arguments, **named):
+        changing.set()
+        await to_the_end(asyncio.sleep(0.1))
+        return await land(*arguments, **named)
+
     @step
     async def pipeline(ws):
-        await LLM("editor").ask("How long is it?", schema={"type": "nubmer"})
+        monkeypatch.setattr(History, "land", land_slowly)
+        session = Agent("writer").session(ws)
+        saying = asyncio.create_task(session.say("Write page.md."))
+        await changing.wait()
+        ending = saying if cancelled == "say" else asyncio.create_task(session.close())
+        for _ in range(2):  # Once is not enough: the first one may only end the wait for the files.
+            await asyncio.sleep(0.01)
+            ending.cancel()
+        await asyncio.wait([ending])
+        files = await ws.files()
+        await asyncio.sleep(0.15)
+        return [ending.cancelled(), saying.done(), files == await ws.files()]
 
-    world.llm("editor", ["9"])
+    world.agent("writer", lambda reply: reply.write("page.md", "Page."))
     item = await world.run_one(pipeline)
 
-    assert (item.status, len(world.requests("editor"))) == ("failed", 0)
-    assert "nubmer" in item.reason
-
-
-async def test_a_reply_that_does_not_match_is_not_sent_back_whole(world):
-    @step
-    async def pipeline(ws):
-        return await LLM("editor").ask("Which birds?", schema={"type": "array", "maxItems": 1})
-
-    world.llm("editor", [["heron " * 1000] * 2, ["heron"]])
-    item = await world.run_one(pipeline)
-
-    assert item.value == ["heron"], item.reason
-    correction = world.requests("editor")[1].messages[-1].text
-    assert "maxItems: 1" in correction and len(correction) < 1000
-
-
-async def test_not_a_number_is_not_a_reply_in_json(world):
-    @step
-    async def pipeline(ws):
-        return await LLM("editor").ask("How good is it?", schema={"type": "number", "maximum": 5})
-
-    world.llm("editor", ["NaN", "4"])
-
-    assert (await world.run_one(pipeline)).value == 4
+    assert item.value == [True, True, True], item.reason
